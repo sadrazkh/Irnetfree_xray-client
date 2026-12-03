@@ -27,6 +27,18 @@ set firewall.ci_guest_wan.dest='wan'
 commit firewall
 EOF
 
+say "the package feeds (downloads.openwrt.org, else its archive host)"
+# On 2026-12-03 downloads.openwrt.org answered 503 to 23.05.5's image and every
+# package for over an hour while archive.openwrt.org served the same files, and
+# a release waits for this job (D-033). Asked twice; if the first feed still
+# does not answer, every feed points at the archive host for this run.
+feed="$(sed -n 's#^src/gz [^ ]* \(https\{0,1\}://[^ ]*\).*#\1#p' /etc/opkg/distfeeds.conf | head -n1)"
+if [ -n "$feed" ] && ! wget -q -T 20 -O /dev/null "$feed/Packages.gz" && ! { sleep 10; wget -q -T 20 -O /dev/null "$feed/Packages.gz"; }; then
+	echo "$feed does not answer: the feeds use archive.openwrt.org for this run"
+	sed -i 's#https\{0,1\}://downloads\.openwrt\.org/#https://archive.openwrt.org/#' /etc/opkg/distfeeds.conf
+fi
+cat /etc/opkg/distfeeds.conf
+
 say "the installer, with the package it was given (feeds, node, the ipk)"
 sh /tmp/install.sh /tmp/irnetfree.ipk
 /etc/init.d/irnetfree enabled || { echo "postinst did not enable the service"; exit 1; }
