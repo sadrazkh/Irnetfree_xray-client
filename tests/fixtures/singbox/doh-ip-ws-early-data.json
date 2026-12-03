@@ -1,0 +1,73 @@
+{
+  "name": "doh-ip-ws-early-data",
+  "what": "the app's default remote list: the first DoH URL becomes an https server (host, path); ws with early data and its Host",
+  "from": "vless://00000000-0000-4000-8000-0000000000f2@a.example.com:443?type=ws&security=tls&sni=a.example.com&host=cdn.example.com&path=%2Fws%3Fed%3D2048&fp=firefox&encryption=none#ws",
+  "server": {
+    "id": "f2-doh-ip-ws-early-data",
+    "name": "ws",
+    "protocol": "vless",
+    "address": "a.example.com",
+    "port": 443,
+    "outbound": {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "a.example.com",
+            "port": 443,
+            "users": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000f2",
+                "encryption": "none",
+                "flow": ""
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "ws",
+        "security": "tls",
+        "wsSettings": {
+          "path": "/ws?ed=2048",
+          "headers": {
+            "Host": "cdn.example.com"
+          }
+        },
+        "tlsSettings": {
+          "serverName": "a.example.com",
+          "allowInsecure": false,
+          "fingerprint": "firefox"
+        }
+      }
+    }
+  },
+  "settings": {
+    "dnsRemote": [
+      "https://1.1.1.1/dns-query",
+      "https://8.8.8.8/dns-query"
+    ]
+  },
+  "expect": {
+    "dns": {
+      "servers": [
+        {
+          "type": "https",
+          "tag": "dns-direct",
+          "server": "1.1.1.1",
+          "path": "/dns-query"
+        }
+      ],
+      "final": "dns-direct"
+    },
+    "transport": {
+      "type": "ws",
+      "max_early_data": 2048,
+      "early_data_header_name": "Sec-WebSocket-Protocol",
+      "path": "/ws",
+      "headers": {
+        "Host": "cdn.example.com"
+      }
+    }
+  }
+}

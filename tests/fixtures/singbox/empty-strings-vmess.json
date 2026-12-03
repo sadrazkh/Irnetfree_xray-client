@@ -1,0 +1,58 @@
+{
+  "name": "empty-strings-vmess",
+  "what": "empty strings count as missing: VMess security → auto, network → tcp (no transport), security → none (no TLS) (PAR-OUT-16)",
+  "server": {
+    "id": "f2-vmess",
+    "name": "vmess",
+    "protocol": "vmess",
+    "address": "m.example.com",
+    "port": 443,
+    "outbound": {
+      "protocol": "vmess",
+      "settings": {
+        "vnext": [
+          {
+            "address": "m.example.com",
+            "port": 443,
+            "users": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000f2",
+                "alterId": 0,
+                "security": ""
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "",
+        "security": ""
+      }
+    }
+  },
+  "settings": {
+    "dnsRemote": [
+      "https://192.0.2.10/dns-query"
+    ]
+  },
+  "expect": {
+    "dns": {
+      "servers": [
+        {
+          "type": "https",
+          "tag": "dns-direct",
+          "server": "192.0.2.10",
+          "path": "/dns-query"
+        }
+      ],
+      "final": "dns-direct"
+    },
+    "transport": null,
+    "outbound": {
+      "type": "vmess",
+      "security": "auto",
+      "alter_id": 0,
+      "tls": null
+    }
+  }
+}
