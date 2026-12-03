@@ -34,6 +34,7 @@ const { NativeMacTun } = require('./nativeMacTun');
 const { recoverMacNetwork } = require('./macRecovery');
 const { collectDiagnostics } = require('./connectionDiagnostics');
 const { stopTrackedTunnels, releaseGuardChecked, releaseStrandedGuard } = require('./tunnelCleanup');
+const { stepTimer } = require('./stepTimer');   // the connect's and the disconnect's timings, at log level debug
 const tunPlatform = require('./tunPlatform');
 // the per-app split under the sing-box TUN (tunApps.js decides) and each listed
 // app's own config as a loopback inbound of the core (tunAppTargets.js)
@@ -1444,6 +1445,10 @@ async function connectOnce(serverId, opts = {}) {
   const gen = ++connGen;
   const stale = () => gen !== connGen;
   const abandoned = { ok: false, stale: true };
+  // How long each awaited step below takes, said in one line once the connect
+  // stands — at log level debug only (stepTimer.js; plan 02 W0). A mark opens
+  // a step and closes the one before it; none sits between an await and its gate.
+  const timing = stepTimer('start');
   if (process.platform === 'darwin') {
     await macRepairPromise;
     if (stale()) return abandoned;
@@ -1459,16 +1464,19 @@ async function connectOnce(serverId, opts = {}) {
   // reading here.
   const netBefore = netWatcher ? null : currentNetFingerprint();
 
+  timing.step('killswitch');
   // clear any kill-switch block from a previous unexpected drop
   if (!opts.holdKillSwitch) {
     await disarmKillSwitch();
     if (stale()) return abandoned;
     send('killswitch', { engaged: false });
   }
+  timing.step('settings');
   let settings = await effectiveSettings(serverId);
   if (stale()) return abandoned;
   const byId = (id) => store.get('servers', []).find(s => s.id === id);
 
+  timing.step('guard');
   // No tunnel in this connect, and none still up: a guard held for the last
   // one (a settings apply that turned TUN off, a Retry after the reconnect was
   // given up) points every adapter at a resolver that answers nothing, and
@@ -1481,6 +1489,7 @@ async function connectOnce(serverId, opts = {}) {
     if (released && released.released) send('log', { line: 'No tunnel in this connection — the adapters’ DNS, held for the last one, is theirs again', level: 'info' });
   }
 
+  timing.step('hello');
   // Does the way out read names (helloCut.js)? Not through a tunnel of ours, and a recovery has no time for it.
   if (!opts.recovery && !opts.holdKillSwitch && !(tun && tun.active)) {
     const reads = await pathReadsHello();
@@ -1491,10 +1500,12 @@ async function connectOnce(serverId, opts = {}) {
     }
   }
 
+  timing.step('pins');
   // allowInsecure is gone from the core: pin the certificate on first use instead.
   await ensureCertPins(serverId, settings);
   if (stale()) return abandoned;
 
+  timing.step('lookups');
   // A WireGuard peer's endpoint is a NAME in every .conf a company hands out,
   // and the two cores disagree about who resolves it: the official one asks its
   // own DNS, the patterniha fork asks the OS resolver ("Unable to update bind:
@@ -1510,6 +1521,7 @@ async function connectOnce(serverId, opts = {}) {
   if (stale()) return abandoned;
   settings = Object.assign({}, settings, { wgEndpointIps: wgSet.wgEndpointIps, entryHostIps: entrySet.entryHostIps });
 
+  timing.step('mux');
   // Mux, decided per server (muxFor): in `auto` a server with no fresh verdict
   // is tested now — with the names just resolved, before the config is built.
   // Never in a recovery's rebuild, which takes what is remembered.
@@ -1528,11 +1540,13 @@ async function connectOnce(serverId, opts = {}) {
   // Ours stays in hand, and startedTuns is what disconnect/quit/exit sweep.
   const myTun = tun;
   startedTuns.add(myTun);
+  timing.step('prepare');
   if (settings.tunMode && myTun.prepare) {
     await myTun.prepare({ strict: settings.leakGuard === 'strict' });
     if (stale()) return abandoned;
   }
 
+  timing.step('nic');
   // Under TUN the OS default route is the tunnel, so every dial Xray makes
   // itself (direct, the anti-DPI dialers, the first hop of a chain) must be
   // bound to the physical NIC or it re-enters the TUN and loops. Read on
@@ -1556,6 +1570,7 @@ async function connectOnce(serverId, opts = {}) {
   // keeps the tunnel, whose bypass was cut for exactly these addresses.
   livePins = { wgEndpointIps: settings.wgEndpointIps, entryHostIps: settings.entryHostIps };
 
+  timing.step('build');
   // a group member set aside lately for not answering stays out (groupEvict.js: kept across a reconnect);
   // the chain relay's port: every TCP dial through a hop over a loopback socket (configBuilder.relayHopDials)
   const [apiCtlPort, chainRelayPort] = await getFreePorts(2);
@@ -1596,6 +1611,7 @@ async function connectOnce(serverId, opts = {}) {
 
   send('status', { state: 'connecting', serverId });
 
+  timing.step('check');
   // Validate first so chain / advanced-routing mistakes surface as a clear
   // message instead of a config that crashes xray right after "connected".
   const check = await xray.validateWithFallback(config, engine);
@@ -1671,6 +1687,7 @@ async function connectOnce(serverId, opts = {}) {
     });
   }
 
+  timing.step('core');
   // Suppress the old instance's 'stopped' while switching servers so it isn't
   // mistaken for an unexpected drop (which would trip the kill switch) or flash
   // "disconnected" in the UI. Counted rather than set and cleared: reapplyConnection()
@@ -1725,6 +1742,7 @@ async function connectOnce(serverId, opts = {}) {
   // intent the user cancelled — and every side effect below would follow it.
   if (stale()) return giveWay();
 
+  timing.step('store');
   store.set('activeServerId', serverId);
   // `activeServerId` is cleared by a disconnect; this one survives it, for
   // "connect to the last server" at the next launch.
@@ -1738,6 +1756,7 @@ async function connectOnce(serverId, opts = {}) {
   liveMux = mux.ids.length ? mux : null;
   liveRouting = liveRoutingOf({ serverId, plan, profiles: getRoutingProfiles(), chains: getChains(), groups: getGroups() });
 
+  timing.step('proxy');
   if (settings.systemProxy) {
     try {
       await setSystemProxy(true, { host: '127.0.0.1', httpPort: settings.httpPort, socksPort: settings.socksPort });
@@ -1750,6 +1769,7 @@ async function connectOnce(serverId, opts = {}) {
 
   updateTray(true, label);
 
+  timing.step('tunnel');
   // TUN mode (system-wide tunnel via sing-box, or tun2socks as the fallback —
   // see makeTun). Requires admin + the backend's files.
   let tunError = null;
@@ -1984,6 +2004,7 @@ async function connectOnce(serverId, opts = {}) {
     return giveWay(switchArmed);
   }
 
+  timing.step('lan');
   // LAN sharing: open the firewall on Windows + report the address other
   // devices should point their proxy at.
   let lan = null;
@@ -1997,6 +2018,7 @@ async function connectOnce(serverId, opts = {}) {
   } else {
     await removeLanFirewall();
   }
+  timing.step('switch');
   // The server switch's own block (see the tunnel rebuild above) goes the way
   // a settings reapply's does: once this connect stands — not over a core
   // that died (its drop rebuilds under it), and not for an intent a newer
@@ -2020,6 +2042,7 @@ async function connectOnce(serverId, opts = {}) {
   // nothing. Its drop (onConnectionDrop) waits for this call, then rebuilds.
   if (!xray.running) throw new Error(settings.lang === 'en' ? 'The core exited while the connection was being set up' : 'هسته هنگام برقراری اتصال بسته شد');
 
+  timing.step('finish');
   // Start live traffic stats
   stats.setBin(xray.anyBin());
   stats.apiPort = settings.apiPort;
@@ -2068,6 +2091,7 @@ async function connectOnce(serverId, opts = {}) {
     tun: tun.active, tunError, guardError, geoWarn, lan, pendingReconnect: pendingKeys(),
     notices: tun.active ? notices : notices.filter((n) => !needsTun(n))
   });
+  if (settings.logLevel === 'debug') send('log', { line: timing.line('connect timings'), level: 'info' });
   // `tunError` is the one failure this function does NOT throw for: TUN is a
   // best-effort upgrade and we stay connected proxy-only without it. Callers
   // that must know whether the WHOLE system is tunnelled (the network-change
@@ -2921,6 +2945,8 @@ function cleanupAllTunsSync() {
 }
 
 async function doDisconnect() {
+  // each awaited step's time, in one line at log level debug (stepTimer.js; see connectOnce)
+  const timing = stepTimer('stop');
   userDisconnecting = true;
   try {
     // Anything already in flight stops speaking for the app from this line on: a
@@ -2942,6 +2968,7 @@ async function doDisconnect() {
     if (mwQuota) mwQuota.stop();
     if (usage) { usage.tick(null); if (usage.dirty) { usageStore.set('totals', usage.totals); usage.markSaved(); } usage.reset(); }
     if (usage) send('usage', { totals: usage.totals });   // settle the UI on the final figure
+    timing.step('guard');
     // The adapters point at real resolvers again BEFORE the tunnel goes: in
     // between they would be pointing at an address that no longer routes anywhere.
     if (process.platform === 'darwin') {
@@ -2951,14 +2978,20 @@ async function doDisconnect() {
     } else {
       try { if (leakGuard) await leakGuard.release(); } catch {}
     }
+    timing.step('tunnel');
     // `tun` is the instance doConnect() started (makeTun), whichever backend it
     // chose — the same one before-quit and the exit hook tear down.
     await stopAllTuns();
+    timing.step('proxy');
     try { await setSystemProxy(false, {}); } catch {}
+    timing.step('lan');
     try { await removeLanFirewall(); } catch {}
+    timing.step('killswitch');
     try { await disarmKillSwitch(); } catch {}
     send('killswitch', { engaged: false });
+    timing.step('core');
     if (xray) await xray.stop();
+    timing.step('finish');
     store.set('activeServerId', null);
     liveDiagnostics = null;
     pinWatch.clear();
@@ -2970,6 +3003,7 @@ async function doDisconnect() {
     updateOverlay('off');
     cleanupFailed = false;
     send('status', { state: 'disconnected' });
+    if (getSettings().logLevel === 'debug') send('log', { line: timing.line('disconnect timings'), level: 'info' });
   } catch (e) {
     // A CODE, not a sentence: the desktop says this one in the user's language
     // (net.cleanupFailed) and a headless consumer gets something it can branch on.

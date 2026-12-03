@@ -40,6 +40,7 @@ const { NativeMacTun } = require('../main/nativeMacTun');
 const { recoverMacNetwork } = require('../main/macRecovery');
 const { collectDiagnostics } = require('../main/connectionDiagnostics');
 const { stopTrackedTunnels, releaseGuardChecked, releaseStrandedGuard } = require('../main/tunnelCleanup');
+const { stepTimer } = require('../main/stepTimer');   // the connect's and the disconnect's timings, at log level debug
 const tunPlatform = require('../main/tunPlatform');
 // the per-app split (tunApps.js decides) and each listed app's own config (tunAppTargets.js)
 const { appsForTun } = require('../main/tunApps');
@@ -1995,6 +1996,11 @@ function createService(opts = {}) {
     const gen = ++connGen;
     const stale = () => gen !== connGen;
     const abandoned = { ok: false, stale: true };
+    // How long each awaited step below takes, said in one line once the connect
+    // stands — at log level debug only (stepTimer.js; plan 02 W0, as main.js). A
+    // mark opens a step and closes the one before it; none sits between an
+    // await and its gate.
+    const timing = stepTimer('start');
     // what the intent was before this call — a router's failed gateway puts it back (abortGateway)
     const prevActive = store.get('activeServerId', null);
     // who asked (the snapshot's `cause`): the user, the boot, a switch, or the recovery that called
@@ -2016,10 +2022,12 @@ function createService(opts = {}) {
     // notice. A connect that finds a watcher already running is covered by it.
     const netBefore = netWatcher ? null : currentNetFingerprint();
 
+    timing.step('settings');
     let settings = await effectiveSettings(serverId);
     if (stale()) return abandoned;
     const byId = (id) => store.get('servers', []).find(s => s.id === id);
 
+    timing.step('guard');
     // No tunnel in this connect, and none still up: a guard held for the last
     // one (a settings apply that turned TUN off, a connect after the recovery
     // gave up) would leave every adapter without a resolver — see main.js.
@@ -2029,6 +2037,7 @@ function createService(opts = {}) {
       if (released && released.released) send('log', { line: 'No tunnel in this connection — the adapters’ DNS, held for the last one, is theirs again', level: 'info' });
     }
 
+    timing.step('hello');
     // Does the way out read names (helloCut.js)? Not through a tunnel of ours, and a recovery has no time for it.
     if (!opts.recovery && !opts.holdKillSwitch && !(tun && tun.active)) {
       const reads = await askPath();
@@ -2039,10 +2048,12 @@ function createService(opts = {}) {
       }
     }
 
+    timing.step('pins');
     // allowInsecure is gone from the core: pin the certificate on first use instead.
     await ensureCertPins(serverId, settings);
     if (stale()) return abandoned;
 
+    timing.step('lookups');
     // A WireGuard peer's endpoint is a NAME in every .conf a company hands out,
     // and the two cores disagree about who resolves it: the official one asks its
     // own DNS, the patterniha fork asks the OS resolver ("Unable to update bind:
@@ -2057,6 +2068,7 @@ function createService(opts = {}) {
     if (stale()) return abandoned;
     settings = Object.assign({}, settings, { wgEndpointIps: wgSet.wgEndpointIps, entryHostIps: entrySet.entryHostIps });
 
+    timing.step('mux');
     // Mux, decided per server (muxFor): in `auto` a server with no fresh verdict
     // is tested now — with the names just resolved, before the config is built.
     // Never in a recovery's rebuild, which takes what is remembered.
@@ -2085,11 +2097,13 @@ function createService(opts = {}) {
         ? 'The whole-network tunnel needs sing-box and nft on the router: opkg install sing-box nftables (or Settings → Required files for sing-box)'
         : 'تونل کل شبکه روی روتر به sing-box و nft نیاز دارد: opkg install sing-box nftables (یا sing-box از تنظیمات → فایل‌های موردنیاز)');
     }
+    timing.step('prepare');
   if (settings.tunMode && myTun.prepare) {
     await myTun.prepare({ strict: settings.leakGuard === 'strict' });
     if (stale()) return abandoned;
   }
 
+    timing.step('nic');
     // Under TUN the OS default route is the tunnel, so every dial Xray makes
     // itself (direct, the anti-DPI dialers, the first hop of a chain) must be
     // bound to the physical NIC or it re-enters the TUN and loops. Read on
@@ -2109,6 +2123,7 @@ function createService(opts = {}) {
     } else {
       liveDirectInterface = null;
     }
+    timing.step('build');
     // the users' transparent mode: a loopback port per user config the gateway will route devices to ([] when off)
     if (OPENWRT) {
       settings = Object.assign({}, settings, { lanUsersTp: await lanRouter.prepare() });
@@ -2155,6 +2170,7 @@ function createService(opts = {}) {
 
     send('status', { state: 'connecting', serverId, cause });
 
+    timing.step('check');
     // asked beside the validation (cached by the manager after the first ask): see the check below
     const officialVersion = OPENWRT ? Promise.resolve(xray.version('xray')).catch(() => '') : null;
     const check = await xray.validateWithFallback(config, engine);
@@ -2293,6 +2309,7 @@ function createService(opts = {}) {
       }
     }
 
+    timing.step('core');
     // counted rather than set and cleared — reapplyConnection() wraps the whole
     // teardown+reconnect in the same flag
     let ownCore = null;   // the core this call started, while it is still the one running
@@ -2333,9 +2350,11 @@ function createService(opts = {}) {
     // The critical one. Writing activeServerId back here would resurrect the
     // very intent that was cancelled — and every side effect below would follow it.
     if (stale()) return giveWay();
+    timing.step('store');
     setIfChanged('activeServerId', serverId);
     setIfChanged('lastServerId', serverId);   // survives a disconnect: "connect to the last server" at launch
     if (OPENWRT) setIfChanged('connectIntent', serverId);   // the router's "stay like this" (see bootIntent)
+    timing.step('killswitch');
     if (OPENWRT) {
       await syncKillSwitch('connect');   // the VPN is meant to be on from here: armed before the gateway (K2)
       if (stale()) return giveWay();
@@ -2347,6 +2366,7 @@ function createService(opts = {}) {
     liveMux = mux.ids.length ? mux : null;
     liveRouting = liveRoutingOf({ serverId, plan, profiles: getRoutingProfiles(), chains: getChains(), groups: getGroups() });
 
+    timing.step('proxy');
     if (settings.systemProxy) {
       try {
         await setProxy(true, { host: '127.0.0.1', httpPort: settings.httpPort, socksPort: settings.socksPort });
@@ -2355,6 +2375,7 @@ function createService(opts = {}) {
     }
     if (stale()) return giveWay();
 
+    timing.step('tunnel');
     // TUN mode (system-wide tunnel via sing-box, or tun2socks as the fallback —
     // see makeTun). Requires root/admin + the backend's files.
     let tunError = null;
@@ -2589,6 +2610,7 @@ function createService(opts = {}) {
       throw new Error(tunError);
     }
 
+    timing.step('finish');
     // headless LAN info: which address forwarded clients point at
     let lan = null;
     if (settings.allowLan) lan = { ip: lanIp(), socksPort: settings.socksPort, httpPort: settings.httpPort };
@@ -2639,6 +2661,7 @@ function createService(opts = {}) {
       state: 'connected', serverId, server: byId(serverId) || null, label, engine: runEngine,
       tun: tun.active, tunError, guardError, geoWarn, lan, pendingReconnect: pendingKeys(), cause
     });
+    if (settings.logLevel === 'debug') send('log', { line: timing.line('connect timings'), level: 'info' });
     // `tunError` is the one failure this function does NOT throw for: TUN is a
     // best-effort upgrade and we stay connected proxy-only without it. Callers
     // that must know whether the WHOLE system is tunnelled (the network-change
@@ -3618,6 +3641,8 @@ function createService(opts = {}) {
   }
 
   async function doDisconnect() {
+    // each awaited step's time, in one line at log level debug (stepTimer.js; see connectOnce)
+    const timing = stepTimer('stop');
     userDisconnecting = true;
     try {
       // Anything already in flight stops speaking for the service from this line
@@ -3640,6 +3665,7 @@ function createService(opts = {}) {
       if (siteUsage) siteUsage.flush();
       if (usage) { usage.tick(null); if (usage.dirty) { usageStore.set('totals', usage.totals); usage.markSaved(); } usage.reset(); }
       if (usage) send('usage', { totals: usage.totals });   // settle the UI on the final figure
+      timing.step('guard');
       // The adapters point at real resolvers again BEFORE the tunnel goes: in
       // between they would be pointing at an address that no longer routes anywhere.
       if (process.platform === 'darwin') {
@@ -3649,11 +3675,15 @@ function createService(opts = {}) {
       } else {
         try { if (leakGuard) await leakGuard.release(); } catch {}
       }
+      timing.step('tunnel');
       // `tun` is the instance doConnect() started (makeTun), whichever backend
       // it chose — the same one shutdown() tears down.
       await stopAllTuns();
+      timing.step('proxy');
       try { await setProxy(false, {}); } catch {}
+      timing.step('core');
       if (xray) await xray.stop();
+      timing.step('finish');
       store.set('activeServerId', null);
       liveDiagnostics = null;
       pinWatch.clear();
@@ -3663,6 +3693,7 @@ function createService(opts = {}) {
       liveAppRoutes = null;
       cleanupFailed = false;
       send('status', { state: 'disconnected', cause: 'user' });
+      if (getSettings().logLevel === 'debug') send('log', { line: timing.line('disconnect timings'), level: 'info' });
     } catch (e) {
       // A CODE, not a sentence: the desktop says this one in the user's language
       // (net.cleanupFailed) and a headless consumer gets something it can branch on.
