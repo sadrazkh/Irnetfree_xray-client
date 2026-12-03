@@ -679,9 +679,21 @@ jobs:
           path: dist/irnetfree_*_all.ipk
           if-no-files-found: error
       - name: Fetch the OpenWrt image
-        # --retry: on 2026-12-03 this fetch failed with curl's exit 6 (the host
-        # name did not resolve) and the job was red for a network blip.
-        run: curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o /tmp/openwrt-kernel.bin "https://downloads.openwrt.org/releases/${{ matrix.release }}/targets/armsr/armv7/openwrt-${{ matrix.release }}-armsr-armv7-generic-initramfs-kernel.bin"
+        # On 2026-12-03 this fetch failed twice: once the host name did not
+        # resolve (curl's exit 6), once the host answered HTTP errors for over
+        # a minute (exit 22). A release waits for this job (D-033), so a blip
+        # at downloads.openwrt.org must not be one: retries over about two
+        # minutes, then OpenWrt's archive host, which serves the same files.
+        run: |
+          f="openwrt-${{ matrix.release }}-armsr-armv7-generic-initramfs-kernel.bin"
+          for host in downloads.openwrt.org archive.openwrt.org; do
+            if curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o /tmp/openwrt-kernel.bin "https://$host/releases/${{ matrix.release }}/targets/armsr/armv7/$f"; then
+              echo "fetched $f from $host"
+              exit 0
+            fi
+            echo "::warning::$host did not give $f"
+          done
+          exit 1
       - name: Boot, install, connect, assert
         run: |
           set -o pipefail
