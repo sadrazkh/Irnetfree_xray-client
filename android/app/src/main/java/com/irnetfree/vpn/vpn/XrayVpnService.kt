@@ -509,8 +509,15 @@ class XrayVpnService : VpnService() {
                 // over the newer connect's (checked and set under one lock, Generation).
                 if (!generation.ifCurrent(gen) { asked = Asked(gen, sel); VpnState.set(ConnState.CONNECTING, label) }) { onWorker("connect") { finishIfIdle(startId) }; return@Thread }
                 VpnState.addLog("Connecting by itself ($why): $label")
-                prepare(this@XrayVpnService, store, plan, label, wanted = { gen == generation.get() }, recovery = recovery, groupReload = groupReload)
+                prepare(this@XrayVpnService, store, plan, label, gen, recovery = recovery, groupReload = groupReload)
             } catch (e: Throwable) {
+                // Overtaken while prepare() ran — it stops at its next check now: what
+                // startTunnel does with a start that ran to its end overtaken, never a
+                // failure (fail() would take down a tunnel the newer move still holds)
+                if (e is java.util.concurrent.CancellationException && gen != generation.get()) {
+                    onWorker("connect") { VpnState.addLog("Connect superseded — not started"); finishIfIdle(startId) }
+                    return@Thread
+                }
                 Log.e(TAG, "auto start failed", e)
                 val msg = "Could not connect by itself ($why): ${e.message ?: "nothing to connect to"}"
                 // What prepare refuses in so many words — nothing usable selected,
@@ -2213,11 +2220,15 @@ class XrayVpnService : VpnService() {
             }
             Thread {
                 try {
-                    val intent = prepare(ctx, store, plan, label, wanted = { gen == generation.get() })
+                    val intent = prepare(ctx, store, plan, label, gen)
                     if (gen != generation.get()) { VpnState.addLog("Connect cancelled"); return@Thread }
                     intent.putExtra(EXTRA_GEN, gen)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent) else ctx.startService(intent)
                 } catch (e: Throwable) {
+                    // Overtaken while prepare() ran — it stops at its next check now: the same
+                    // line as one that ran to its end overtaken, and nothing more (the move
+                    // that overtook it owns the screen and the tunnel)
+                    if (e is java.util.concurrent.CancellationException && gen != generation.get()) { VpnState.addLog("Connect cancelled"); return@Thread }
                     Log.e(TAG, "connect failed", e)
                     if (generation.ifCurrent(gen) { VpnState.set(ConnState.ERROR, error = e.message ?: "connect failed") }) stopOlder(ctx, gen)
                 }
@@ -2259,13 +2270,24 @@ class XrayVpnService : VpnService() {
 
         /**
          * Everything before the service: pins, endpoints, mux, the config. Blocks; never on the main thread.
-         * [wanted]: false once this connect has been overtaken — the mux test then starts nothing more.
+         * [gen]: this connect's generation. Once a disconnect or a newer connect has moved it on, the
+         * connect is no longer wanted: the mux test starts nothing more, and prepare stops after its
+         * next blocking step with a CancellationException — which its two callers take for
+         * "superseded", as they did a prepare that ran to its end overtaken. Every write of
+         * process-wide state here (the pins saved, the group evictor's plan, the settings it is
+         * "applied" from) happens only while it is still wanted: each tap runs its own prepare
+         * on its own thread, and a slow one overtaken (a pin dial of seconds, a WireGuard name)
+         * used to write after the newer one — the evictor followed the old plan and the screens
+         * read the old connect's settings as the running ones (KI-059).
          * [recovery]: a reconnect of the service's own after a drop (not the user's Connect, nor
          * connect-on-open, nor always-on) — it never runs a mux test, it uses what is kept (Mux.choose).
          * [groupReload]: the reload a group's set-aside asked for (watchGroups) — the gap between such
          * reloads keeps counting (GroupEvict.Evictor.reset).
          */
-        fun prepare(ctx: Context, store: Store, plan0: ConnectionPlan, label: String, wanted: () -> Boolean = { true }, recovery: Boolean = false, groupReload: Boolean = false): Intent {
+        fun prepare(ctx: Context, store: Store, plan0: ConnectionPlan, label: String, gen: Long, recovery: Boolean = false, groupReload: Boolean = false): Intent {
+            val wanted: () -> Boolean = { gen == generation.get() }
+            // Overtaken: no more of this connect — said by an exception, as a timeout is (the callers' catch)
+            fun superseded(): Nothing = throw java.util.concurrent.CancellationException("Connect superseded")
             // Certificate pinning on first use (CertPin.kt): a server whose link
             // asked for allowInsecure is dialled once, its leaf certificate hashed
             // and stored; the config then pins it. The core refuses allowInsecure
@@ -2288,12 +2310,15 @@ class XrayVpnService : VpnService() {
             // time for it. On a path that reads names a certificate is the real
             // site's, not the server's: nothing is learned or dropped from it.
             if (!recovery && !tunnelUp) HelloCut.refresh { line -> VpnState.addLog(line) }
+            if (!wanted()) superseded()
             val cutHello = HelloCut.pathCut
             val pins: List<CertPin.PinUpdate> = if (cutHello) emptyList() else CertPin.learn(plan0, System.currentTimeMillis(),
                 fetch = { srv -> CertPin.fetchLeafPin(srv.address, srv.port, CertPin.sniOf(srv)) },
                 log = { line -> VpnState.addLog(line) })
+            if (!wanted()) superseded()
             val fresh = onMain {
-                if (CertPin.applyPins(store.servers, pins)) store.saveServers()
+                // Overtaken meanwhile: the pins stay unsaved; the next connect to these servers learns them again
+                if (wanted() && CertPin.applyPins(store.servers, pins)) store.saveServers()
                 Fresh(plan0.withRecords { id: String -> store.serverById(id) }, store.settings, store.pool.toList(),
                     (plan0 as? ConnectionPlan.Advanced)?.let { a: ConnectionPlan.Advanced -> store.profileById(a.profileId) })
             }
@@ -2303,9 +2328,14 @@ class XrayVpnService : VpnService() {
             // A group member set aside lately for not answering stays out
             // (GroupEvict: kept across a reconnect of the same plan): the evictor
             // follows this plan from here — what it no longer holds is forgotten
-            // first, so nothing is left out that nobody tests any more.
-            groupEvict.reset(plan, reload = groupReload)
-            val groupSkip: Set<String> = groupEvict.skip().toSet()
+            // first, so nothing is left out that nobody tests any more. Under the
+            // generation's lock, and only while this connect is the latest move:
+            // an overtaken one reset it to its own plan after the newer one had.
+            var groupSkip: Set<String> = emptySet()
+            if (!generation.ifCurrent(gen) {
+                    groupEvict.reset(plan, reload = groupReload)
+                    groupSkip = groupEvict.skip().toSet()
+                }) superseded()
 
             // Which core, exactly as the desktop decides it (EngineChoice.kt):
             // a single server takes its own choice, and a chain/pool/advanced plan
@@ -2335,6 +2365,7 @@ class XrayVpnService : VpnService() {
             // Every WireGuard endpoint that is a name gets an address here, through
             // a resolver that does not believe a fake-IP network (TrustedDns.kt).
             val wgIps = resolveWgEndpoints(plan, s)
+            if (!wanted()) superseded()
 
             // sing-box has its own config format and only ever runs a single
             // server; PattN takes the very same JSON as the in-process core, so
@@ -2348,6 +2379,14 @@ class XrayVpnService : VpnService() {
                 engine = EngineChoice.XRAY
             }
             if (engine == EngineChoice.PATTN && !XrayPattnCore.available(ctx)) {
+                // dialMode's OOB bytes or the `merge` mask (EngineChoice.needsPattn): the
+                // official core has neither, dials without them, and comes up "Connected"
+                // with nothing passing — refused by name instead, as the desktop refuses
+                // without PattN (xrayManager.validateWithFallback). Plaintext VLESS/Trojan
+                // still falls back: the official core refuses that in words of its own.
+                EngineChoice.planServers(plan).firstOrNull { srv: ServerConfig -> EngineChoice.needsPattn(srv) }?.let { srv: ServerConfig ->
+                    throw IllegalStateException(tf("engine.pattnMissing", "name" to srv.name.ifBlank { srv.address }))
+                }
                 VpnState.addLog("Xray-PattN is not bundled for this device (arm64 only) — using the in-process core. A config that needs plaintext VLESS/Trojan will be refused by it.")
                 engine = EngineChoice.XRAY
             }
@@ -2367,6 +2406,7 @@ class XrayVpnService : VpnService() {
                 wanted = wanted,
                 recovery = recovery
             )
+            if (!wanted()) superseded()
             // This session's credentials for the tunnel's own inbounds (LocalAuth.kt):
             // hev and the app's clients present them, no other app has them.
             val auth = LocalAuth.random()
@@ -2396,7 +2436,11 @@ class XrayVpnService : VpnService() {
 
             // What this connect is built from: the screens name every change made
             // after it that the running tunnel does not carry (SettingsApply).
-            VpnState.setApplied(SettingsApply.Applied(s, fresh.profile, SettingsApply.muxRead(store.muxMode, plan, engine), SettingsApply.chainsOf(plan)))
+            // Only while it is the latest move, under the generation's lock: an
+            // overtaken connect's settings over the newer one's were a false
+            // "pending settings", and that holds back group reloads (pendingApply).
+            val applied = SettingsApply.Applied(s, fresh.profile, SettingsApply.muxRead(store.muxMode, plan, engine), SettingsApply.chainsOf(plan))
+            if (!generation.ifCurrent(gen) { VpnState.setApplied(applied) }) superseded()
             // ...and what of the routing would not do what the screen says
             TunnelSetup.routingNotes(plan, s, engine, geo, privateDnsName(ctx)).forEach { line: String -> VpnState.addLog(line) }
 
