@@ -12,22 +12,11 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+// Read and cut through tests/hostSource.js (LF text: the patterns below are written with \n).
+const { text, sliceBetween } = require('./hostSource');
+const MAIN = text('main');
+const SERVICE = text('service');
 
-// CRLF on a Windows checkout (core.autocrlf): the patterns below are written with \n.
-const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-const MAIN = R('src', 'main', 'main.js');
-const SERVICE = R('src', 'server', 'service.js');
-
-/** The source from `start` up to the first `end` after it. */
-function slice(source, label, start, end) {
-  const a = source.indexOf(start);
-  assert.notEqual(a, -1, `${label}: ${start} is gone`);
-  const b = source.indexOf(end, a + start.length);
-  assert.notEqual(b, -1, `${label}: nothing ends ${start}`);
-  return source.slice(a, b + end.length);
-}
 /**
  * Both mirrors of one piece, with the indentation of their scopes levelled.
  * `end` defaults to the close of a function: column 0 in main.js, inside
@@ -36,16 +25,16 @@ function slice(source, label, start, end) {
 function both(start, end) {
   const level = (s) => s.split('\n').map((l) => l.trim()).join('\n');
   return [
-    ['main.js', level(slice(MAIN, 'main.js', start, end || '\n}\n'))],
-    ['service.js', level(slice(SERVICE, 'service.js', start, end || '\n  }\n'))]
+    ['main.js', level(sliceBetween('main', start, end || '\n}\n'))],
+    ['service.js', level(sliceBetween('service', start, end || '\n  }\n'))]
   ];
 }
 // The service answers names through a test seam; main.js through trustedDns itself.
 const seam = (s) => s.replace(/\bresolveName\(/g, 'resolveHost(');
 
 const CONNECT = {
-  'main.js': slice(MAIN, 'main.js', 'async function connectOnce(serverId, opts = {}) {', '\n  return { ok: true, tunError };\n}'),
-  'service.js': slice(SERVICE, 'service.js', 'async function connectOnce(serverId, opts = {}) {', '\n    return { ok: true, tunError };\n  }')
+  'main.js': sliceBetween('main', 'async function connectOnce(serverId, opts = {}) {', '\n  return { ok: true, tunError };\n}'),
+  'service.js': sliceBetween('service', 'async function connectOnce(serverId, opts = {}) {', '\n    return { ok: true, tunError };\n  }')
 };
 
 /* ---------------------------- A1: pinned entry names ---------------------------- */
@@ -102,8 +91,8 @@ test('the connect resolves both kinds of name BEFORE the tunnel and the guard, a
 });
 
 test('a process-route reload keeps the addresses the live tunnel was built for', () => {
-  for (const [label, source] of [['main.js', MAIN], ['service.js', SERVICE]]) {
-    const body = slice(source, label, 'async function rebuildActiveConfig(why) {', 'buildActive(serverId, settings);');
+  for (const label of ['main.js', 'service.js']) {
+    const body = sliceBetween(label, 'async function rebuildActiveConfig(why) {', 'buildActive(serverId, settings);');
     assert.match(body, /if \(livePins\) settings = Object\.assign\(\{\}, settings, livePins\);/, label);
     assert.match(CONNECT[label], /livePins = \{ wgEndpointIps: settings\.wgEndpointIps, entryHostIps: settings\.entryHostIps \};/, label);
   }
@@ -118,8 +107,8 @@ test('both mirrors refuse a chain that lost a member, with the same words, where
   assert.equal(main, service);
   assert.match(main, /The chain “\$\{name\}” lost a server/);
   assert.match(main, /زنجیرهٔ «\$\{name\}» یکی از سرورهایش را از دست داده/, 'bilingual, like every connect error');
-  for (const [label, source] of [['main.js', MAIN], ['service.js', SERVICE]]) {
-    const plan = slice(source, label, 'function buildPlan(serverId, settings) {', 'return { plan, label, entryAddrs };');
+  for (const label of ['main.js', 'service.js']) {
+    const plan = sliceBetween(label, 'function buildPlan(serverId, settings) {', 'return { plan, label, entryAddrs };');
     for (const call of [
       'for (const e of enabled) refuseBroken(e.target);',                   // a pool entry
       'for (const tg of [...targets, ...vias]) refuseBroken(tg);',           // every advanced rule, the default, every base (routing profiles)
@@ -145,7 +134,11 @@ test('a connect that builds no tunnel gives back a guard held for the last one �
     assert.notEqual(release, -1, `${label}: a connect without a tunnel no longer looks for a held guard`);
     assert.match(body.slice(release), /^if \(!settings\.tunMode && !\(tun && tun\.active\)\) \{\n\s*const released = await releaseStrandedGuard\(leakGuard\);\n\s*if \(stale\(\)\) return abandoned;/,
       `${label}: given back — and a disconnect that landed meanwhile still wins`);
-    assert.ok(body.indexOf('let settings = await effectiveSettings();') < release, `${label}: decided on the settings of THIS connect`);
+    // Until 2026-12-03 this looked for `effectiveSettings();`, which neither host
+    // writes (both pass serverId): indexOf was -1 and the order was never checked.
+    const settingsAt = body.indexOf('let settings = await effectiveSettings(serverId);');
+    assert.notEqual(settingsAt, -1, `${label}: the connect no longer reads its settings with effectiveSettings(serverId)`);
+    assert.ok(settingsAt < release, `${label}: decided on the settings of THIS connect`);
     for (const later of ['await ensureCertPins(serverId, settings);', 'withEntryHostIps(serverId, settings)', 'await xray.start(config, runEngine)']) {
       const at = body.indexOf(later);
       assert.notEqual(at, -1, `${label}: ${later} is gone`);
@@ -177,13 +170,13 @@ test('a TUN connect whose tunnel is not up at its end gives back the guard its r
     assert.ok(release < body.indexOf('} else if (settings.blockUdpInProxyMode) {'), label);
   }
   // the recovery says so, on both of its paths, in both mirrors; a reapply passes it on
-  const rec = (src, label, end) => slice(src, label, 'async function runRecovery(reason, attempt) {', end);
-  const main = rec(MAIN, 'main.js', '\n}\n');
+  const rec = (file, end) => sliceBetween(file, 'async function runRecovery(reason, attempt) {', end);
+  const main = rec('main.js', '\n}\n');
   assert.match(main, /res = await reapplyConnection\(\{ recovery: true \}\);/);
   assert.match(main, /res = await doConnect\(serverId, \{ holdKillSwitch: held, recovery: true \}\);/);
-  assert.match(rec(SERVICE, 'service.js', '\n  }\n'), /res = \(xray && xray\.running\) \? await reapplyConnection\(\{ recovery: true \}\) : await doConnect\(serverId, \{ recovery: true \}\);/);
-  assert.match(slice(SERVICE, 'service.js', 'async function reapplyConnection(opts = {}) {', '\n  }\n'), /r = await doConnect\(serverId, \{ recovery: !!opts\.recovery \}\);/);
-  assert.match(slice(SERVICE, 'service.js', 'function doConnect(serverId, opts) {', '\n  }\n'), /const p = connectOnce\(serverId, opts\);/);
+  assert.match(rec('service.js', '\n  }\n'), /res = \(xray && xray\.running\) \? await reapplyConnection\(\{ recovery: true \}\) : await doConnect\(serverId, \{ recovery: true \}\);/);
+  assert.match(sliceBetween('service', 'async function reapplyConnection(opts = {}) {', '\n  }\n'), /r = await doConnect\(serverId, \{ recovery: !!opts\.recovery \}\);/);
+  assert.match(sliceBetween('service', 'function doConnect(serverId, opts) {', '\n  }\n'), /const p = connectOnce\(serverId, opts\);/);
 });
 
 test('an overtaken connect with no receipt releases nothing — without one the release is unconditional and undid the newer connect’s live guard', () => {
@@ -197,13 +190,13 @@ test('an overtaken connect with no receipt releases nothing — without one the 
 
 test('both mirrors re-apply the DNS guard only over a core that is actually running', () => {
   // re-applying the override every 30 s for a core that died only kept the machine pointed at nothing
-  const isActive = (source, label) => {
-    const m = /isActive: \(\) => ([^\n]*),\n/.exec(slice(source, label, 'new DnsGuardWatch({', '});'));
+  const isActive = (label) => {
+    const m = /isActive: \(\) => ([^\n]*),\n/.exec(sliceBetween(label, 'new DnsGuardWatch({', '});'));
     assert.ok(m, `${label}: DnsGuardWatch has no isActive`);
     return m[1];
   };
-  assert.equal(isActive(SERVICE, 'service.js'), isActive(MAIN, 'main.js'));
-  assert.match(isActive(SERVICE, 'service.js'), /&& !!xray\?\.running$/);
+  assert.equal(isActive('service.js'), isActive('main.js'));
+  assert.match(isActive('service.js'), /&& !!xray\?\.running$/);
 });
 
 /* ------------------- fix 18: a server edit waits for a reconnect ------------------- */
@@ -221,7 +214,7 @@ test('both mirrors count an edit of a server the live connection dials as a pend
   assert.match(mainKeys, /if \(appliedSettings && serverEditPending\) keys\.push\('servers'\);/);
   for (const [label, src] of [['main.js', MAIN], ['service.js', SERVICE]]) {
     assert.match(src, /appliedSettings = snapshotApplied\(getSettings\(\)\);\n\s*liveServerIds = planServerIds\(plan\);\n\s*serverEditPending = false;/, `${label}: the connect records what it dials`);
-    const upd = slice(src, label, "'servers:update'", 'return { ok: true, server: servers[idx], servers, live, pendingReconnect: pendingKeys() };');
+    const upd = sliceBetween(label, "'servers:update'", 'return { ok: true, server: servers[idx], servers, live, pendingReconnect: pendingKeys() };');
     assert.match(upd, /const live = !!appliedSettings && liveServerIds\.has\(id\) && dialChanged\(before, servers\[idx\]\);\n\s*if \(live\) serverEditPending = true;/, label);
   }
 });
@@ -330,16 +323,16 @@ test('both mirrors: a drop marks what the live connection muxed for a re-test; a
   // kept as ok, and no write when everything is marked already (mux.test.js, serviceMux.test.js)
   assert.match(mainMark, /const next = markRecheck\(cache, liveMux\.fps\);\nliveMux = null;\nif \(next !== cache\) store\.set\('muxProbes', next\);/);
   // the drop: main.js's onConnectionDrop, the service's recoverFromDrop — past the "not a drop" gates, before any rebuild is decided
-  const mainDrop = slice(MAIN, 'main.js', 'async function onConnectionDrop(reason) {', 'updateOverlay(\'off\');');
+  const mainDrop = sliceBetween('main', 'async function onConnectionDrop(reason) {', 'updateOverlay(\'off\');');
   assert.match(mainDrop, /return;\n\s*\/\/ what the dropped connection muxed: kept for the rebuild, re-tested by the next connect the user or the boot makes\n\s*recheckLiveMux\(\);\n\s*updateOverlay\('off'\);$/);
-  const serviceDrop = slice(SERVICE, 'service.js', 'function recoverFromDrop(reason, seq = null) {', 'if (recoverTimer) return;');
+  const serviceDrop = sliceBetween('service', 'function recoverFromDrop(reason, seq = null) {', 'if (recoverTimer) return;');
   assert.ok(serviceDrop.indexOf('if (reported()) return;') < serviceDrop.indexOf('recheckLiveMux();'), 'a death its own connect reported is no drop of a live connection');
   assert.ok(serviceDrop.indexOf("if (!store.get('activeServerId', null)) return;") < serviceDrop.indexOf('recheckLiveMux();'));
   assert.ok(serviceDrop.indexOf('recheckLiveMux();') < serviceDrop.indexOf('autoReconnectOnNetworkChange'), 'marked whether or not anything rebuilds it');
-  for (const [label, source] of [['main.js', MAIN], ['service.js', SERVICE]]) {
-    const reload = slice(source, label, 'async function rebuildActiveConfig(why) {', 'buildActive(serverId, settings);');
+  for (const label of ['main.js', 'service.js']) {
+    const reload = sliceBetween(label, 'async function rebuildActiveConfig(why) {', 'buildActive(serverId, settings);');
     assert.match(reload, /if \(liveMux\) settings = Object\.assign\(\{\}, settings, \{ muxServerIds: liveMux\.ids \}\);/, `${label}: a process-route reload keeps the live connection's mux`);
-    const off = slice(source, label, 'async function doDisconnect() {', 'cleanupFailed = false;');
+    const off = sliceBetween(label, 'async function doDisconnect() {', 'cleanupFailed = false;');
     assert.match(off, /liveDirectInterface = null;\n\s*liveMux = null;/, label);
   }
 });

@@ -94,15 +94,11 @@ test('ports: a store without ports only gets the mark; the old dns list and the 
 });
 
 test('ports: the defaults are the new ports and carry the mark, desktop and router alike', () => {
-  const fs = require('fs');
-  const path = require('path');
   const { NEW_PORTS } = require('../src/main/settingsMigrate');
-  const blockOf = (f, head) => {
-    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-    const at = src.indexOf(head);
-    assert.ok(at >= 0, f + ': ' + head);
-    return src.slice(at, at + src.slice(at).search(/\r?\n\};/));
-  };
+  // from the head to its closing `};` in column 0, read through tests/hostSource.js (LF): the two
+  // hosts by name, so a DEFAULT_SETTINGS moved into src/main/host/ is still found; configBuilder.js as its text
+  const { read, sliceBetween } = require('./hostSource');
+  const blockOf = (f, head) => sliceBetween(f === 'src/main/configBuilder.js' ? read(f) : f, head, '\n};', { exclusive: true, label: f });
   for (const [f, head, mark] of [['src/main/main.js', 'const DEFAULT_SETTINGS = {', true], ['src/server/service.js', 'const DEFAULT_SETTINGS = {', true], ['src/main/configBuilder.js', 'const SETTINGS_DEFAULTS = {', false]]) {
     const block = blockOf(f, head);
     for (const k of Object.keys(NEW_PORTS)) assert.match(block, new RegExp(k + ': ' + NEW_PORTS[k] + ','), f + ' ' + k);

@@ -18,26 +18,19 @@ const path = require('node:path');
 const H = require('./serviceHarness');
 const { importJson } = require('../src/main/jsonImport');
 const { muxCandidates } = require('../src/main/mux');
+const { text, sliceBetween } = require('./hostSource');
 
 process.setMaxListeners(40);   // every service registers its own exit hook
 test.after(H.cleanupDirs);
 
-const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-const MAIN = R('src', 'main', 'main.js');
-const SERVICE = R('src', 'server', 'service.js');
+// Read and cut through tests/hostSource.js (LF text: the patterns below are written with \n).
+const MAIN = text('main');
+const SERVICE = text('service');
 const FIX = (f) => fs.readFileSync(path.join(__dirname, 'fixtures/json', f), 'utf8');
 const jsonServer = (f, over) => Object.assign(importJson(FIX(f)).servers[0], over);
 // names answered without the network (the entry hosts are resolved under TUN)
 const DEPS = { resolveHost: async () => ({ ips: ['203.0.113.7'] }) };
 
-/** The source from `start` up to the first `end` after it. */
-function slice(source, start, end) {
-  const a = source.indexOf(start);
-  assert.notEqual(a, -1, `${start} is gone`);
-  const b = source.indexOf(end, a + start.length);
-  assert.notEqual(b, -1, `nothing ends ${start}`);
-  return source.slice(a, b + end.length);
-}
 const level = (s) => s.split('\n').map((l) => l.trim()).join('\n');
 
 /* ------------------------------ the router, for real ------------------------------ */
@@ -135,8 +128,8 @@ test('the router enters a JSON server where it really dials: the chain fixture a
 });
 
 test('both mirrors take a server’s entry addresses from entryAddressesOf — a link server’s address as always, a JSON server’s entries, a raw one’s whole config', () => {
-  for (const [label, src, end] of [['main.js', MAIN, '\n}\n'], ['service.js', SERVICE, '\n  }\n']]) {
-    const body = level(slice(src, 'function buildPlan(serverId, settings) {', end));
+  for (const [label, end] of [['main.js', '\n}\n'], ['service.js', '\n  }\n']]) {
+    const body = level(sliceBetween(label, 'function buildPlan(serverId, settings) {', end));
     assert.equal(/\.address\)/.test(body), false, `${label}: no entry read off a record's address any more`);
     assert.match(body, /if \(tg === 'chain'\) \{ if \(legacyChain\[0\]\) entryAddrs\.push\(\.\.\.entryAddressesOf\(legacyChain\[0\]\)\); return; \}/, label);
     assert.match(body, /if \(m && m\[0\]\) entryAddrs\.push\(\.\.\.entryAddressesOf\(m\[0\]\)\);/, label);
@@ -165,8 +158,8 @@ test('a raw single server is no mux candidate where it runs as written; under TU
 /* ------------------------------ the desktop, as text ------------------------------ */
 
 test('raw runs only where rawApplies: the desktop in proxy mode — main.js and service.js choose it with the one predicate', () => {
-  for (const [label, src, end, args] of [['main.js', MAIN, '\n}\n', 'plan, settings, RAW_OPTS'], ['service.js', SERVICE, '\n  }\n', 'plan, settings, RAW_OPTS']]) {
-    const body = level(slice(src, 'function buildActive(serverId, settings) {', end));
+  for (const [label, end, args] of [['main.js', '\n}\n', 'plan, settings, RAW_OPTS'], ['service.js', '\n  }\n', 'plan, settings, RAW_OPTS']]) {
+    const body = level(sliceBetween(label, 'function buildActive(serverId, settings) {', end));
     assert.ok(body.includes(`const rawServer = rawServerOf(${args});`), label);
     assert.match(body, /if \(rawServer && engineFormat\(engine\) === 'sing-box'\) engine = xray\.resolveEngine\('xray'\)\.id;/, label);
     assert.match(body, /if \(rawServer\) \{\nconfig = buildRawConfig\(rawServer, settings\);\n\} else if \(engineFormat\(engine\) === 'sing-box'\) \{/, label);
@@ -176,11 +169,11 @@ test('raw runs only where rawApplies: the desktop in proxy mode — main.js and 
 });
 
 test('both connects say raw mode once, right after the config is built; a TUN is never raw, so its DNS hijack is the app’s as before; the meter skips a raw config’s dialers', () => {
-  for (const [label, src, start, end, args] of [
-    ['main.js', MAIN, 'async function connectOnce(serverId, opts = {}) {', '\n  return { ok: true, tunError };\n}', 'plan, settings, RAW_OPTS'],
-    ['service.js', SERVICE, 'async function connectOnce(serverId, opts = {}) {', '\n    return { ok: true, tunError };\n  }', 'plan, settings, RAW_OPTS']
+  for (const [label, start, end, args] of [
+    ['main.js', 'async function connectOnce(serverId, opts = {}) {', '\n  return { ok: true, tunError };\n}', 'plan, settings, RAW_OPTS'],
+    ['service.js', 'async function connectOnce(serverId, opts = {}) {', '\n    return { ok: true, tunError };\n  }', 'plan, settings, RAW_OPTS']
   ]) {
-    const body = level(slice(src, start, end));
+    const body = level(sliceBetween(label, start, end));
     const built = body.indexOf('buildActive(serverId, settings)');
     const note = body.indexOf(`for (const note of rawModeNotes(${args})) send('log', note);`);
     assert.ok(built > -1 && note > built, `${label}: the note follows the build`);

@@ -32,23 +32,11 @@ const ROUTING_CSS = R('src', 'renderer', 'routing.css');
 const PAYLOAD = JSON.parse(R('tests', 'fixtures', 'routing', 'profile-payload.json'));
 const LINK = R('tests', 'fixtures', 'routing', 'profile-link.txt').trim();
 
-/** A top-level (async) function of app.js, as source: a one-liner whole, else up to the `}` in column 0 that closes it. */
-function fnSource(name) {
-  let start = APP.indexOf(`\nfunction ${name}(`);
-  if (start === -1) start = APP.indexOf(`\nasync function ${name}(`);
-  assert.ok(start > -1, `app.js has no function ${name}`);
-  const eol = APP.indexOf('\n', start + 1);
-  if (/\}\s*$/.test(APP.slice(start + 1, eol))) return APP.slice(start, eol);
-  const end = APP.indexOf('\n}\n', eol);
-  assert.ok(end > -1, `app.js: ${name} does not end in column 0`);
-  return APP.slice(start, end + 2);
-}
-/** A top-level one-line `const NAME = …;` of app.js, as source. */
-function constSource(name) {
-  const m = APP.match(new RegExp(`\\nconst ${name} = [^\\n]*;\\n`));
-  assert.ok(m, `app.js has no const ${name}`);
-  return m[0];
-}
+const rendererSource = require('./rendererSource');
+/** A top-level (async) function of the renderer scripts, as source: a one-liner whole, else up to the `}` in column 0 that closes it (tests/rendererSource.js). */
+const fnSource = (name) => rendererSource.fn(name, { cut: 'column0' });
+/** A top-level one-line `const NAME = …;` of the renderer scripts, as source. */
+const constSource = (name) => rendererSource.constOf(name);
 /** One language's value of a key (fa is the first table, en the second). */
 function str(lang, key) {
   const enAt = I18N.indexOf('\n  en: {');

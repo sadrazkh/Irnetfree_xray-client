@@ -556,7 +556,7 @@ test('desktop: main.js registers the four channels on the shared api', () => {
   for (const [ch, fn] of [['routing:shareProfile', 'shareProfile'], ['routing:shareChain', 'shareChain'], ['routing:importPreview', 'importPreview'], ['routing:import', 'importShare']]) {
     assert.match(MAIN, new RegExp(`ipcMain\\.handle\\('${ch}', \\(e, arg\\) => routeShare\\.${fn}\\(arg\\)\\);`));
   }
-  const block = MAIN.slice(MAIN.indexOf('const routeShare = createRouteShareApi({'), MAIN.indexOf("ipcMain.handle('routing:shareProfile'"));
+  const block = require('./hostSource').sliceBetween('main', 'const routeShare = createRouteShareApi({', "ipcMain.handle('routing:shareProfile'", { exclusive: true });
   assert.match(block, /linkOf: buildShareLink/);
   assert.match(block, /parseMany/);
   assert.match(block, /identityOf: \(s\) => serverIdentity\(s, true\)/);

@@ -94,32 +94,27 @@ test('a choice is coalesced, not a store write per click — and a shutdown stil
 
 // CRLF on a Windows checkout (core.autocrlf): the patterns below are written with \n.
 const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-const MAIN = R('src', 'main', 'main.js');
-const SERVICE = R('src', 'server', 'service.js');
-function slice(source, label, start, end) {
-  const a = source.indexOf(start);
-  assert.notEqual(a, -1, `${label}: ${start} is gone`);
-  const b = source.indexOf(end, a + start.length);
-  assert.notEqual(b, -1, `${label}: nothing ends ${start}`);
-  return source.slice(a, b + end.length);
-}
+// the hosts are read and cut through tests/hostSource.js (LF too)
+const { text, sliceBetween } = require('./hostSource');
+const MAIN = text('main');
+const SERVICE = text('service');
 const level = (s) => s.split('\n').map((l) => l.trim()).join('\n');
 
 test('main.js keeps the selection exactly as the service does, and hands it back at launch', () => {
-  const main = level(slice(MAIN, 'main.js', 'function setSelection(id) {', '\n}\n'));
-  const service = level(slice(SERVICE, 'service.js', 'function setSelection(id) {', '\n  }\n'));
+  const main = level(sliceBetween('main', 'function setSelection(id) {', '\n}\n'));
+  const service = level(sliceBetween('service', 'function setSelection(id) {', '\n  }\n'));
   assert.equal(main, service);
   assert.match(main, /store\.setLazy\('selectedServerId', v\)/, 'coalesced');
   assert.match(MAIN, /ipcMain\.handle\('selection:set', \(e, id\) => setSelection\(id\)\);/);
   assert.match(SERVICE, /'selection:set': \(id\) => setSelection\(id\),/);
-  for (const [label, src] of [['main.js', MAIN], ['service.js', SERVICE]]) {
-    const init = slice(src, label, label === 'main.js' ? "ipcMain.handle('app:init', () => ({" : "'app:init': () => ({", '})');
+  for (const label of ['main.js', 'service.js']) {
+    const init = sliceBetween(label, label === 'main.js' ? "ipcMain.handle('app:init', () => ({" : "'app:init': () => ({", '})');
     assert.match(init, /selectedServerId: store\.get\('selectedServerId', null\),/, label);
     assert.match(init, /lastServerId: store\.get\('lastServerId', null\),/, label);
   }
   // a coalesced write must reach the disk on the way out
-  assert.match(slice(MAIN, 'main.js', 'async function teardownForQuit() {', '\n}'), /store\.flush\(\)/);
-  assert.match(slice(SERVICE, 'service.js', 'async function shutdown() {', '\n  }'), /store\.flush\(\)/);
+  assert.match(sliceBetween('main', 'async function teardownForQuit() {', '\n}'), /store\.flush\(\)/);
+  assert.match(sliceBetween('service', 'async function shutdown() {', '\n  }'), /store\.flush\(\)/);
   // both bridges carry it
   assert.match(R('src', 'preload', 'preload.js'), /setSelection: \(id\) => ipcRenderer\.invoke\('selection:set', id\),/);
   assert.match(R('src', 'server', 'web-api.js'), /setSelection: \(id\) => invoke\('selection:set', id\),/);

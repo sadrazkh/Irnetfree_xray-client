@@ -23,28 +23,14 @@ const vm = require('node:vm');
 
 // CRLF on a Windows checkout (core.autocrlf): the patterns below are written with \n.
 const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-const APP = R('src', 'renderer', 'app.js');
 const I18N = R('src', 'renderer', 'i18n.js');
 const CSS = ['styles.css', 'home.css', 'lists.css', 'routing.css', 'settings.css', 'skins.css'].map((f) => R('src', 'renderer', f)).join('\n');
 
-/** A top-level (async) function of app.js, as source. */
-function fnSource(name) {
-  let start = APP.indexOf(`\nfunction ${name}(`);
-  if (start === -1) start = APP.indexOf(`\nasync function ${name}(`);
-  assert.ok(start > -1, `app.js has no function ${name}`);
-  let depth = 0, j = APP.indexOf('{', APP.indexOf(')', start));
-  for (; j < APP.length; j++) {
-    if (APP[j] === '{') depth++;
-    else if (APP[j] === '}' && --depth === 0) break;
-  }
-  return APP.slice(start, j + 1);
-}
-/** A top-level one-line `const NAME = …;` of app.js, as source. */
-function constSource(name) {
-  const m = APP.match(new RegExp(`\\nconst ${name} = [^\\n]*;\\n`));
-  assert.ok(m, `app.js has no const ${name}`);
-  return m[0];
-}
+const rendererSource = require('./rendererSource');
+/** A top-level (async) function of the renderer scripts, as source, by counting braces (tests/rendererSource.js). */
+const fnSource = (name) => rendererSource.fn(name);
+/** A top-level one-line `const NAME = …;` of the renderer scripts, as source. */
+const constSource = (name) => rendererSource.constOf(name);
 /** Compile these app.js functions in a context of fakes; returns the context. */
 function compile(names, globals, prelude = '') {
   const ctx = vm.createContext(globals);

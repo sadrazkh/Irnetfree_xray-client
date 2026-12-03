@@ -27,8 +27,6 @@ for (const fn of ['execFile', 'execFileSync', 'spawn']) {
   };
 }
 const { createService, DEFAULT_SETTINGS } = require('../src/server/service');
-// main.js requires Electron at load, so its defaults are read as text
-const MAIN_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
 
 const fakes = require('./gatewayFakes');
 
@@ -43,7 +41,8 @@ test.after(async () => { await service.shutdown(); try { fs.rmSync(dir, { recurs
 
 test('both DEFAULT_SETTINGS carry lanBypassMacs = []', () => {
   assert.deepEqual(DEFAULT_SETTINGS.lanBypassMacs, []);
-  const block = MAIN_SRC.slice(MAIN_SRC.indexOf('const DEFAULT_SETTINGS = {'));
+  // main.js requires Electron at load, so its defaults are read as text
+  const block = require('./hostSource').sliceBetween('main', 'const DEFAULT_SETTINGS = {', null);
   assert.match(block.slice(0, block.indexOf('\n};')), /^  lanBypassMacs: \[\],$/m, 'main.js DEFAULT_SETTINGS has the same default');
 });
 

@@ -41,17 +41,9 @@ const LISTS = R('src', 'renderer', 'lists.css');
 const HOME = R('src', 'renderer', 'home.css');
 const ROUTING = R('src', 'renderer', 'routing.css');
 
-/** A top-level (async) function of app.js, as source: a one-liner whole, else up to the `}` in column 0 that closes it. */
-function fnSource(name) {
-  let start = APP.indexOf(`\nfunction ${name}(`);
-  if (start === -1) start = APP.indexOf(`\nasync function ${name}(`);
-  assert.ok(start > -1, `app.js has no function ${name}`);
-  const eol = APP.indexOf('\n', start + 1);
-  if (/\}\s*$/.test(APP.slice(start + 1, eol))) return APP.slice(start, eol);
-  const end = APP.indexOf('\n}\n', eol);
-  assert.ok(end > -1, `app.js: ${name} does not end in column 0`);
-  return APP.slice(start, end + 2);
-}
+const rendererSource = require('./rendererSource');
+/** A top-level (async) function of the renderer scripts, as source: a one-liner whole, else up to the `}` in column 0 that closes it (tests/rendererSource.js). */
+const fnSource = (name) => rendererSource.fn(name, { cut: 'column0' });
 /** Both languages' tables, as the renderer has them. */
 function i18n() {
   const ctx = { window: {}, document: { documentElement: {}, querySelectorAll: () => [] } };

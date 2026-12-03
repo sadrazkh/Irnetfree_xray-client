@@ -207,25 +207,18 @@ test('a switch overtaken by a newer connect leaves that connect’s core alone',
 
 /* ------------------------ main.js: the same steps, as text ------------------------ */
 
-// CRLF on a Windows checkout (core.autocrlf): the patterns below are written with \n.
-const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-const MAIN = R('src', 'main', 'main.js');
-const SERVICE = R('src', 'server', 'service.js');
-function slice(source, label, startAt, end) {
-  const a = source.indexOf(startAt);
-  assert.notEqual(a, -1, `${label}: ${startAt} is gone`);
-  const b = source.indexOf(end, a + startAt.length);
-  assert.notEqual(b, -1, `${label}: nothing ends ${startAt}`);
-  return source.slice(a, b + end.length);
-}
+// Read and cut through tests/hostSource.js (LF text: the patterns below are written with \n).
+const { text, sliceBetween } = require('./hostSource');
+const MAIN = text('main');
+const SERVICE = text('service');
 const CONNECT = {
-  'main.js': slice(MAIN, 'main.js', 'async function connectOnce(serverId, opts = {}) {', '\n  return { ok: true, tunError };\n}'),
-  'service.js': slice(SERVICE, 'service.js', 'async function connectOnce(serverId, opts = {}) {', '\n    return { ok: true, tunError };\n  }')
+  'main.js': sliceBetween('main', 'async function connectOnce(serverId, opts = {}) {', '\n  return { ok: true, tunError };\n}'),
+  'service.js': sliceBetween('service', 'async function connectOnce(serverId, opts = {}) {', '\n    return { ok: true, tunError };\n  }')
 };
 
 test('both mirrors: a disconnect marks the generation it leaves, before it awaits anything', () => {
-  for (const [label, src, end] of [['main.js', MAIN, '\n}\n'], ['service.js', SERVICE, '\n  }\n']]) {
-    const body = slice(src, label, 'async function doDisconnect() {', end);
+  for (const [label, end] of [['main.js', '\n}\n'], ['service.js', '\n  }\n']]) {
+    const body = sliceBetween(label, 'async function doDisconnect() {', end);
     assert.match(body, /connGen\+\+;\n\s*disconnectGen = connGen;\n/, label);
     assert.ok(body.indexOf('disconnectGen = connGen;') < body.indexOf('await '), `${label}: marked before the first await`);
   }
@@ -238,7 +231,7 @@ test('both mirrors: a disconnect marks the generation it leaves, before it await
   // the same way (KI-045; run in serviceGateway.test.js). The desktop's quit
   // leaves that core to its exit hook (desktopLifecycle.test.js).
   assert.equal([...SERVICE.matchAll(/disconnectGen = /g)].length, 3, 'service.js: declared once, set by the disconnect and the shutdown');
-  const down = slice(SERVICE, 'service.js', 'async function shutdown() {', '\n  }\n');
+  const down = sliceBetween('service', 'async function shutdown() {', '\n  }\n');
   assert.match(down, /connGen\+\+;\n\s*disconnectGen = connGen;\n\s*recoverGen\+\+;\n/, 'service.js shutdown');
   assert.ok(down.indexOf('recoverGen++;') < down.indexOf('await '), 'service.js shutdown: the generations move before the first await');
 });
@@ -252,7 +245,7 @@ test('both mirrors: past the core’s start every gate gives way, and only a dis
     // that died on start — nothing left to stop) and giveWay's answer
     assert.equal([...after.matchAll(/return abandoned;/g)].length, 2, `${label}: a gate after the start that does not give way`);
     assert.ok([...after.matchAll(/return giveWay\(/g)].length >= 4, `${label}: every gate after the start gives way`);
-    const give = slice(body, label, 'const giveWay = async (', 'return abandoned;');
+    const give = sliceBetween(body, 'const giveWay = async (', 'return abandoned;', { label });
     assert.match(give, /if \(connGen === disconnectGen/, `${label}: a newer connect owns what it finds`);
     assert.match(give, /ownCore && xray\.proc === ownCore/, `${label}: only the core this call started, while it is still the one running`);
     assert.ok(body.indexOf('const giveWay = async (') > started, `${label}: defined once the core is known`);
@@ -261,13 +254,13 @@ test('both mirrors: past the core’s start every gate gives way, and only a dis
     assert.match(body, /guardToken = \(udp && udp\.token\) \|\| guardToken;/, label);
   }
   // the desktop's quiet stop is its reload flag; the service's its counter (as abortGateway's)
-  assert.match(slice(CONNECT['main.js'], 'main.js', 'const giveWay = async (', 'return abandoned;'), /xrayReloading\+\+;[^\n]*\n\s*try \{ await xray\.stop\(\); \}[^\n]*finally \{ xrayReloading--; \}/);
-  assert.match(slice(CONNECT['service.js'], 'service.js', 'const giveWay = async (', 'return abandoned;'), /quietStops\+\+;\n\s*try \{ await xray\.stop\(\); \}[^\n]*finally \{ quietStops--; \}/);
+  assert.match(sliceBetween(CONNECT['main.js'], 'const giveWay = async (', 'return abandoned;', { label: 'main.js' }), /xrayReloading\+\+;[^\n]*\n\s*try \{ await xray\.stop\(\); \}[^\n]*finally \{ xrayReloading--; \}/);
+  assert.match(sliceBetween(CONNECT['service.js'], 'const giveWay = async (', 'return abandoned;', { label: 'service.js' }), /quietStops\+\+;\n\s*try \{ await xray\.stop\(\); \}[^\n]*finally \{ quietStops--; \}/);
 });
 
 test('main.js: a server switch’s kill switch is lifted again when a disconnect overtook it, and so is a LAN rule added after the disconnect’s removal', () => {
   const body = CONNECT['main.js'];
-  const give = slice(body, 'main.js', 'const giveWay = async (', 'return abandoned;');
+  const give = sliceBetween(body, 'const giveWay = async (', 'return abandoned;', { label: 'main.js' });
   assert.match(give, /if \(armedHere\) \{\n\s*try \{ await disarmKillSwitch\(\); \}[^\n]*\n\s*send\('killswitch', \{ engaged: false \}\);/);
   // the TUN gate and the last gate both hand the switch's block over
   assert.equal([...body.matchAll(/return giveWay\(switchArmed\);/g)].length, 2);
@@ -315,7 +308,7 @@ function reapplyUnderCancel({ overtaker }) {
       return { ok: true, added: true };
     }
     async function disarmKillSwitch() { env.calls.push('disarm'); killEngaged = false; }
-    ${slice(MAIN, 'main.js', 'async function reapplyConnection(opts = {}) {', '\n}')}
+    ${sliceBetween('main', 'async function reapplyConnection(opts = {}) {', '\n}')}
     return { reapply: reapplyConnection, killEngaged: () => killEngaged };
   `);
   return Object.assign(make(env), { calls, sent });
@@ -338,12 +331,12 @@ test('main.js: a newer connect landing in the same arm owns the kill switch — 
 });
 
 test('main.js: the tray’s Disconnect is the Cancel while connecting, and a connect started from the tray ends on a status', () => {
-  const tray = slice(MAIN, 'main.js', 'function trayMenuTemplate() {', '\n}');
+  const tray = sliceBetween('main', 'function trayMenuTemplate() {', '\n}');
   assert.match(tray, /const stop = trayStopItem\(\{ active: !!active, state: lastStatus, en \}\);/);
   assert.match(tray, /\{ label: stop\.label, enabled: stop\.enabled, click: \(\) => \{ bootCancelled = true; doDisconnect\(\); \} \}/);
   assert.match(tray, /if \(connGen !== disconnectGen\) send\('status', \{ state: 'error', message: e\.message \}\);/,
     'a failed tray connect left the window on "Connecting…" — unless a disconnect (its Cancel) overtook it');
-  const send = slice(MAIN, 'main.js', 'function send(channel, payload) {', '\n}');
+  const send = sliceBetween('main', 'function send(channel, payload) {', '\n}');
   assert.match(send, /if \(channel === 'status' && payload && payload\.state\) lastStatus = payload\.state;/);
   assert.ok(send.indexOf('lastStatus = payload.state') < send.indexOf('refreshTray()'), 'recorded before the tray is rebuilt from it');
   assert.match(MAIN, /^let lastStatus = 'disconnected';$/m);

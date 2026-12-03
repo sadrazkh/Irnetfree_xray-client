@@ -23,22 +23,11 @@ const vm = require('node:vm');
 const { checkPage, serveRenderer, findBrowser, renderInBrowser } = require('./renderCheck');
 
 const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-const APP = R('src', 'renderer', 'app.js');
 const CSS = R('src', 'renderer', 'settings.css');
 
-/** A top-level function of app.js, by brace counting from its body's brace (default arguments may hold parentheses). */
-function fnSource(name) {
-  let start = APP.indexOf(`\nfunction ${name}(`);
-  if (start === -1) start = APP.indexOf(`\nasync function ${name}(`);
-  assert.ok(start > -1, `app.js has no function ${name}`);
-  let depth = 0;
-  let j = APP.indexOf(') {', start) + 2;
-  for (; j < APP.length; j++) {
-    if (APP[j] === '{') depth++;
-    else if (APP[j] === '}' && --depth === 0) break;
-  }
-  return APP.slice(start, j + 1);
-}
+const rendererSource = require('./rendererSource');
+/** A top-level function of the renderer scripts, by brace counting from its body's brace (default arguments may hold parentheses; tests/rendererSource.js). */
+const fnSource = (name) => rendererSource.fn(name, { open: 'body' });
 
 const FNS = ['escapeHtml', 'readTunApps', 'readTunAppTargets', 'tunAppDefault', 'tunAppTargetOptions', 'renderTunAppList',
   'pileFolds', 'setPileFold', 'pileHead', 'makeSearchSelect'];

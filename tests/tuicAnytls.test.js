@@ -192,9 +192,7 @@ test('a LAN user whose config is a TUIC / AnyTLS is blocked, never the owner’s
 
 test('the connect (desktop and headless service): sing-box missing, the router, a pin — each said by name, never an Xray fallback', () => {
   for (const file of ['src/main/main.js', 'src/server/service.js']) {
-    const src = R(file);
-    const at = src.indexOf('function buildActive(');
-    const body = src.slice(at, src.indexOf('return { plan, label, entryAddrs, config, geoWarn, engine };', at));
+    const body = require('./hostSource').sliceBetween(file, 'function buildActive(', 'return { plan, label, entryAddrs, config, geoWarn, engine };', { exclusive: true });
     assert.match(body, /const sbOnly = plan\.mode === 'single' && isSingboxOnly\(plan\.server\) \? plan\.server : null;/, file);
     assert.match(body, /if \(sbOnly && !xray\.resolveBin\('sing-box'\)\) throw new Error\(singboxOnlyError\(sbOnly, 'missing', settings\.lang\)\);/, file);
     assert.ok(body.indexOf("singboxOnlyError(sbOnly, 'missing'") < body.indexOf('xray.resolveEngine(chooseEngine('), file + ': before resolveEngine falls back to Xray');

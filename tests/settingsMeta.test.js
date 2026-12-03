@@ -187,8 +187,7 @@ test('mux defaults to off in both processes (the owner: nothing changes unless h
   // the service's table is exported; main.js requires Electron at load, so it is read as text
   const { DEFAULT_SETTINGS } = require('../src/server/service');
   assert.equal(DEFAULT_SETTINGS.mux, 'off');
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
-  const block = main.slice(main.indexOf('const DEFAULT_SETTINGS = {'));
+  const block = require('./hostSource').sliceBetween('main', 'const DEFAULT_SETTINGS = {', null);
   assert.match(block.slice(0, block.indexOf('\n};')), /^ {2}mux: 'off'$/m, 'main.js DEFAULT_SETTINGS has the same default');
   assert.ok(RECONNECT_KEYS.includes('mux'));
   for (const to of ['auto', 'on']) assert.deepEqual(pendingReconnectKeys(applied(), baseSettings({ mux: to })), ['mux'], `off → ${to}`);
@@ -231,8 +230,7 @@ test('every key pendingKeys() can add beyond the settings has a name in both lan
   // dialog showed the raw "set.servers" in both languages.
   const i18n = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'i18n.js'), 'utf8');
   for (const file of ['src/server/service.js', 'src/main/main.js']) {
-    const src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-    const body = src.slice(src.indexOf('function pendingKeys() {'), src.indexOf('function planServerIds(plan) {'));
+    const body = require('./hostSource').sliceBetween(file, 'function pendingKeys() {', 'function planServerIds(plan) {', { exclusive: true });
     const extra = [...body.matchAll(/keys\.push\('([A-Za-z]+)'\)/g)].map(m => m[1]);
     assert.deepEqual(extra, ['servers'], `${file}: the extra keys pendingKeys() reports`);
     for (const key of extra) {
