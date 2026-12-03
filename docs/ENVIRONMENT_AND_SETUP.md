@@ -90,7 +90,7 @@ Secrets the release uses: `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `AND
 
 Release flow [V: `release.yml`, since v1.48.0]: tag → the tests and the builds run side by side (`npm version` syncs each build to the tag; `SHA256SUMS-<os>.txt`, `SHA256SUMS-android.txt`, `SHA256SUMS-openwrt.txt`; the APK is checked for its tunnel, cores and geo files, its certificate and its versionCode) → when all passed, `publish` attaches every file in one step. A failure publishes nothing. The workflow sets no release body; `docs/releases/` holds notes per version.
 
-Reading a failure without a GitHub login: job logs need a sign-in, annotations do not. The Android unit-test job names its failed tests (or the Kotlin compiler's errors) and the OpenWrt job the last lines of its smoke run as annotations: `GET https://api.github.com/repos/sadrazkh/Irnetfree_xray-client/check-runs/<job id>/annotations`.
+Reading a failure without a GitHub login: job logs need a sign-in, annotations do not. The Android unit-test job names its failed tests (or the Kotlin compiler's errors) and the OpenWrt job the last lines of its smoke run as annotations: `GET https://api.github.com/repos/sadrazkh/Irnetfree_xray-client/check-runs/<job id>/annotations`. The smoke run's own last lines start `QEMU-SMOKE OK` or `QEMU-SMOKE FAILED:` and name what it waited for and for how long; a boot that failed before `guest-smoke.sh` started is booted once more in a fresh QEMU, and the log says `QEMU-SMOKE: boot attempt 1 of 2 failed …` (D-036, KI-081).
 
 ## Website (GitHub Pages)
 
