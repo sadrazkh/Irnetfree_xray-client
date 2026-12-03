@@ -26,7 +26,10 @@ jobs:
     # docs-only commit used to run all thirteen. The unit tests always run. A
     # tag (the release runs this workflow), a new branch, a manual run, a list
     # of 300 files or more and any error here all mean "everything": a skipped
-    # job must never be how a regression reaches a release.
+    # job must never be how a regression reaches a release. A push to a branch
+    # other than main is compared with main, not with the push before it: a
+    # newer push cancels the older run, and the older push's changes must still
+    # be tested by the newer one.
     name: what changed
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -48,19 +51,26 @@ jobs:
           BEFORE: ${{ github.event.before }}
           SHA: ${{ github.sha }}
           PR: ${{ github.event.pull_request.number }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
         run: |
           everything() {
             for k in android cores openwrt; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
             echo "every job runs: $1"
             exit 0
           }
+          DEFAULT="${DEFAULT:-main}"
           case "$REF" in refs/tags/*) everything "a tag" ;; esac
           if [ "$EVENT" = pull_request ] && [ -n "$PR" ]; then
             files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')" || everything "the pull request's files could not be read"
-          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+          elif [ "$EVENT" = push ] && [ "$REF" = "refs/heads/$DEFAULT" ]; then
+            # on main no run is cancelled: this push's own commits are what is new
+            { [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; } || everything "a push to $DEFAULT with no earlier commit"
             files="$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq '.files[].filename')" || everything "the push's files could not be read"
+          elif [ "$EVENT" = push ]; then
+            # a branch: everything it changed since it left main
+            files="$(gh api "repos/$REPO/compare/$DEFAULT...$SHA" --jq '.files[].filename')" || everything "the branch's files could not be read"
           else
-            everything "$EVENT with no earlier commit to compare with"
+            everything "$EVENT"
           fi
           n="$(printf '%s\n' "$files" | grep -c . || true)"
           [ "$n" -gt 0 ] || everything "no changed file listed"

@@ -638,14 +638,16 @@ function runChanges(bash, t, env, files) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const out = path.join(dir, 'out');
   fs.writeFileSync(out, '');
+  const asked = path.join(dir, 'asked');
+  const record = `echo "$*" >> '${asked.replace(/\\/g, '/')}'`;
   const prelude = files === null
-    ? 'gh() { return 1; }'
-    : 'gh() { printf \'%s\\n\' ' + files.map(f => `'${f}'`).join(' ') + '; }';
+    ? `gh() { ${record}; return 1; }`
+    : `gh() { ${record}; printf '%s\\n' ` + files.map(f => `'${f}'`).join(' ') + '; }';
   const file = path.join(dir, 'step.sh');
   fs.writeFileSync(file, prelude + '\n' + changesStep());
   const r = spawnSync(bash, ['--noprofile', '--norc', '-eo', 'pipefail', file], {
     encoding: 'utf8',
-    env: Object.assign({}, process.env, { GITHUB_OUTPUT: out, REPO: 'o/r', SHA: 'b'.repeat(40), PR: '', BEFORE: '', EVENT: 'push', REF: 'refs/heads/x' }, env)
+    env: Object.assign({}, process.env, { GITHUB_OUTPUT: out, REPO: 'o/r', SHA: 'b'.repeat(40), PR: '', BEFORE: '', EVENT: 'push', REF: 'refs/heads/x', DEFAULT: 'main' }, env)
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const got = {};
@@ -653,6 +655,7 @@ function runChanges(bash, t, env, files) {
     const m = /^(\w+)=(\w+)$/.exec(l);
     if (m) got[m[1]] = m[2];
   }
+  Object.defineProperty(got, 'asked', { value: fs.existsSync(asked) ? fs.readFileSync(asked, 'utf8') : '', enumerable: false });
   return got;
 }
 
@@ -670,10 +673,20 @@ test('a docs change runs the unit tests only; a tag, a new branch or an unreadab
   assert.deepEqual(runChanges(bash, t, push, ['.github/workflows/test.yml']), all);
   assert.deepEqual(runChanges(bash, t, push, ['package.json']), all);
   assert.deepEqual(runChanges(bash, t, { REF: 'refs/tags/v1.48.0-beta.1' }, ['docs/x.md']), all, 'a tag runs everything');
-  assert.deepEqual(runChanges(bash, t, { EVENT: 'push', BEFORE: '0'.repeat(40) }, ['docs/x.md']), all, 'a new branch has nothing to compare with');
   assert.deepEqual(runChanges(bash, t, { EVENT: 'workflow_dispatch' }, ['docs/x.md']), all);
   assert.deepEqual(runChanges(bash, t, push, null), all, 'an API error runs everything');
   assert.deepEqual(runChanges(bash, t, { EVENT: 'pull_request', PR: '7' }, ['docs/a.md']), none);
+  // A branch is compared with main, not with the push before: a newer push cancels
+  // the older run, and the older push's changes must still be tested by the newer one.
+  const branch = runChanges(bash, t, push, ['docs/x.md']);
+  assert.match(branch.asked, /compare\/main\.\.\.b{40}/, 'a branch push lists what the branch changed since main');
+  const fresh = runChanges(bash, t, { EVENT: 'push', BEFORE: '0'.repeat(40) }, ['docs/x.md']);
+  assert.deepEqual(fresh, none, 'a new branch is compared with main too');
+  // main itself: no run there is cancelled, so this push's own commits are what is new
+  const onMain = runChanges(bash, t, { EVENT: 'push', REF: 'refs/heads/main', BEFORE: 'a'.repeat(40) }, ['docs/x.md']);
+  assert.deepEqual(onMain, none);
+  assert.match(onMain.asked, /compare\/a{40}\.\.\.b{40}/);
+  assert.deepEqual(runChanges(bash, t, { EVENT: 'push', REF: 'refs/heads/main', BEFORE: '0'.repeat(40) }, ['docs/x.md']), all);
 });
 
 test('every long job waits for "what changed" and runs only when its part changed', () => {
