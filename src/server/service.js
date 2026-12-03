@@ -4661,6 +4661,9 @@ function createService(opts = {}) {
     try { stopTunnelWatch(); } catch {}
     try { if (stats) stats.stop(); } catch {}
     try { flushMultiWan(); } catch {}   // first: the totals' own write below carries it
+    // …and the traffic by site, as the desktop's quit does: the router saves it
+    // every 30 minutes, so a restart or a reboot lost up to that much (TWIN-11)
+    try { if (siteUsage) siteUsage.flush(); } catch {}
     try { if (usage) { usage.tick(null); usageStore.set('totals', usage.totals); usage.markSaved(); } } catch {}
     if (process.platform === 'darwin') {
       try { await stopAllTuns(); await releaseGuardChecked(leakGuard); }

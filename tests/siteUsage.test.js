@@ -550,3 +550,14 @@ test('the device addresses: every address a device answers from, leases and neig
   assert.deepEqual(byMac.get('aa:aa:aa:aa:aa:02').ips, ['192.168.1.9']);
   assert.deepEqual(await lanDeviceAddresses({ readFile: async () => { throw new Error('none'); } }), []);
 });
+
+// Both hosts write the traffic by site when they stop: the router saves it every
+// 30 minutes, and until v1.48.0 the service's shutdown() did not flush it, so a
+// restart or a reboot lost up to that much (TWIN-11, 2026-12-03 audit).
+test('the desktop quit and the service shutdown both flush the traffic by site', () => {
+  const { sourceOf, text } = require('./hostSource');
+  const shutdown = sourceOf('shutdown', { file: 'service' });
+  assert.match(shutdown, /siteUsage\.flush\(\)/, 'service.js shutdown() writes the traffic by site');
+  assert.ok(shutdown.indexOf('siteUsage.flush()') < shutdown.indexOf("usageStore.set('totals'"), 'before the totals, as on the desktop');
+  assert.match(text('main'), /try \{ if \(siteUsage\) siteUsage\.flush\(\); \} catch \{\}/);
+});
