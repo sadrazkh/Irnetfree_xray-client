@@ -98,7 +98,9 @@ test('D1: the power button, the pool’s button and the picker’s Auto row are 
   assert.match(fnSource('connectAuto'), /^\nasync function connectAuto\(scope\) \{\n\s*if \(state\.connecting\) \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(!scope\) return cancelConnect\(\);\n\s*return toast\(t\('t\.autoGroupBusy'\), 'warn'\);/);
   assert.match(fnSource('connect'), /^\nasync function connect\(id\) \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(state\.connecting\) return cancelConnect\(\);/);
   // every ▶ is drawn by connectGlyph, and every state change redraws them
-  assert.match(APP, /connectGlyph\(card\.querySelector\('\.connect-srv'\)\)\.onclick = /);
+  // (a server card's ▶ is drawn by connectGlyph; its click is the list's one listener, plan 03 U8)
+  assert.match(fnSource('serverCard'), /connectGlyph\(card\.querySelector\('\.connect-srv'\)\);/);
+  assert.match(fnSource('onServerListClick'), /if \(at\('\.connect-srv'\)\) \{ e\.stopPropagation\(\); connect\(id\); return; \}/);
   assert.match(APP, /connectGlyph\(card\.querySelector\('\.ch-connect'\)\)\.onclick = /);
   assert.match(fnSource('setConnUI'), /refreshConnectControls\(\);\n\}$/);
 });
@@ -269,7 +271,7 @@ function groupHarness(stored) {
   const storage = new Map(stored === undefined ? [] : [['irnetfree.foldedGroups', stored]]);
   const built = [];
   const refreshed = [];
-  const ctx = compile(['serverGroup', 'groupKey', 'setGroupFolded', 'loadFoldedGroups', 'subUsageBrief', 'fmtBytes', 'fmtDuration'], {
+  const ctx = compile(['serverGroup', 'appendCards', 'groupKey', 'setGroupFolded', 'loadFoldedGroups', 'subUsageBrief', 'fmtBytes', 'fmtDuration'], {
     localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)) },
     document: { createElement: fakeEl },
     t: (k) => k,
@@ -277,7 +279,7 @@ function groupHarness(stored) {
     refreshSub: async (id) => { refreshed.push(id); },
     serverCard: (s) => { built.push(s.id); const c = fakeEl('div'); c.className = 'server-card'; return c; },
     Date, Math, JSON, Set, Array, String, Infinity
-  }, "const FOLDED_KEY = 'irnetfree.foldedGroups';\nconst foldedGroups = loadFoldedGroups();");
+  }, "const FOLDED_KEY = 'irnetfree.foldedGroups';\nconst foldedGroups = loadFoldedGroups();\n" + rendererSource.constOf('CARD_SLICE') + 'const cardSlices = []; let cardFrame = 0;');
   return { ctx, storage, built, refreshed };
 }
 const HOUR = 3600;
@@ -357,7 +359,8 @@ test('D2: a subscription’s head carries its own refresh, and its quota and tim
 
 test('D2: the list is flat when there is nothing to tell apart, a folded group says it holds the selection, and it is styled both ways', () => {
   const render = fnSource('renderServers');
-  assert.match(render, /if \(!labelled\) \{\n\s*for \(const g of groups\) for \(const s of g\.items\) list\.appendChild\(serverCard\(s\)\);\n\s*return;/);
+  // (the cards through appendCards: a slice now, the rest frame by frame — plan 03 U8)
+  assert.match(render, /if \(!labelled\) \{\n\s*for \(const g of groups\) appendCards\(list, g\.items\);\n\s*return;/);
   assert.match(render, /groups\.forEach\(\(g, n\) => list\.appendChild\(serverGroup\(g, n\)\)\);\n\s*refreshSelection\(\);/);
   assert.match(fnSource('refreshSelection'), /g\.classList\.toggle\('has-sel', g\.dataset\.group === selGroup\)/);
   assert.match(fnSource('serverGroups'), /sub: sub \|\| null/);
@@ -596,11 +599,17 @@ test('delete all and removing a subscription ask first; restoring is on both bac
 });
 
 test('the row: test and connect in plain sight, the rest in its menu; delete all is in the toolbar’s', () => {
+  // plan 03 U8: the menu is one #srvMenu every card's ⋯ opens (filled for its server), not eight nodes a card
   const card = fnSource('serverCard');
-  const menuAt = card.indexOf('class="srv-menu"');
-  assert.ok(menuAt > 0);
-  for (const cls of ['edit-srv', 'copy-srv', 'qr-srv', 'del-srv']) assert.ok(card.indexOf(`icon-btn ${cls}`) > menuAt, cls + ' is in the menu');
-  for (const cls of ['ping-srv', 'connect-srv']) assert.ok(card.indexOf(`icon-btn ${cls}`) < menuAt, cls + ' is not');
+  assert.equal(card.indexOf('class="srv-menu"'), -1, 'no menu of its own in a card');
+  const menu = HTML.slice(HTML.indexOf('<div class="srv-menu srv-row-menu" id="srvMenu" role="menu" hidden>'));
+  const menuEnd = menu.indexOf('</div>');
+  assert.ok(menuEnd > 0, 'index.html has the shared #srvMenu');
+  for (const cls of ['edit-srv', 'copy-srv', 'qr-srv', 'del-srv']) {
+    assert.ok(menu.indexOf(`icon-btn ${cls}`) > 0 && menu.indexOf(`icon-btn ${cls}`) < menuEnd, cls + ' is in the menu');
+    assert.equal(card.indexOf(`icon-btn ${cls}`), -1, cls + ' is not in the card');
+  }
+  for (const cls of ['ping-srv', 'connect-srv', 'srv-more-btn']) assert.ok(card.indexOf(`icon-btn ${cls}`) > 0, cls + ' is in the card');
   assert.match(HTML, /<div class="srv-menu" role="menu" hidden>\s*<button class="btn ghost" id="btnClearUsage"[^\n]*\n\s*<button class="btn ghost srv-menu-danger" id="btnClearServers"/);
   assert.match(CSS, /\.srv-menu\[hidden\] \{ display: none; \}/);
   // the menus close under a button that stops its click from bubbling: the listener runs on the way down

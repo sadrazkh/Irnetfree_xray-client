@@ -947,7 +947,7 @@ function pickerHarness({ profiles, selected, settings = { advancedRouting: true 
   const menu = $('#pickerMenu');
   const rows = [];
   const picked = [];
-  const ctx = compile(['renderPicker', 'isLiveSelection', 'serverGroups', 'groupKey', 'pileFolds', 'setPileFold', 'pileHead', 'profileOfSel', 'profileReady', 'advSelName', 'advancedReady'], {
+  const ctx = compile(['renderPicker', 'renderPickerMenu', 'isLiveSelection', 'serverGroups', 'groupKey', 'pileFolds', 'setPileFold', 'pileHead', 'profileOfSel', 'profileReady', 'advSelName', 'advancedReady'], {
     state: { servers: s.servers.slice(0, 1), subscriptions: [], chains: [], pool: [], settings, pings: {}, selectedServerId: selected, connecting: false, profiles },
     $, document: { createElement: (tag) => { const e = fakeEl(tag); rows.push(e); return e; } },
     t: en, escapeHtml: (x) => String(x),
@@ -1157,7 +1157,7 @@ test('the rest of the window knows a profile selection: no ping for it, its name
 function shareHarness(reply) {
   const page = fakePage();
   const calls = [];
-  const ctx = compile(['shareRouting', 'openShareModal', 'shareQrFits', 'escapeHtml', 'draftDirty', 'draftKey', 'normalizeUiProfile', 'terminalTarget', 'takesNoVia'], {
+  const ctx = compile(['shareRouting', 'loadQr', 'openShareModal', 'shareQrFits', 'escapeHtml', 'draftDirty', 'draftKey', 'normalizeUiProfile', 'terminalTarget', 'takesNoVia'], {
     state: { profiles: [] }, t: en, $: page.$,
     window: {
       api: {

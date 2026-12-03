@@ -279,6 +279,7 @@ function harness({ lang = 'en', dir = lang === 'fa' ? 'rtl' : 'ltr', storage = f
     state, t: (k) => TR(lang, k), $: page.$, $$: page.$$, document: page.document, window: win, localStorage: storage,
     setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, requestAnimationFrame: (fn) => fn(),
     escapeHtml: (s) => String(s), usageLabel: () => '',
+    flushCards: () => {},   // the list's slices still to come (plan 03 U8): none in a fake page
     showView: (v) => calls.push(['view', v]), flashInto: (el, f) => calls.push(['flash', el ? (el.dataset.srvId || el.dataset.groupId || el.dataset.chainId) : null, f || '']),
     renderServers: () => calls.push(['renderServers']), renderPicker: () => {}, renderAdvanced: () => {}, renderPool: () => {},
     pingServer: () => {}, connect: () => {}, shareRouting: () => {}, openGroupEditor: () => {}, deleteGroup: () => {},
@@ -566,6 +567,9 @@ test('the chain editor: «افزودن حلقه» with its own search and scroll
   assert.match(c1.innerHTML, /<div class="cg-body">[\s\S]*<div class="cg-picker-list"><\/div>/, 'everything but the head folds away');
   const list = c1.querySelector('.cg-picker-list');
   assert.equal(list.dataset.chain, 'c1');
+  // plan 03 U9: a folded card's list is not filled — it is the moment the card opens
+  assert.deepEqual(byCls(list, 'cg-pick'), [], 'folded: nothing built');
+  h.ctx.cgSetOpen('c:c1', true);
   const rows = byCls(list, 'cg-pick');
   assert.deepEqual(rows.map((r) => [r.dataset.srv, hasClass(r, 'in')]), [['m1', true], ['m2', false], ['g-cdn', true], ['g-eu', false], ['g-asia', false]], 'subscriptions folded, the hand-added and the groups open');
   assert.equal(one(rows[0], 'cg-add').textContent, 'در زنجیره است');

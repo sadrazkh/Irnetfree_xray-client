@@ -64,7 +64,15 @@ const state = {
   autostartStale: null,
   // lifetime traffic per config id — survives disconnect and restart
   usage: {},
-  pings: {} // id -> { tcp, real }
+  pings: {}, // id -> { tcp, real }
+  // (every key the renderer sets is declared here: tests/rendererSpeed.test.js)
+  flavor: null,            // 'openwrt' on the router's page (app:init), else null
+  systemDark: true,        // the OS's own theme is dark (for the 'system' theme)
+  xrayVersion: '',         // the Xray core's version, as Home and Settings show it
+  lastSettingsError: null, // a setting main refused (and reverted) on the last save
+  reconnectReason: '',     // why the tunnel is being rebuilt (a drop or the network moving)
+  killSwitch: null,        // the router's kill switch: { enabled, armed, blocking }
+  killEngaged: false       // a block holds the traffic (the kill switch, or one kept after a failed reconnect)
 };
 
 /* ----------------------------- helpers ----------------------------- */
@@ -133,24 +141,44 @@ function pushHist(down, up) {
     hist.down.shift(); hist.up.shift(); hist.time.shift();
   }
 }
+/*
+ * What a draw used to measure every tick — the canvas's size (a forced layout,
+ * and a new bitmap each time) and the theme's colours (a style recalculation)
+ * — kept until they change: the size by the canvas's ResizeObserver, the
+ * colours by applyTheme / applySkin (sparkTokens).
+ */
+const spark = { w: 0, h: 0, colors: null };
+function sparkTokens() { spark.colors = null; }
 function drawSpark() {
   const c = $('#speedSpark');
   if (!c || !c.getContext) return;
-  const box = c.getBoundingClientRect();
-  if (!box.width || !box.height) return;
+  // nobody to draw for: a hidden window or tab, or Home not on screen — the
+  // next tick draws it, and Home shown again resizes the canvas (the observer)
+  if (document.hidden || !$('#view-home').classList.contains('active')) return;
+  if (!spark.w || !spark.h) {
+    const box = c.getBoundingClientRect();
+    spark.w = box.width; spark.h = box.height;
+  }
+  if (!spark.w || !spark.h) return;
   const ratio = Math.min(window.devicePixelRatio || 1, 3);
-  const W = box.width, H = box.height;
-  c.width = Math.round(W * ratio); c.height = Math.round(H * ratio);
+  const W = spark.w, H = spark.h;
+  const pw = Math.round(W * ratio), ph = Math.round(H * ratio);
+  if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }   // a new bitmap only for a new size
   const ctx = c.getContext('2d');
   if (!ctx) return;
-  ctx.scale(ratio, ratio);
-  const css = getComputedStyle(document.documentElement);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (!spark.colors) {
+    const css = getComputedStyle(document.documentElement);
+    spark.colors = {};
+    for (const token of ['--line', '--accent', '--ok']) spark.colors[token] = css.getPropertyValue(token).trim();
+  }
   const peak = Math.max(1024, ...hist.down, ...hist.up);
   const order = Math.pow(10, Math.floor(Math.log10(peak)));
   const max = Math.ceil(peak / order) * order;
   $('#chartScale').textContent = fmtSpeed(max);
   const top = 20, bottom = H - 6, height = bottom - top;
-  ctx.strokeStyle = css.getPropertyValue('--line').trim(); ctx.lineWidth = 1;
+  ctx.strokeStyle = spark.colors['--line']; ctx.lineWidth = 1;
   ctx.setLineDash([3, 5]);
   for (let n = 0; n <= 2; n++) { const y = top + height * n / 2; ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
   ctx.setLineDash([]);
@@ -158,7 +186,7 @@ function drawSpark() {
   for (const [arr, token, dashed] of [[hist.down, '--accent', false], [hist.up, '--ok', true]]) {
     if (!arr.length) continue;
     const points = arr.map((v,i) => [Math.max(0, 1 - (now - hist.time[i]) / 60000) * W, bottom - (v / max) * height]);
-    const color = css.getPropertyValue(token).trim() || '#888';
+    const color = spark.colors[token] || '#888';
     ctx.beginPath(); points.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
     ctx.lineTo(points.at(-1)[0],bottom); ctx.lineTo(points[0][0],bottom); ctx.closePath();
     const wash = ctx.createLinearGradient(0,top,0,bottom); wash.addColorStop(0,color); wash.addColorStop(1,'transparent');
@@ -168,7 +196,7 @@ function drawSpark() {
     const [x,y] = points.at(-1); ctx.beginPath(); ctx.arc(Math.min(W-3,x),y,2.5,0,Math.PI*2); ctx.fillStyle=color; ctx.fill();
   }
 }
-if (typeof ResizeObserver !== 'undefined') new ResizeObserver(drawSpark).observe($('#speedSpark'));
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { spark.w = 0; drawSpark(); }).observe($('#speedSpark'));
 
 /** Human duration from seconds (days / hours / minutes). */
 function fmtDuration(sec) {
@@ -244,6 +272,7 @@ function applySkin(skin) {
   const s = ['cockpit', 'console', 'legacy'].includes(skin) ? skin : 'console';
   document.documentElement.setAttribute('data-skin', s);
   try { localStorage.setItem('irnetfree.skin', s); } catch { /* only costs a flash */ }
+  sparkTokens();
   drawSpark();   // the sparkline's colours are the skin's tokens
   return s;
 }
@@ -256,6 +285,7 @@ function applyTheme(pref, systemDark) {
   // it from <head> on the next launch, before app:init has answered. Storage is
   // best-effort: a failure here only costs the flash it exists to avoid.
   try { localStorage.setItem('irnetfree.theme', theme); } catch {}
+  sparkTokens();
   drawSpark();   // the sparkline's colours are the theme's tokens
 }
 
@@ -285,9 +315,13 @@ function showView(view) {
   if (view === 'modules' && window.extensionsPage) window.extensionsPage.refresh();
   // the Users page reads its users, devices and usage each time it opens (lanUsers.js)
   if (view === 'users' && window.lanUsersPage) window.lanUsersPage.refresh();
+  // …and its QRs (a user's link, the sign-in card, the voucher sheet) are drawn by the QR maker: loaded as it opens
+  if (view === 'users' && window.lanUsersPage) loadQr();
   // the Logs page's Connections tab reads while it is on screen (connections.js stops by itself once it is not)
   if (view === 'logs' && logsTabNow === 'conns' && window.connsPage) window.connsPage.open();
   if (view === 'logs' && logsTabNow === 'sites' && window.sitesPage) window.sitesPage.open();
+  // the log could not scroll while it was hidden: shown, it is at its newest line (unless its reader left it elsewhere)
+  if (view === 'logs') followLog();
 }
 $$('.nav-item').forEach(btn => {
   btn.addEventListener('click', () => showView(btn.dataset.view));
@@ -530,12 +564,16 @@ function coreVersionText(v) {
   return m ? m[1] : String(v || '').trim();
 }
 async function refreshXrayVersion() {
-  for (const id of CORE_KEYS) {
+  const ask = async (id) => {
     try {
       const res = await window.api.xrayVersion(id);
       state.coreVersions[id] = (res && res.ok) ? coreVersionText(res.version) : '';
     } catch { state.coreVersions[id] = ''; }
-  }
+  };
+  // each answer is a core process run once (`version`): the three at once on a desktop; one after
+  // another on a router, where three core processes at the same moment are memory a small box may not have
+  if (state.flavor === 'openwrt') { for (const id of CORE_KEYS) await ask(id); }
+  else await Promise.all(CORE_KEYS.map(ask));
   state.xrayVersion = state.coreVersions.xray || state.coreVersions['xray-pattn'] || '';
   const el = $('#xrayVersion');
   if (el) el.textContent = state.xrayVersion ? (t('xray.version') + ': ' + state.xrayVersion) : '';
@@ -1175,22 +1213,40 @@ function logsTab(name) {
   $('#btnClearLogs').hidden = conns || sites;   // it clears the log, nothing else
   if (conns && $('#view-logs').classList.contains('active')) window.connsPage.open();
   if (sites && $('#view-logs').classList.contains('active')) window.sitesPage.open();
+  if (!conns && !sites) followLog();
 }
 $('#logsTabLog').onclick = () => logsTab('log');
 $('#logsTabConns').onclick = () => logsTab('conns');
 $('#logsTabSites').onclick = () => logsTab('sites');
 
+/**
+ * The pages that read on a timer (the Connections and Sites tabs, the Users
+ * page) read only while they are on screen — and a window in the tray or
+ * minimised, or the router's page in a background tab, shows nothing
+ * (document.hidden; Electron sets it while backgroundThrottling is on, its
+ * default). Shown again, the one on screen reads at once instead of waiting
+ * for a tick.
+ */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  drawSpark();   // it was not drawn while hidden (a disconnect meanwhile cleared its history)
+  const logs = $('#view-logs').classList.contains('active');
+  if (logs && logsTabNow === 'conns' && window.connsPage) window.connsPage.open();
+  if (logs && logsTabNow === 'sites' && window.sitesPage) window.sitesPage.open();
+  if ($('#view-users').classList.contains('active') && window.lanUsersPage) window.lanUsersPage.refresh({ quiet: true });
+});
+
 /** The Connections tab's box and hooks; on a back end without conns:get, and on the router, the tabs go. */
 function mountConns() {
   const on = !!window.connsPage && window.connsPage.mount($('#connsPage'), {
     connected: () => !!state.connected,
-    visible: () => logsTabNow === 'conns' && $('#view-logs').classList.contains('active'),
+    visible: () => logsTabNow === 'conns' && $('#view-logs').classList.contains('active') && !document.hidden,
     router: () => state.flavor === 'openwrt',
     toast: (msg, kind) => toast(msg, kind)
   });
   // the third tab, on a router too: there it is the only one beside the log
   const sites = !!window.sitesPage && window.sitesPage.mount($('#sitesPage'), {
-    visible: () => logsTabNow === 'sites' && $('#view-logs').classList.contains('active'),
+    visible: () => logsTabNow === 'sites' && $('#view-logs').classList.contains('active') && !document.hidden,
     router: () => state.flavor === 'openwrt',
     enabled: () => !!(state.settings && state.settings.siteUsage),
     save: (partial) => saveSettings(partial)
@@ -1215,7 +1271,7 @@ function mountLanUsers() {
     geo: () => geoReady(),
     platform: () => state.platform,
     router: () => state.flavor === 'openwrt',
-    visible: () => $('#view-users').classList.contains('active'),
+    visible: () => $('#view-users').classList.contains('active') && !document.hidden,
     copy: (text) => copyText(text),
     confirm: (msg) => window.confirm(msg),
     toast: (msg, kind) => toast(msg, kind)
@@ -1723,17 +1779,61 @@ function pingResultLabel(res) {
   return { txt: res.ok ? fmtMs(res.ms) : '×', cls: pingClass(res.ok ? res.ms : -1) };
 }
 
-/** Update every TCP + Real ping badge for an id from state.pings (everywhere). */
+/*
+ * The ping cells (a server's card, a picker row, a chain's or a group's card)
+ * are painted from state.pings in ONE pass over the page per frame, however
+ * many results came in: a test of 500 servers used to scan the whole page
+ * about ten times per server. A cell whose test is running shows '...'
+ * (pingBusy); the quality dot is colour only, from the TCP result.
+ */
+/** A cell's data-* name → the result it shows. */
+const PING_CELLS = { ping: 'tcp', pingReal: 'real', pingUp: 'upload' };
+/** The cells of a test now running, by target id: a Set of 'tcp' | 'real' | 'upload'. */
+const pingBusy = new Map();
+/** The targets whose cells wait for the next frame. */
+const pingDirty = new Set();
+let pingFrame = 0;
+
+/** Paint the cells of the targets in `ids` (a Set of ids), everywhere they are drawn, in one pass. */
+function paintPings(ids) {
+  if (!ids || !ids.size) return;
+  const labels = new Map();
+  for (const el of $$('[data-ping],[data-ping-real],[data-ping-up],[data-ping-dot]')) {
+    const d = el.dataset;
+    const key = d.ping != null ? 'ping' : d.pingReal != null ? 'pingReal' : d.pingUp != null ? 'pingUp' : 'pingDot';
+    const id = d[key];
+    if (!ids.has(id)) continue;
+    if (!labels.has(id)) {
+      const p = state.pings[id] || {};
+      labels.set(id, { tcp: pingResultLabel(p.tcp), real: pingResultLabel(p.real), upload: pingResultLabel(p.upload) });
+    }
+    const l = labels.get(id);
+    if (key === 'pingDot') { el.className = 'q-dot' + (l.tcp.cls ? ' ' + l.tcp.cls : ''); continue; }
+    const kind = PING_CELLS[key];
+    const base = d.pbase || 'srv-ping';
+    const busy = pingBusy.get(id);
+    if (busy && busy.has(kind)) { el.textContent = '...'; el.className = base; continue; }
+    el.textContent = l[kind].txt;
+    el.className = base + (l[kind].cls ? ' ' + l[kind].cls : '');
+  }
+}
+function flushPings() {
+  pingFrame = 0;
+  const ids = new Set(pingDirty);
+  pingDirty.clear();
+  paintPings(ids);
+}
+/** `id`'s cells are painted with the next frame, together with every other result that came in meanwhile. */
+function paintPingsSoon(id) {
+  pingDirty.add(String(id));
+  if (pingFrame) return;
+  pingFrame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(flushPings) : setTimeout(flushPings, 16);
+}
+
+/** `id`'s results are in state.pings: its cells show them, everywhere (none of them '...' any more). */
 function applyPingDisplays(id) {
-  const p = state.pings[id] || {};
-  const tl = pingResultLabel(p.tcp);
-  const rl = pingResultLabel(p.real);
-  const ul = pingResultLabel(p.upload);
-  $$(`[data-ping="${id}"]`).forEach(el => { el.textContent = tl.txt; el.className = (el.dataset.pbase || 'srv-ping') + (tl.cls ? ' ' + tl.cls : ''); });
-  $$(`[data-ping-real="${id}"]`).forEach(el => { el.textContent = rl.txt; el.className = (el.dataset.pbase || 'srv-ping') + (rl.cls ? ' ' + rl.cls : ''); });
-  $$(`[data-ping-up="${id}"]`).forEach(el => { el.textContent = ul.txt; el.className = (el.dataset.pbase || 'srv-ping') + (ul.cls ? ' ' + ul.cls : ''); });
-  // quality dot: colour only, no text (TCP result drives it)
-  $$(`[data-ping-dot="${id}"]`).forEach(el => { el.className = 'q-dot' + (tl.cls ? ' ' + tl.cls : ''); });
+  pingBusy.delete(String(id));
+  paintPingsSoon(id);
 }
 
 /**
@@ -1904,6 +2004,9 @@ function subUsageBrief(sub) {
 
 function renderServers() {
   const list = $('#serverList');
+  // the cards' shared menu goes with the card it was opened on; the slices of the last draw with it
+  closeSrvMenu();
+  cardSlices.length = 0;
   list.innerHTML = '';
   $('#serverEmpty').hidden = state.servers.length > 0;
 
@@ -1911,11 +2014,43 @@ function renderServers() {
   // no headings when there is nothing to tell apart
   const labelled = groups.length > 1 || !!(groups[0] && groups[0].id);
   if (!labelled) {
-    for (const g of groups) for (const s of g.items) list.appendChild(serverCard(s));
+    for (const g of groups) appendCards(list, g.items);
     return;
   }
   groups.forEach((g, n) => list.appendChild(serverGroup(g, n)));
   refreshSelection();   // a folded group holding the selection says so on its head
+}
+
+/*
+ * A list of hundreds of cards is built a slice at a time: the first CARD_SLICE
+ * at once (more than a window shows, and every list of a usual size whole),
+ * the rest one slice per frame, so the page answers in between. A redraw
+ * drops the slices of the one before it (renderServers); what needs a card
+ * now (a reveal, a scroll to it) builds the rest first (flushCards).
+ */
+const CARD_SLICE = 60;
+const cardSlices = [];   // [{ box, items, at }]: what is still to be built, in order
+let cardFrame = 0;
+/** The cards of `items` into `box`: a slice now, the rest frame by frame. */
+function appendCards(box, items) {
+  for (const s of items.slice(0, CARD_SLICE)) box.appendChild(serverCard(s));
+  if (items.length <= CARD_SLICE) return;
+  cardSlices.push({ box, items, at: CARD_SLICE });
+  if (!cardFrame) cardFrame = requestAnimationFrame(nextCardSlice);
+}
+function nextCardSlice() {
+  cardFrame = 0;
+  const job = cardSlices[0];
+  if (!job) return;
+  for (const s of job.items.slice(job.at, job.at + CARD_SLICE)) job.box.appendChild(serverCard(s));
+  job.at += CARD_SLICE;
+  if (job.at >= job.items.length) cardSlices.shift();
+  if (cardSlices.length) cardFrame = requestAnimationFrame(nextCardSlice);
+}
+/** Every card still waiting for its frame, built now. */
+function flushCards() {
+  for (const job of cardSlices) for (const s of job.items.slice(job.at)) job.box.appendChild(serverCard(s));
+  cardSlices.length = 0;
 }
 
 /**
@@ -2049,7 +2184,7 @@ function serverGroup(g, n) {
   body.className = 'srv-group-body';
   body.id = 'srvGroup' + n;
   body.hidden = !open;
-  if (open) for (const s of g.items) body.appendChild(serverCard(s));
+  if (open) appendCards(body, g.items);
   wrap.appendChild(body);
 
   toggle.onclick = () => {
@@ -2058,7 +2193,7 @@ function serverGroup(g, n) {
     toggle.setAttribute('aria-expanded', String(nowOpen));
     wrap.classList.toggle('folded', !nowOpen);
     body.hidden = !nowOpen;
-    if (nowOpen && !body.firstChild) for (const s of g.items) body.appendChild(serverCard(s));
+    if (nowOpen && !body.firstChild) appendCards(body, g.items);
   };
   return wrap;
 }
@@ -2080,8 +2215,31 @@ function srvTags(s) {
   return tags;
 }
 
-/** One server's card, wired. */
+/**
+ * The words of a server card, escaped, once per language: a list of 500 used
+ * to ask t() 6,000 times per draw. (They are t(…) as the card is built:
+ * applyI18n ran before it, so data-i18n-title alone left an English
+ * placeholder until the next language switch.)
+ */
+function cardWords() {
+  const lang = window.i18n ? window.i18n.lang : '';
+  if (cardWords.cache && cardWords.cache.lang === lang) return cardWords.cache;
+  const keys = { selected: 'srv.selected', jsonRaw: 'ed.jsonRaw', jsonFull: 'ed.jsonFull', jsonBadge: 'srv.jsonBadge', tcp: 'ping.tcp', real: 'ping.real',
+    upload: 'ping.upload', usage: 'srv.usage', usageClick: 'srv.usageClick', quickPing: 'btn.quickPing', more: 'srv.more' };
+  const w = { lang };
+  for (const [name, key] of Object.entries(keys)) w[name] = escapeHtml(t(key));
+  cardWords.cache = w;
+  return w;
+}
+
+/**
+ * One server's card. It carries no handler of its own: one listener on the
+ * list answers every card (onServerListClick), and its ⋯ opens the one menu
+ * every card shares (#srvMenu, fillSrvMenu) — 31 elements and 9 closures a
+ * card, before.
+ */
 function serverCard(s) {
+  const w = cardWords();
   const card = document.createElement('div');
   const isActive = s.id === state.activeServerId && state.connected;
   const isSel = s.id === state.selectedServerId;
@@ -2093,20 +2251,13 @@ function serverCard(s) {
   const ul = pingResultLabel((state.pings[s.id] || {}).upload);
   // always in the markup, hidden when not selected: refreshSelection() can
   // then move it between cards without rebuilding either of them
-  const selBadge = `<span class="sel-badge"${isSel ? '' : ' hidden'}>✓ ${escapeHtml(t('srv.selected'))}</span>`;
+  const selBadge = `<span class="sel-badge"${isSel ? '' : ' hidden'}>✓ ${w.selected}</span>`;
   // A JSON config (source 'json'): the badge says so and, on hover, how it runs
   const isJson = s.source === 'json';
   const jsonRaw = isJson && s.jsonMode === 'raw';
   const jsonBadge = isJson
-    ? ` <span class="proto-badge proto-json json-badge${jsonRaw ? ' raw' : ''}" title="${escapeHtml(t(jsonRaw ? 'ed.jsonRaw' : 'ed.jsonFull'))}">${escapeHtml(t('srv.jsonBadge'))}</span>`
+    ? ` <span class="proto-badge proto-json json-badge${jsonRaw ? ' raw' : ''}" title="${jsonRaw ? w.jsonRaw : w.jsonFull}">${w.jsonBadge}</span>`
     : '';
-  // what Copy copies: the config itself for a JSON server, the share link otherwise —
-  // which for MASQUE is its one-line JSON too (no client has a standard link for it)
-  const isMasque = s.protocol === 'masque';
-  const copyKey = isJson ? 'ed.jsonCopy' : isMasque ? 'srv.copyJson' : 'btn.copy';
-  const qrKey = isMasque ? 'btn.qrJson' : 'btn.qr';
-  // (the buttons' titles are t(…) as the card is built: applyI18n ran before it, so
-  // data-i18n-title alone left an English placeholder until the next language switch)
   // what the record is, beside its name: WARP (WARP+), and the HTTP version (MASQUE)
   const tags = srvTags(s);
   const tagsHtml = tags.length
@@ -2121,38 +2272,38 @@ function serverCard(s) {
       <div class="srv-addr">${escapeHtml(s.address)}:${escapeHtml(s.port)}${jsonBadge}</div>
     </div>
     <div class="stat-group">
-      <span class="stat" title="${escapeHtml(t('ping.tcp'))}"><i>TCP</i><b class="stat-v ${tl.cls}" data-pbase="stat-v" data-ping="${escapeHtml(s.id)}">${tl.txt}</b></span>
-      <span class="stat" title="${escapeHtml(t('ping.real'))}"><i>↓</i><b class="stat-v ${rl.cls}" data-pbase="stat-v" data-ping-real="${escapeHtml(s.id)}">${rl.txt}</b></span>
-      <span class="stat" title="${escapeHtml(t('ping.upload'))}"><i>↑</i><b class="stat-v ${ul.cls}" data-pbase="stat-v" data-ping-up="${escapeHtml(s.id)}">${ul.txt}</b></span>
+      <span class="stat" title="${w.tcp}"><i>TCP</i><b class="stat-v ${tl.cls}" data-pbase="stat-v" data-ping="${escapeHtml(s.id)}">${tl.txt}</b></span>
+      <span class="stat" title="${w.real}"><i>↓</i><b class="stat-v ${rl.cls}" data-pbase="stat-v" data-ping-real="${escapeHtml(s.id)}">${rl.txt}</b></span>
+      <span class="stat" title="${w.upload}"><i>↑</i><b class="stat-v ${ul.cls}" data-pbase="stat-v" data-ping-up="${escapeHtml(s.id)}">${ul.txt}</b></span>
     </div>
-    <span class="srv-usage" data-usage="${escapeHtml(s.id)}" title="${escapeHtml(t('srv.usage'))} — ${escapeHtml(t('srv.usageClick'))}">${usageLabel(s.id)}</span>
+    <span class="srv-usage" data-usage="${escapeHtml(s.id)}" title="${w.usage} — ${w.usageClick}">${usageLabel(s.id)}</span>
     <div class="srv-actions">
-      <button class="icon-btn ping-srv" data-i18n-title="btn.quickPing" title="${escapeHtml(t('btn.quickPing'))}">⚡</button>
+      <button class="icon-btn ping-srv" data-i18n-title="btn.quickPing" title="${w.quickPing}">⚡</button>
       <button class="icon-btn connect-srv" title="▶">▶</button>
-      <div class="srv-more">
-        <button class="icon-btn srv-more-btn" type="button" aria-haspopup="menu" aria-expanded="false" data-i18n-title="srv.more" title="${escapeHtml(t('srv.more'))}">⋯</button>
-        <div class="srv-menu" role="menu" hidden>
-          <button class="icon-btn edit-srv" data-i18n-title="btn.edit" title="${escapeHtml(t('btn.edit'))}">✎ <span>${escapeHtml(t('btn.edit'))}</span></button>
-          <button class="icon-btn copy-srv" data-i18n-title="${copyKey}" title="${escapeHtml(t(copyKey))}">⧉ <span>${escapeHtml(t(copyKey))}</span></button>
-          <button class="icon-btn qr-srv" data-i18n-title="${qrKey}" title="${escapeHtml(t(qrKey))}">▦ <span>${escapeHtml(t(qrKey))}</span></button>
-          <button class="icon-btn del-srv" data-i18n-title="srv.delete" title="${escapeHtml(t('srv.delete'))}">🗑 <span>${escapeHtml(t('srv.delete'))}</span></button>
-        </div>
-      </div>
+      <button class="icon-btn srv-more-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="srvMenu" data-i18n-title="srv.more" title="${w.more}">⋯</button>
     </div>`;
-
-  // clicking the card body selects the server (syncs with the home picker)
-  card.querySelector('.srv-info').onclick = () => selectServer(s.id);
-  card.querySelector('.proto-badge').onclick = () => selectServer(s.id);
-  card.querySelector('.ping-srv').onclick = (e) => { e.stopPropagation(); pingServer(s.id); };
-  card.querySelector('.copy-srv').onclick = (e) => { e.stopPropagation(); copyServerLink(s.id); };
-  card.querySelector('.qr-srv').onclick = (e) => { e.stopPropagation(); showServerQr(s.id); };
-  card.querySelector('.edit-srv').onclick = (e) => { e.stopPropagation(); openEdit(s.id); };
-  connectGlyph(card.querySelector('.connect-srv')).onclick = (e) => { e.stopPropagation(); connect(s.id); };
-  card.querySelector('.del-srv').onclick = (e) => { e.stopPropagation(); deleteServer(s.id); };
-  // the lifetime figure is its own clear button — nothing to clear when empty
-  card.querySelector('.srv-usage').onclick = (e) => { e.stopPropagation(); clearUsageFor(s.id); };
+  connectGlyph(card.querySelector('.connect-srv'));
   return card;
 }
+
+/**
+ * Every card's clicks, by what was clicked: the body or the protocol badge
+ * selects the server (in step with the home picker), ⚡ tests it, ▶ connects,
+ * the lifetime figure is its own clear button. The ⋯ is the document's
+ * (openMoreMenu): nothing here.
+ */
+function onServerListClick(e) {
+  const at = (sel) => (e.target && e.target.closest ? e.target.closest(sel) : null);
+  const card = at('.server-card[data-srv-id]');
+  if (!card) return;
+  const id = card.dataset.srvId;
+  if (at('.srv-more-btn')) return;
+  if (at('.ping-srv')) { e.stopPropagation(); pingServer(id); return; }
+  if (at('.connect-srv')) { e.stopPropagation(); connect(id); return; }
+  if (at('.srv-usage')) { e.stopPropagation(); clearUsageFor(id); return; }
+  if (at('.srv-info') || at('.proto-badge')) selectServer(id);
+}
+$('#serverList').addEventListener('click', onServerListClick);
 
 /**
  * Selection changed: toggle the class and the badge on the cards that exist.
@@ -2172,6 +2323,17 @@ function refreshSelection() {
   // (a group of configs — v1.27 — lives in no subscription's pile)
   const selGroup = selSrv && selSrv.protocol !== 'group' ? groupKey(selSrv.subId) : null;
   $$('#serverList .srv-group[data-group]').forEach((g) => g.classList.toggle('has-sel', g.dataset.group === selGroup));
+}
+
+/**
+ * The connection came, went or moved (a status event, a snapshot): the card of
+ * what is live is marked, with the class serverCard() draws, on the cards that
+ * exist; nothing is rebuilt. The play button of each card is setConnUI's
+ * (refreshConnectControls).
+ */
+function refreshActive() {
+  const live = state.connected && state.activeServerId != null ? String(state.activeServerId) : null;
+  $$('#serverList .server-card[data-srv-id]').forEach((card) => card.classList.toggle('active', card.dataset.srvId === live));
 }
 
 /** Lifetime totals changed: rewrite the spans that show them, nothing else. */
@@ -2271,14 +2433,6 @@ function poolTargetValid(target) {
   if (String(target).startsWith('chain:')) return chainReady(chainById(String(target).slice(6)));
   return !!srvById(target);
 }
-function poolTargetLabel(target) {
-  if (String(target).startsWith('chain:')) {
-    const c = chainById(String(target).slice(6));
-    return '⛓ ' + (c ? c.name : '—');
-  }
-  const s = srvById(target);
-  return s ? s.name : '—';
-}
 /** Enabled pool entries with a valid target + port (connectable). */
 function poolEnabledValid() {
   return state.pool.filter(e => e.enabled && e.socksPort && poolTargetValid(e.target));
@@ -2360,6 +2514,9 @@ function selectServer(id) {
   if (id && id !== ADV_ID && id !== POOL_ID && !String(id).startsWith(ADV_ID + ':') && !state.pings[id]) pingServer(id);
 }
 
+/** The picker's menu is not what the state says any more: built again when it next opens (openPicker). */
+let pickerStale = true;
+
 function renderPicker() {
   const btnProto = $('#pickerProto');
   const btnName = $('#pickerName');
@@ -2383,10 +2540,6 @@ function renderPicker() {
     homeEmpty.hidden = !!hasAny;
     $('#view-home').classList.toggle('home-none', !hasAny);
   }
-  // the plain '__advanced__' selection (LuCI, an older store) is the first
-  // routing profile, and that profile's row is the one marked
-  const selKey = selId === ADV_ID && Array.isArray(state.profiles) && state.profiles[0] ? ADV_ID + ':' + state.profiles[0].id : selId;
-
   if (!hasAny) {
     btnProto.hidden = true;
     btnName.textContent = t('picker.none');
@@ -2434,9 +2587,28 @@ function renderPicker() {
     btnPing.textContent = '';
   }
 
-  // build menu — header (ping all) + the search + special targets + servers.
-  // The menu is drawn again on every change (each letter typed, a refresh, a selection): a search
-  // box that had the focus gets it back on the new one, with its caret where it was
+  // The menu is built only while it is open: at 500 servers it is 8,000
+  // elements, and most changes (a selection, a ping, a status event) come
+  // while nobody is looking at it. Closed, it is only marked; openPicker
+  // builds it before it shows.
+  if (menu.hidden) { pickerStale = true; return; }
+  renderPickerMenu();
+}
+
+/**
+ * The picker's menu — header (ping all) + the search + special targets +
+ * servers. Drawn again on every change while it is open (each letter typed, a
+ * refresh, a selection): a search box that had the focus gets it back on the
+ * new one, with its caret where it was.
+ */
+function renderPickerMenu() {
+  const menu = $('#pickerMenu');
+  pickerStale = false;
+  const selId = state.selectedServerId;
+  const hasAny = state.servers.length || anyChainReady() || advancedReady() || poolReady();
+  // the plain '__advanced__' selection (LuCI, an older store) is the first
+  // routing profile, and that profile's row is the one marked
+  const selKey = selId === ADV_ID && Array.isArray(state.profiles) && state.profiles[0] ? ADV_ID + ':' + state.profiles[0].id : selId;
   const ae = document.activeElement;
   const typing = !!ae && ae.parentNode === menu && ae.classList.contains('picker-search');
   const caret = typing ? [ae.selectionStart, ae.selectionEnd] : null;
@@ -2461,13 +2633,13 @@ function renderPicker() {
     search.setAttribute('aria-label', t('picker.search'));
     search.placeholder = t('picker.search');
     search.value = state.pickerQuery || '';
-    search.oninput = () => { state.pickerQuery = search.value; renderPicker(); };
+    search.oninput = () => { state.pickerQuery = search.value; renderPickerMenu(); };
     // Esc clears the search; on an empty one it closes the menu
     search.onkeydown = (e) => {
       if (!e || e.key !== 'Escape') return;
       if (e.preventDefault) e.preventDefault();
       if (e.stopPropagation) e.stopPropagation();
-      if (search.value) { state.pickerQuery = ''; renderPicker(); } else closePicker();
+      if (search.value) { state.pickerQuery = ''; renderPickerMenu(); } else closePicker();
     };
     menu.appendChild(search);
   }
@@ -2492,7 +2664,8 @@ function renderPicker() {
     // Not on what is live: there connect() is a disconnect.
     const go = isLiveSelection(id) ? '' : `<button class="pi-ping-btn pi-go" title="${escapeHtml(t('power.connect'))}" aria-label="${escapeHtml(t('power.connect'))}">${state.connecting ? '■' : '▶'}</button>`;
     row.innerHTML = `${dot}${badgeHtml}<span class="pi-name">${escapeHtml(name)}</span>${pingPart}${go}`;
-    row.onclick = () => { selectServer(id); closePicker(); };
+    // closed first: the selection then draws the button alone, not a menu about to go
+    row.onclick = () => { closePicker(); selectServer(id); };
     const pb = row.querySelector('.pi-ping-btn:not(.pi-go)');
     if (pb) pb.onclick = (e) => { e.stopPropagation(); pingServer(id); };
     const gb = row.querySelector('.pi-go');
@@ -2565,7 +2738,7 @@ function renderPicker() {
     const folded = canFold && folds.has(key);
     if (piles.length > 1) {
       menu.appendChild(pileHead('picker-pile', { key, name: g.name, ico: g.id ? '🔗' : '✎' }, items.length, folded,
-        canFold ? () => { setPileFold(key, !folded); renderPicker(); } : null));
+        canFold ? () => { setPileFold(key, !folded); renderPickerMenu(); } : null));
     }
     if (folded) continue;
     for (const s of items) {
@@ -2592,8 +2765,9 @@ async function pingAllVisible() {
 
 function openPicker() {
   if (!(state.servers.length || anyChainReady() || advancedReady() || poolReady())) return;
-  // it opens on everything: a search left from the last time is not kept
-  if (state.pickerQuery) { state.pickerQuery = ''; renderPicker(); }
+  // it opens on everything: a search left from the last time is not kept; and
+  // what changed while it was closed (renderPicker only marked it) is built now
+  if (state.pickerQuery || pickerStale) { state.pickerQuery = ''; renderPickerMenu(); }
   const menu = $('#pickerMenu');
   menu.hidden = false;
   // ready to type into — but not on a touch screen (the router's page), where the keyboard would cover the list
@@ -2620,15 +2794,56 @@ $('#btnHomeSub').onclick = () => { showView('subs'); $('#subAddBox').hidden = fa
  * window, as a list's edge would clip them. Listening while the click goes down
  * closes a menu even under the buttons that stop their click from bubbling.
  */
+/** The ⋯ of a server card the shared menu (#srvMenu) is open for. */
+let srvMenuOpener = null;
+/** The menu a ⋯ opens: the toolbar's own, beside it; a server card's, the one #srvMenu every card shares. */
+function moreMenuOf(btn) {
+  return btn.closest && btn.closest('.server-card[data-srv-id]') ? $('#srvMenu') : btn.nextElementSibling;
+}
 function closeMoreMenus() {
   $$('.srv-menu').forEach((m) => {
     if (m.hidden) return;
     m.hidden = true;
-    m.previousElementSibling.setAttribute('aria-expanded', 'false');
+    const opener = m.id === 'srvMenu' ? srvMenuOpener : m.previousElementSibling;
+    if (opener) opener.setAttribute('aria-expanded', 'false');
   });
 }
+/** The shared menu goes with its card (a redraw of the list). */
+function closeSrvMenu() {
+  const m = $('#srvMenu');
+  if (!m || m.hidden) return;
+  m.hidden = true;
+  if (srvMenuOpener) srvMenuOpener.setAttribute('aria-expanded', 'false');
+}
+/**
+ * What Copy and QR give for server `s`, by their i18n keys: the config itself
+ * for a JSON server, the share link otherwise, which for MASQUE is its
+ * one-line JSON too (no client has a standard link for it).
+ */
+function srvMenuKeys(s) {
+  const isJson = !!s && s.source === 'json';
+  const isMasque = !!s && s.protocol === 'masque';
+  return { copy: isJson ? 'ed.jsonCopy' : isMasque ? 'srv.copyJson' : 'btn.copy', qr: isMasque ? 'btn.qrJson' : 'btn.qr' };
+}
+/** The shared menu, for server `s`: its id, and each item's title and words in the window's language. */
+function fillSrvMenu(menu, s) {
+  menu.dataset.srvId = s ? s.id : '';
+  const keys = srvMenuKeys(s);
+  for (const [cls, key] of [['edit-srv', 'btn.edit'], ['copy-srv', keys.copy], ['qr-srv', keys.qr], ['del-srv', 'srv.delete']]) {
+    const item = menu.querySelector('.' + cls);
+    if (!item) continue;
+    item.setAttribute('data-i18n-title', key);
+    item.title = t(key);
+    const words = item.querySelector('span');
+    if (words) { words.setAttribute('data-i18n', key); words.textContent = t(key); }
+  }
+}
 function openMoreMenu(btn) {
-  const menu = btn.nextElementSibling;
+  const menu = moreMenuOf(btn);
+  if (menu.id === 'srvMenu') {
+    srvMenuOpener = btn;
+    fillSrvMenu(menu, srvById(btn.closest('.server-card[data-srv-id]').dataset.srvId));
+  }
   menu.hidden = false;
   btn.setAttribute('aria-expanded', 'true');
   const r = btn.getBoundingClientRect();
@@ -2636,14 +2851,38 @@ function openMoreMenu(btn) {
   menu.style.insetInlineStart = Math.max(8, Math.min(fromStart, window.innerWidth - menu.offsetWidth - 8)) + 'px';
   const below = r.bottom + 4 + menu.offsetHeight <= window.innerHeight - 8;
   menu.style.top = Math.max(8, below ? r.bottom + 4 : r.top - menu.offsetHeight - 4) + 'px';
+  // the shared menu is not next to its ⋯ in the page: opened from the keyboard, the focus goes into it (Tab no longer would)
+  if (menu.id === 'srvMenu' && btn.matches && btn.matches(':focus-visible')) {
+    const first = menu.querySelector('button');
+    if (first) first.focus();
+  }
 }
 document.addEventListener('click', (e) => {
   const btn = e.target.closest ? e.target.closest('.srv-more-btn') : null;
-  const wasOpen = !!btn && !btn.nextElementSibling.hidden;
+  const menu = btn ? moreMenuOf(btn) : null;
+  // the shared menu is open for this ⋯ only when it was this one that opened it
+  const wasOpen = !!menu && !menu.hidden && (menu.id !== 'srvMenu' || srvMenuOpener === btn);
   closeMoreMenus();
   if (btn && !wasOpen) openMoreMenu(btn);
 }, true);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMoreMenus(); });
+// the shared menu's items, on the server it was opened for (the click itself has closed it, above)
+$('#srvMenu').addEventListener('click', (e) => {
+  const item = e.target && e.target.closest ? e.target.closest('button') : null;
+  const id = $('#srvMenu').dataset.srvId;
+  if (!item || !id) return;
+  e.stopPropagation();
+  if (item.classList.contains('edit-srv')) openEdit(id);
+  else if (item.classList.contains('copy-srv')) copyServerLink(id);
+  else if (item.classList.contains('qr-srv')) showServerQr(id);
+  else if (item.classList.contains('del-srv')) deleteServer(id);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  // Esc in the shared menu gives the focus back to the ⋯ that opened it
+  const inside = document.activeElement && document.activeElement.closest && document.activeElement.closest('#srvMenu');
+  closeMoreMenus();
+  if (inside && srvMenuOpener && srvMenuOpener.isConnected) srvMenuOpener.focus();
+});
 window.addEventListener('scroll', closeMoreMenus, true);
 window.addEventListener('resize', closeMoreMenus);
 $('#btnImportCancel').onclick = () => { $('#importBox').hidden = true; $('#importText').value = ''; };
@@ -2732,8 +2971,10 @@ async function smartImport(text, subName = '') {
     catch (e) { errCount++; }
   }
   if (urlLines.length) {
-    state.subscriptions = await window.api.listSubs();
-    state.servers = await window.api.listServers();
+    // two reads that do not wait on each other: one round trip instead of two (a router's page)
+    const [subs, servers] = await Promise.all([window.api.listSubs(), window.api.listServers()]);
+    state.subscriptions = subs;
+    state.servers = servers;
   }
   if (configText && /\S/.test(configText)) {
     const res = await window.api.importServers(configText);
@@ -2872,15 +3113,19 @@ $('#btnClearServers').onclick = async () => {
 // a real-delay number is proof the config truly works. We measure & show BOTH
 // everywhere (server cards, picker rows, chain cards).
 function setPingPending(id) {
-  $$(`[data-ping="${id}"], [data-ping-real="${id}"], [data-ping-up="${id}"]`).forEach(el => {
-    el.textContent = '...'; el.className = (el.dataset.pbase || 'srv-ping');
-  });
+  pingBusy.set(String(id), new Set(['tcp', 'real', 'upload']));
+  paintPingsSoon(id);
 }
 
 // Mark ONLY the cell of the phase currently being measured, so it's obvious
 // whether the download (⏱/↓) or the upload (↑) test is running right now.
 function setPhasePending(id, attr) {
-  $$(`[${attr}="${id}"]`).forEach(el => { el.textContent = '...'; el.className = (el.dataset.pbase || 'srv-ping'); });
+  const kind = { 'data-ping': 'tcp', 'data-ping-real': 'real', 'data-ping-up': 'upload' }[attr];
+  if (!kind) return;
+  const key = String(id);
+  if (!pingBusy.has(key)) pingBusy.set(key, new Set());
+  pingBusy.get(key).add(kind);
+  paintPingsSoon(id);
 }
 
 /** Ping ONE target: TCP, then real DOWNLOAD delay, then UPLOAD delay. */
@@ -3340,7 +3585,9 @@ function applyConnSnapshot(conn) {
     setConnUI('disconnected');
   }
   applyKillSwitchState(conn.killSwitch);
-  renderServers();
+  // the live card says so in place: a phone whose events stream comes back
+  // (a snapshot each time) used to rebuild both lists, 23,500 elements at 500 servers
+  refreshActive();
   renderPicker();
 }
 
@@ -4037,7 +4284,7 @@ window.api.onStatus((d) => {
     if (state.wasReconnecting) { toast(t('net.reconnected'), 'ok'); state.wasReconnecting = false; }
     setModeWidget();
     updateLanInfo();
-    renderServers();
+    refreshActive();
     renderPicker();
     if (d.tunError) {
       updateAdminBtn(true);
@@ -4074,7 +4321,7 @@ window.api.onStatus((d) => {
     resetTraffic();
     setModeWidget();
     updateLanInfo();
-    renderServers();
+    refreshActive();
     renderPicker();
   } else if (d.state === 'reconnecting') {
     // the machine's network moved under the tunnel; main is rebuilding it
@@ -4133,7 +4380,7 @@ window.api.onStatus((d) => {
     setConnUI('error');
     showErrorReason(d.message);
     renderPendingBanner();
-    renderServers();
+    refreshActive();
     renderPicker();
   }
 });
@@ -4147,7 +4394,7 @@ window.api.onXrayStatus((d) => {
     cancelToastSeries();
     setConnUI('disconnected');
     renderPendingBanner();
-    renderServers();
+    refreshActive();
     renderPicker();
     toast(t('t.disconnected'), 'err');
   }
@@ -4267,15 +4514,46 @@ $('#killReconnect').onclick = async () => {
 
 /* ----------------------------- logs ----------------------------- */
 const MAX_LOG_LINES = 500;
+/*
+ * Lines come in bursts (a connect writes dozens): each is queued and the queue
+ * is written once per frame — one fragment, one trim, one scroll — where every
+ * line used to force a layout, on a Logs page nobody was looking at too. The
+ * box follows the newest line while it is shown and was at its end; someone
+ * reading older lines is not pulled away (logFollow, kept by the box's scroll).
+ */
+const logQueue = [];
+let logFrame = 0;
+let logFollow = true;
 function appendLog(text, level = 'log') {
+  logQueue.push([text, level]);
+  if (logQueue.length > MAX_LOG_LINES) logQueue.splice(0, logQueue.length - MAX_LOG_LINES);
+  if (!logFrame) logFrame = requestAnimationFrame(flushLog);
+}
+function flushLog() {
+  logFrame = 0;
   const box = $('#logBox');
-  const line = document.createElement('div');
-  line.className = 'log-' + level;
-  line.textContent = text;
-  box.appendChild(line);
-  while (box.childNodes.length > MAX_LOG_LINES) box.removeChild(box.firstChild);
+  if (!box || !logQueue.length) return;
+  const lines = document.createDocumentFragment();
+  for (const [text, level] of logQueue.splice(0)) {
+    const line = document.createElement('div');
+    line.className = 'log-' + level;
+    line.textContent = text;
+    lines.appendChild(line);
+  }
+  box.appendChild(lines);
+  for (let extra = box.childNodes.length - MAX_LOG_LINES; extra > 0; extra--) box.removeChild(box.firstChild);
+  followLog();
+}
+/** The log on screen at its newest line — unless its reader scrolled up. */
+function followLog() {
+  const box = $('#logBox');
+  if (!box || !logFollow || box.hidden || !$('#view-logs').classList.contains('active')) return;
   box.scrollTop = box.scrollHeight;
 }
+$('#logBox').addEventListener('scroll', () => {
+  const box = $('#logBox');
+  logFollow = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+});
 /**
  * The tail of the same log, on the home screen. Four lines, no scrolling, no
  * second buffer — it mirrors what appendLog just wrote and drops the oldest.
@@ -4299,7 +4577,7 @@ window.api.onLog((d) => {
   appendLog(d.line, d.level || 'log');
   appendHomeLog(d.line, d.level || 'log');
 });
-$('#btnClearLogs').onclick = () => { $('#logBox').innerHTML = ''; };
+$('#btnClearLogs').onclick = () => { logQueue.length = 0; $('#logBox').innerHTML = ''; logFollow = true; };
 
 /* ------------------------- simple / advanced view ------------------------- */
 
@@ -5068,7 +5346,33 @@ function qrJsonText(pretty) {
   return min.replace(/[\u0080-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
+/*
+ * Scripts a page load does not need, loaded the first time they are: the QR
+ * maker (vendor/qrcode.js, 59 KB) only for a QR — most sessions draw none, and
+ * every page load used to fetch and parse it. A plain <script> of this origin
+ * (the page's CSP: script-src 'self').
+ */
+const scriptLoads = {};
+/** `src` loaded once (a promise of whether it loaded); a failed load is tried again next time. */
+function loadScript(src) {
+  if (!scriptLoads[src]) {
+    scriptLoads[src] = new Promise((resolve) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.onload = () => resolve(true);
+      s.onerror = () => { delete scriptLoads[src]; resolve(false); };
+      document.head.appendChild(s);
+    });
+  }
+  return scriptLoads[src];
+}
+/** The QR maker, there before a QR is drawn: whether it is. */
+function loadQr() {
+  return typeof qrcode === 'function' ? Promise.resolve(true) : loadScript('vendor/qrcode.js');
+}
+
 async function showServerQr(id) {
+  await loadQr();
   const link = await window.api.serverLink(id);
   if (!link) return toast('—', 'err');
   const srv = (state.servers || []).find(x => x.id === id);
@@ -7405,6 +7709,7 @@ function warpSeeInList() {
   const key = groupKey(first.subId);
   if (foldedGroups.has(key)) { setGroupFolded(key, false); renderServers(); }
   selectServer(first.id);
+  flushCards();   // its card may be in a slice still to come
   const card = $$('#serverList .server-card').find((c) => c.dataset.srvId === first.id);
   if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
 }
@@ -7624,7 +7929,9 @@ function renderChains() {
       onPick: (id) => { if (!chain.members.includes(id)) { chain.members.push(id); persistChains(); } }
     });
     search.oninput = () => { cgSearch[chain.id] = search.value; fill(); };
-    fill();
+    // filled when the card is open (cgPaintCard, below and whenever it opens): a folded
+    // card's list of every server was built for nobody, for every chain on each redraw
+    list.cgFill = fill;
     lists.push(list);
 
     wrap.appendChild(card);
@@ -7715,6 +8022,9 @@ function cgPaintCard(card) {
   card.classList.toggle('open', open);
   const chev = card.querySelector('.cg-chev');
   if (chev) chev.setAttribute('aria-expanded', String(open));
+  // a chain's pick list is filled the first time its card is open (renderChains leaves a folded one empty)
+  const list = open ? card.querySelector('.cg-picker-list') : null;
+  if (list && list.cgFill && !list.firstChild) list.cgFill();
 }
 
 /** Every card on the page shows its state. */
@@ -7887,6 +8197,7 @@ function revealServer(id) {
   showView('servers');
   const key = groupKey(s.subId);
   if (foldedGroups.has(key)) { setGroupFolded(key, false); renderServers(); }
+  flushCards();   // its card may be in a slice still to come
   flashInto($$('#serverList .server-card').find(c => c.dataset.srvId === id) || null);
   return true;
 }
@@ -10359,6 +10670,7 @@ async function shareRouting(kind, id) {
   let res = null;
   try { res = await call(id); } catch (e) { res = { ok: false, error: (e && e.message) || String(e) }; }
   if (!res || !res.ok || !res.link) return toast(t('t.failed') + (res && res.error ? ': ' + res.error : ''), 'err');
+  await loadQr();   // the dialog draws the link's QR
   openShareModal(kind, res);
 }
 

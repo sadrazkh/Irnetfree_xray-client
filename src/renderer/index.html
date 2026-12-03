@@ -328,6 +328,13 @@
         </div>
 
         <div class="server-list" id="serverList"></div>
+        <!-- every server card's ⋯ opens this one menu (app.js openMoreMenu, fillSrvMenu) -->
+        <div class="srv-menu srv-row-menu" id="srvMenu" role="menu" hidden>
+          <button class="icon-btn edit-srv" type="button" data-i18n-title="btn.edit" title="ویرایش">✎ <span data-i18n="btn.edit">ویرایش</span></button>
+          <button class="icon-btn copy-srv" type="button" data-i18n-title="btn.copy" title="کپی لینک">⧉ <span data-i18n="btn.copy">کپی لینک</span></button>
+          <button class="icon-btn qr-srv" type="button" data-i18n-title="btn.qr" title="کد QR">▦ <span data-i18n="btn.qr">کد QR</span></button>
+          <button class="icon-btn del-srv" type="button" data-i18n-title="srv.delete" title="حذف سرور">🗑 <span data-i18n="srv.delete">حذف سرور</span></button>
+        </div>
         <div class="empty" id="serverEmpty" data-i18n="servers.empty">هنوز سروری اضافه نشده. روی «افزودن» بزن.</div>
       </section>
 
@@ -1480,7 +1487,6 @@
       </div>
     </div>
   </div>
-  <script src="vendor/qrcode.js"></script>
   <script src="i18n.js"></script>
   <script src="diagnostics.js"></script>
   <script src="settingsExperience.js"></script>

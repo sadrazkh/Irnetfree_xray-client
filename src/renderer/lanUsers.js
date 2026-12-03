@@ -284,6 +284,7 @@
     seq: 0,           // an answer to an older request is dropped
     busy: 0,          // saves in flight: a stats tick does not read over them
     lastRefresh: 0,
+    stale: false,     // stats ticks stored while the page was not on screen: the next paint is a whole render
     shown: {},        // userId → its password shown in its box
     wasConnected: false,
     form: null,       // the dialog's fields while it is open
@@ -762,14 +763,24 @@
 
   /* ------------------------------ reading ------------------------------ */
 
+  /**
+   * What of the layout a stats tick can change: each user's hold (a limit
+   * reached, the hours over, a top-up request that came or went — a line of
+   * its own in the box) and the state its pill says. A tick carries the usage
+   * and the live rates and nothing else, so this is all it has to compare.
+   */
+  function rowParts() {
+    const d = ui.data;
+    const holds = d.users.map((u) => { const x = d.usage[u.id]; return x ? [!!x.over, x.hold || null, x.why || null, Number(x.holdUntil) || 0, x.request ? Number(x.request.at) || 1 : 0] : null; });
+    return [holds, d.users.map((u) => stateOf(u))];
+  }
+  const rowShape = () => (ui.data ? JSON.stringify(rowParts()) : '');
   /** What decides the page's layout — a read that changes none of it repaints the numbers in place. */
   function shape() {
     if (!ui.data) return '';
     const d = ui.data;
     const online = Object.entries(d.online).map(([mac, o]) => [mac, o.ip || '', o.hostname || '', o.userId || '']).sort();
-    // a top-up request that came or went is a line of its own in the box
-    const holds = d.users.map((u) => { const x = d.usage[u.id]; return x ? [!!x.over, x.hold || null, x.why || null, Number(x.holdUntil) || 0, x.request ? Number(x.request.at) || 1 : 0] : null; });
-    return JSON.stringify([d.config, d.users, d.devices, d.platform, d.lanAddresses, d.portal, d.shaper, online, holds, d.users.map((u) => stateOf(u))]);
+    return JSON.stringify([d.config, d.users, d.devices, d.platform, d.lanAddresses, d.portal, d.shaper, online, ...rowParts()]);
   }
 
   /**
@@ -793,7 +804,8 @@
       const before = shape();
       if (!take(res) && !ui.data) ui.data = normalize({});
       ui.error = '';
-      same = quiet && before !== '' && before === shape();
+      // ticks stored while the page was hidden (`stale`) are not on screen yet: drawn whole
+      same = quiet && !ui.stale && before !== '' && before === shape();
     } catch (e) {
       if (seq !== ui.seq) return;
       if (quiet) return;      // the next tick asks again; the page stays as it was
@@ -946,7 +958,14 @@
   function paintUsage(d, id) {
     d.meters.replaceChildren(...meterNodes(d.user, metersOf(id)));
     paintSpeed(d.speed, usageOf(id), d.user);
-    paintChart(d.chart, usageOf(id));
+    // the 30 days are drawn again only when they changed — a day's bytes, or the day itself
+    // (a box drawn anew, in a language too, starts without a key)
+    const us = usageOf(id);
+    const chartKey = dayInput(Date.now()) + JSON.stringify(arr(us && us.history));
+    if (d.chartKey !== chartKey) {
+      d.chartKey = chartKey;
+      paintChart(d.chart, us);
+    }
     if (d.months) paintMonths(d.months, d.user);
   }
   /** A live rate, while connected: '↓ 1.2 MB/s  ↑ 40.0 KB/s'. */
@@ -2450,6 +2469,7 @@
     const active = document.activeElement;
     const focusKey = active && active !== host && host.contains && host.contains(active) && active.dataset ? active.dataset.lu : null;
     ui.dom = { usage: {}, rates: {}, devUse: {} };
+    ui.stale = false;
     ui.wasConnected = connected();
     // the blocks of the tab that is open: the Users tab is the page as it always was, the Vouchers tab luVouchers.js's
     const blocks = [];
@@ -3234,17 +3254,22 @@
    * A stats tick: `s.lanUsers` ({ live, usage }) when the service sends it —
    * repainted in place; and while the page is open, a quiet read every few
    * seconds for what only lanusers:get knows (who is online, their rates).
+   * Not on screen (another page, a hidden window or tab), the tick is only
+   * kept: what shows the page again reads it and draws it whole (showView,
+   * app.js's visibilitychange).
    */
   function tick(d) {
     if (!ui.host || !ui.data) return;
+    const shown = !!hook('visible');
     if (d && typeof d === 'object') {
-      const before = shape();
+      const before = shown ? rowShape() : '';
       if (d.live && typeof d.live === 'object') ui.data.live = Object.assign({}, d.live);
       if (d.usage && typeof d.usage === 'object') Object.assign(ui.data.usage, d.usage);
       // a hold that began or lifted (a limit reached, the hours over) changes the box's pill: drawn again
-      if (shape() !== before) render(); else paintLive();
+      if (!shown) ui.stale = true;
+      else if (ui.stale || rowShape() !== before) render(); else paintLive();
     }
-    if (!hook('visible')) return;
+    if (!shown) return;
     if (Date.now() - ui.lastRefresh < REFRESH_MS) return;
     refresh({ quiet: true });
   }

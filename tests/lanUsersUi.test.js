@@ -1630,6 +1630,41 @@ test('the router in Persian, transparent mode off: the devices say their setting
 
 /* ------------------------------ live ------------------------------ */
 
+test('plan 03 U2: a tick while the page is not on screen creates no element — it is kept, and drawn whole once the page is shown', async () => {
+  const h = harness({ connected: true });
+  await h.load();
+  const made = { n: 0 };
+  const make = h.document.createElement;
+  const makeNS = h.document.createElementNS;
+  h.document.createElement = (tag) => { made.n++; return make(tag); };
+  h.document.createElementNS = (ns, tag) => { made.n++; return makeNS(ns, tag); };
+  const box = h.user('usr-a1');
+  const reads = () => h.calls.filter((c) => c[0] === 'get').length;
+  h.state.visible = false;   // another page, a hidden window or a background tab
+  vm.runInContext('Date.now = ((n) => () => n)(Date.now() + 6000)', h.ctx);
+  h.page.tick({ live: { 'usr-a1': { up: 1024, down: 2097152 } }, usage: { 'usr-a1': Object.assign({}, h.store.data.usage['usr-a1'], { bytes: 19 * GIB, history: [{ day: dayKey(0), vpn: GIB, direct: 0 }] }) } });
+  // a hold that begins meanwhile is kept too, not drawn
+  h.page.tick({ usage: { 'usr-a1': Object.assign({}, h.store.data.usage['usr-a1'], { bytes: 19 * GIB, hold: 'all', why: 'total', holdUntil: 0 }) } });
+  await flush();
+  assert.equal(made.n, 0, 'nothing built for nobody');
+  assert.equal(reads(), 1, 'and nothing read');
+  assert.equal(h.user('usr-a1'), box, 'the page as it was');
+  // shown again (app.js: showView, or visibilitychange → a quiet refresh): drawn whole, with what the ticks brought
+  h.state.visible = true;
+  h.store.data.usage['usr-a1'] = Object.assign({}, h.store.data.usage['usr-a1'], { bytes: 19 * GIB, hold: 'all', why: 'total', holdUntil: 0, history: [{ day: dayKey(0), vpn: GIB, direct: 0 }] });
+  await h.page.refresh({ quiet: true });
+  await flush();
+  assert.notEqual(h.user('usr-a1'), box, 'kept ticks are drawn whole, not as numbers in boxes drawn before them');
+  assert.ok(made.n > 0);
+  // on screen, a tick that changes only numbers repaints in place, and the chart only when its days changed
+  const again = h.user('usr-a1');
+  const chart = again.one('lu-hist');
+  const drawn = chart.children.slice();
+  h.page.tick({ usage: { 'usr-a1': Object.assign({}, h.store.data.usage['usr-a1'], { bytes: 19 * GIB + 1 }) } });
+  assert.equal(h.user('usr-a1'), again, 'in place');
+  assert.ok(drawn.length && chart.children.length === drawn.length && chart.children.every((c, i) => c === drawn[i]), 'the same 30 days: the chart is not drawn again');
+});
+
 test('a stats tick repaints the usage and the rates in place; while the page is open it reads again every few seconds, quietly', async () => {
   const h = harness({ connected: true });
   await h.load();

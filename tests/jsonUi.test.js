@@ -172,7 +172,7 @@ test('the stylesheet covers what the JSON surfaces use', () => {
 /* ------------------------------------ the card ------------------------------------ */
 
 function cardHarness() {
-  const src = ['escapeHtml', 'sfTable', 'srvTags', 'serverCard'].map(fnSource).join('\n');
+  const src = ['escapeHtml', 'sfTable', 'srvTags', 'cardWords', 'serverCard', 'srvMenuKeys', 'fillSrvMenu'].map(fnSource).join('\n');
   const ctx = vm.createContext({
     window: { ServerFields: require('../src/renderer/serverFields') },
     document: { createElement: fakeEl },
@@ -186,6 +186,23 @@ function cardHarness() {
   });
   vm.runInContext(src, ctx);
   return ctx;
+}
+/** The shared #srvMenu of index.html, as fakes (plan 03 U8): its four items by class, each with its words. */
+function fakeSrvMenu() {
+  const items = {};
+  for (const cls of ['edit-srv', 'copy-srv', 'qr-srv', 'del-srv']) {
+    const words = { attrs: {}, textContent: '', setAttribute(k, v) { this.attrs[k] = String(v); } };
+    items[cls] = { attrs: {}, title: '', words, setAttribute(k, v) { this.attrs[k] = String(v); }, querySelector: (sel) => (sel === 'span' ? words : null) };
+  }
+  return { dataset: {}, items, querySelector: (sel) => items[String(sel).replace(/^\./, '')] || null };
+}
+/** What the shared menu says for a server: its id, and per item [data-i18n-title, title, words, the words' data-i18n]. */
+function menuFor(ctx, server) {
+  const m = fakeSrvMenu();
+  ctx.fillSrvMenu(m, server);
+  const out = { id: m.dataset.srvId };
+  for (const [cls, it] of Object.entries(m.items)) out[cls] = [it.attrs['data-i18n-title'], it.title, it.words.textContent, it.words.attrs['data-i18n']];
+  return out;
 }
 const linkServer = { id: 'l1', name: 'DE-1', protocol: 'vless', address: 'de.example.com', port: 443 };
 const jsonServer = (extra) => Object.assign({}, linkServer, { id: 'j1', name: 'DE-2', source: 'json', jsonMode: 'full', json: { remarks: 'DE-2', outbounds: [] } }, extra);
@@ -207,14 +224,20 @@ test('a JSON server’s card carries a JSON badge (a proto-badge) beside its add
 
   const plainCard = ctx.serverCard(linkServer);
   assert.doesNotMatch(plainCard.innerHTML, /json/i, 'a link server’s card is as it was');
-  // its title in the window's language as the card is built (applyI18n ran before it)
-  assert.match(plainCard.innerHTML, new RegExp(`data-i18n-title="btn\\.copy" title="${en('btn.copy')}"`));
+  // its titles in the window's language as the card is built (applyI18n ran before it) — and Copy's, as the
+  // shared menu opens for it (plan 03 U8: one #srvMenu for every card)
+  assert.match(plainCard.innerHTML, new RegExp(`data-i18n-title="btn\\.quickPing" title="${en('btn.quickPing')}"`));
+  assert.deepEqual(menuFor(ctx, linkServer)['copy-srv'], ['btn.copy', en('btn.copy'), en('btn.copy'), 'btn.copy']);
 });
 
 test('a JSON server’s Copy button says it copies JSON; the protocol badge stays first', () => {
   const ctx = cardHarness();
   const card = ctx.serverCard(jsonServer());
-  assert.match(card.innerHTML, /class="icon-btn copy-srv" data-i18n-title="ed\.jsonCopy" title="Copy JSON"/);
+  // (plan 03 U8: Copy is in the menu every card shares, filled for the server it opens on)
+  const menu = menuFor(ctx, jsonServer());
+  assert.equal(menu.id, 'j1');
+  assert.deepEqual(menu['copy-srv'], ['ed.jsonCopy', 'Copy JSON', 'Copy JSON', 'ed.jsonCopy']);
+  assert.deepEqual(menu['qr-srv'].slice(0, 1), ['btn.qr'], 'a JSON server’s QR is the QR item as it was');
   // card.querySelector('.proto-badge') is the first one in the markup: the protocol, which selects the server
   const first = card.innerHTML.match(/<span class="(proto-badge[^"]*)"/);
   assert.equal(first[1], 'proto-badge proto-vless');
@@ -620,7 +643,7 @@ function qrHarness({ servers, link, qrThrows = false }) {
     window: { api: { serverLink: async () => link } },
     JSON, String, Error
   });
-  vm.runInContext([constSource('QR_JSON_MAX_BYTES'), ...['qrJsonText', 'showServerQr'].map(fnSource)].join('\n'), ctx);
+  vm.runInContext([constSource('QR_JSON_MAX_BYTES'), ...['qrJsonText', 'loadQr', 'showServerQr'].map(fnSource)].join('\n'), ctx);
   return { ctx, get, drawn, calls };
 }
 const PRETTY = (config) => JSON.stringify(config, null, 2);

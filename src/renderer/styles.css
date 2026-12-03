@@ -576,9 +576,6 @@ button { cursor: pointer; background: none; border: 0; color: inherit; }
 .switch input:checked + .slider { background: var(--accent); }
 .switch input:checked + .slider::before { inset-inline-start: 18px; background: var(--onAccent); }
 .switch input:disabled + .slider { opacity: .45; }
-.big-switch { width: 44px; height: 24px; flex-basis: 44px; }
-.big-switch .slider::before { width: 20px; height: 20px; }
-.big-switch input:checked + .slider::before { inset-inline-start: 22px; }
 
 .switch-row {
   display: flex;
@@ -904,7 +901,6 @@ body[data-mod-multi-wan="off"] [data-module="multiWan"],
 body[data-mod-remote-relay="off"] [data-module="remoteRelay"],
 body[data-mod-lan-users="off"] [data-module="lanUsers"] { display: none !important; }
 
-.logo-dot { display: none; }
 .open { display: block; }
 .show { display: block; }
 .inactive { opacity: .5; }

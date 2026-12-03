@@ -607,7 +607,7 @@ function cardHarness() {
     selectServer() {}, pingServer() {}, copyServerLink() {}, showServerQr() {}, openEdit() {}, connect() {}, deleteServer() {}, clearUsageFor() {},
     String
   });
-  vm.runInContext(['escapeHtml', 'sfTable', 'srvTags', 'serverCard'].map(fnSource).join('\n'), ctx);
+  vm.runInContext(['escapeHtml', 'sfTable', 'srvTags', 'cardWords', 'serverCard', 'srvMenuKeys', 'fillSrvMenu'].map(fnSource).join('\n'), ctx);
   return ctx;
 }
 

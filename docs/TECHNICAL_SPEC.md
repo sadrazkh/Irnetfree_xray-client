@@ -104,8 +104,8 @@ The headless `handlers` table is the same set with these differences [V: compari
 | `POST /rpc` `{channel, arg}` | Token (query or `x-irnetfree-token`), Origin check | Answers `{result}` or `{error}` |
 | `GET /events` | Same | SSE; first event `conn:snapshot` |
 | `POST /luci/<method>` `{token, arg}` | Loopback peer + token | Errors as HTTP 200 `{error}` because `uclient-fetch` drops non-2xx bodies |
-| `GET /`, `/index.html` | Token | Injects `web-api.js` |
-| `GET /web-api.js`, `/assets/*`, renderer files | None | Static |
+| `GET /`, `/index.html` | Token | Injects `web-api.js`; cached and gzipped as the static files below |
+| `GET /web-api.js`, `/assets/*`, renderer files | None | Static. Since v1.48.0 (plan 03 U6) each answer carries an `ETag` made of the file's size and mtime and `Cache-Control: no-cache`, and is a 304 with no body on a matching `If-None-Match`; text types (HTML, CSS, JS, JSON, SVG) go gzipped (level 6) when `Accept-Encoding` takes gzip, each representation with its own tag, the gzip kept in memory per file and mtime (`server.js` `sendFile`, `node:zlib` only). [V: `tests/serverRequest.test.js` "U6"; a browser against the headless server: `app.js` 568 KB went as 170 KB, a reload revalidated every script as a 304] |
 
 Guards: `hostAllowed` (DNS rebinding) and `originAllowed` (`guard.js`). No token on a loopback bind unless given; a non-loopback bind auto-creates one (`server.js`).
 

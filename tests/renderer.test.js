@@ -561,7 +561,7 @@ function snapshotHarness(flavor = 'openwrt') {
     toast: (msg, kind) => calls.push('toast:' + (kind || '') + ':' + msg),
     setConnUI: (s) => calls.push('ui:' + s),
     appendLog: (line) => calls.push('log:' + line),
-    renderServers: () => {}, renderPicker: () => {}, renderPendingBanner: () => {}, setPending: () => {}, setModeWidget: () => {},
+    renderServers: () => {}, refreshActive: () => {}, renderPicker: () => {}, renderPendingBanner: () => {}, setPending: () => {}, setModeWidget: () => {},
     updateLanInfo: () => {}, hideGeo: () => {}, resetTraffic: () => {}, checkIp: () => {}, quickPing: (id) => calls.push('quickPing:' + id), updateAdminBtn: () => {},
     reconnectingKey: () => 'state.reconnecting', failedKey: () => 'net.failed',
     // timers run at once, so what a handler defers (the quick ping, the IP check) is seen

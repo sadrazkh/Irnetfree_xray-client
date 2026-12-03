@@ -106,7 +106,7 @@ const SUB = { id: 'sub1', name: 'Sub one', lastUpdated: 1, usage: { upload: 0, d
 function headHarness() {
   const calls = [];
   const gate = { release: null };
-  const ctx = compile(['serverGroup', 'groupKey', 'setGroupFolded', 'loadFoldedGroups', 'subUsageBrief', 'fmtBytes', 'fmtDuration'], {
+  const ctx = compile(['serverGroup', 'appendCards', 'groupKey', 'setGroupFolded', 'loadFoldedGroups', 'subUsageBrief', 'fmtBytes', 'fmtDuration'], {
     localStorage: { getItem: () => null, setItem: () => {} },
     document: { createElement: fakeEl },
     t: (k) => k,
@@ -116,7 +116,7 @@ function headHarness() {
     pingMany: (ids) => { calls.push(['pingMany', [...ids]]); return new Promise((resolve) => { gate.release = resolve; }); },
     connectAuto: (scope) => { calls.push(['connectAuto', plain(scope)]); },
     Date, Math, JSON, Set, Array, String, Infinity
-  }, "const FOLDED_KEY = 'irnetfree.foldedGroups';\nconst foldedGroups = loadFoldedGroups();");
+  }, "const FOLDED_KEY = 'irnetfree.foldedGroups';\nconst foldedGroups = loadFoldedGroups();\n" + rendererSource.constOf('CARD_SLICE') + 'const cardSlices = []; let cardFrame = 0;');
   return { ctx, calls, gate };
 }
 /** The head's children, each named by its srv-group-* class, in document order. */
@@ -193,7 +193,7 @@ function pickerHarness({ servers, subscriptions = SUBS, connecting = false, fold
   Object.defineProperty(menu, 'innerHTML', { configurable: true, get: () => menu.html, set: (v) => { menu.html = v; menu.children.length = 0; menu.scrollTop = 0; } });
   const store = folded ? { 'irnf.pileFold': JSON.stringify(folded) } : null;
   const document = { createElement: fakeEl, activeElement: null };
-  const ctx = compile(['renderPicker', 'isLiveSelection', 'serverGroups', 'groupKey', 'pileFolds', 'setPileFold', 'pileHead'], {
+  const ctx = compile(['renderPicker', 'renderPickerMenu', 'isLiveSelection', 'serverGroups', 'groupKey', 'pileFolds', 'setPileFold', 'pileHead'], {
     state: { servers, subscriptions, chains: [], pool: [], settings: {}, pings: {}, selectedServerId: selected === undefined ? servers[0] && servers[0].id : selected, connecting },
     $,
     document,

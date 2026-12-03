@@ -20,6 +20,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { createService } = require('./service');
 const { hostAllowed, originAllowed } = require('./guard');
 const { createLuciApi, isLoopbackPeer } = require('./luciApi');
@@ -113,8 +114,8 @@ const MIME = {
 const mimeFor = (p) => MIME[path.extname(p).toLowerCase()] || 'application/octet-stream';
 
 // index.html with the web-api bridge injected before the app scripts.
-function indexHtml() {
-  let html = fs.readFileSync(path.join(RENDERER, 'index.html'), 'utf8');
+function indexHtml(text) {
+  let html = text != null ? text : fs.readFileSync(path.join(RENDERER, 'index.html'), 'utf8');
   html = html.replace('<script src="i18n.js"></script>', '<script src="web-api.js"></script>\n  <script src="i18n.js"></script>');
   return html;
 }
@@ -166,11 +167,62 @@ function sendJson(res, code, obj) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
   res.end(body);
 }
-function sendFile(res, file) {
-  fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404); res.end('not found'); return; }
-    res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'no-cache' });
-    res.end(data);
+/*
+ * The page's files (1.7 MB of HTML, CSS and scripts) went out whole on every
+ * load, from a router. Now each carries an ETag made of its size and mtime: a
+ * browser that has it gets a 304 and no body (`no-cache` still makes it ask,
+ * so an upgrade is seen at once). And the text ones go gzipped to a browser
+ * that takes it — compressed once per file and mtime, kept in memory (about
+ * half a megabyte for the whole page). Core modules only (D-001).
+ */
+const COMPRESSIBLE = /^(text\/|application\/json|image\/svg\+xml)/;
+const gzipped = new Map();   // file -> { tag, body }: the last gzip made of it
+
+/** The request takes gzip: named in Accept-Encoding (or `*`) without q=0. */
+function acceptsGzip(header) {
+  return String(header || '').split(',').some((part) => {
+    const [name, ...params] = part.trim().toLowerCase().split(';').map((s) => s.trim());
+    if (name !== 'gzip' && name !== '*') return false;
+    const q = params.find((p) => p.startsWith('q='));
+    return !q || Number(q.slice(2)) > 0;
+  });
+}
+/** If-None-Match names this representation's tag (or `*`). */
+function notModified(header, tag) {
+  if (!header) return false;
+  return String(header).split(',').map((s) => s.trim()).some((t) => t === '*' || t === tag || t === 'W/' + tag);
+}
+
+/**
+ * A static file, with its ETag, as a 304 when the browser has it, gzipped when
+ * it may be. `build` makes the body from the file when it is not the file's
+ * bytes as they are (index.html, with the bridge in it).
+ */
+function sendFile(req, res, file, build) {
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404); res.end('not found'); return; }
+    const type = mimeFor(file);
+    const gzip = COMPRESSIBLE.test(type) && acceptsGzip(req.headers['accept-encoding']);
+    // one tag per representation: the gzipped body is not the same bytes as the plain one
+    const tag = '"' + st.size.toString(36) + '-' + Math.floor(st.mtimeMs).toString(36) + (gzip ? '-gz' : '') + '"';
+    const head = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: tag, Vary: 'Accept-Encoding' };
+    if (notModified(req.headers['if-none-match'], tag)) { res.writeHead(304, head); res.end(); return; }
+    const send = (body, encoded) => {
+      res.writeHead(200, Object.assign(head, encoded ? { 'Content-Encoding': 'gzip' } : {}, { 'Content-Length': body.length }));
+      res.end(body);
+    };
+    const kept = gzip ? gzipped.get(file) : null;
+    if (kept && kept.tag === tag) { send(kept.body, true); return; }
+    fs.readFile(file, (err2, data) => {
+      if (err2) { res.writeHead(404); res.end('not found'); return; }
+      const body = build ? Buffer.from(build(data.toString('utf8')), 'utf8') : data;
+      if (!gzip) { send(body, false); return; }
+      zlib.gzip(body, { level: 6 }, (err3, z) => {
+        if (err3) { delete head.ETag; send(body, false); return; }   // served plain, and not as the gzip's tag
+        gzipped.set(file, { tag, body: z });
+        send(z, true);
+      });
+    });
   });
 }
 function readBody(req) {
@@ -255,25 +307,23 @@ async function handle(req, res) {
   // The page itself is gated too (so a token is needed to even load the UI).
   if ((pathname === '/' || pathname === '/index.html')) {
     if (!authed(req, url)) { res.writeHead(401, { 'Content-Type': 'text/plain' }); return res.end('unauthorized — open with ?token=...'); }
-    const html = indexHtml();
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-    return res.end(html);
+    return sendFile(req, res, path.join(RENDERER, 'index.html'), indexHtml);
   }
-  if (pathname === '/web-api.js') return sendFile(res, path.join(__dirname, 'web-api.js'));
+  if (pathname === '/web-api.js') return sendFile(req, res, path.join(__dirname, 'web-api.js'));
 
   // /assets/* -> project assets dir
   if (pathname.startsWith('/assets/')) {
     const rel = pathname.slice('/assets/'.length);
     const file = path.join(ASSETS, rel);
     if (!file.startsWith(ASSETS)) { res.writeHead(403); return res.end('forbidden'); }
-    return sendFile(res, file);
+    return sendFile(req, res, file);
   }
 
   // otherwise a renderer file (app.js, i18n.js, styles.css, …)
   const safe = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
   const file = path.join(RENDERER, safe);
   if (!file.startsWith(RENDERER)) { res.writeHead(403); return res.end('forbidden'); }
-  return sendFile(res, file);
+  return sendFile(req, res, file);
 }
 
 // The handler is async: whatever it throws becomes a rejection, and one nobody
