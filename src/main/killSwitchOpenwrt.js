@@ -31,6 +31,12 @@
  * up. Not a fw4 include: a broken include would stop fw4 loading the whole
  * firewall. `/etc/init.d/irnetfree-ks stop` lifts it from SSH.
  *
+ * A rebuild's own block (the reconnect plan, R-H1): with the switch off in the
+ * settings the same table is loaded for the rebuild only — `arm({ persist:
+ * false })` — with NO boot snippet (one already there is removed), so it never
+ * outlives a reboot, and the service lifts it once the tunnel is back and
+ * answers.
+ *
  * Pure enough to test: `run`, the fs and the temp dir are injected.
  */
 const os = require('os');
@@ -92,7 +98,7 @@ function createKillSwitch({ run, dataDir, fs: fsImpl, tmpDir } = {}) {
   const tmpPath = path.posix.join(String(tmpDir || os.tmpdir()).replace(/\\/g, '/'), 'irnetfree-ks.nft');
   let armed = false;     // we loaded the table (and wrote the snippet)
   let present = false;   // …and the kernel still had it when it was last asked (check)
-  let current = { bypassMacs: [], wanDevs: [] };
+  let current = { bypassMacs: [], wanDevs: [], persist: true };
 
   /** Validate, then load: a snippet nft refuses changes nothing in the kernel. */
   async function load(text) {
@@ -106,6 +112,8 @@ function createKillSwitch({ run, dataDir, fs: fsImpl, tmpDir } = {}) {
     /** Armed as far as the kernel is concerned: loaded by us, and there the last time the kernel was asked. */
     isArmed: () => armed && present,
     bypassMacs: () => current.bypassMacs.slice(),
+    /** Armed with its boot snippet (the setting's switch) — false for a rebuild's own block, and while disarmed. */
+    isPersistent: () => armed && current.persist,
     /**
      * Ask the kernel whether the table is there (one cheap `nft list`) and
      * remember the answer: `fw4 stop` / `fw4 flush`, a package's postinst or a
@@ -124,15 +132,22 @@ function createKillSwitch({ run, dataDir, fs: fsImpl, tmpDir } = {}) {
       await api.arm(current);
       return true;
     },
-    /** Load the table (validated first) and write the boot snippet. Rejects, with nothing applied or written, when nft refuses it. */
-    async arm({ bypassMacs = [], wanDevs = [] } = {}) {
+    /**
+     * Load the table (validated first) and write the boot snippet. Rejects, with nothing applied or written, when nft refuses it.
+     * `persist: false` — a rebuild's own block: the table only, and no boot snippet (one that is there goes).
+     */
+    async arm({ bypassMacs = [], wanDevs = [], persist = true } = {}) {
       const text = ksSnippet({ bypassMacs, wanDevs });
       await load(text);
-      try { f.mkdirSync(path.dirname(snippetPath), { recursive: true }); } catch { /* exists */ }
-      f.writeFileSync(snippetPath, text, { mode: 0o600 });
+      if (persist) {
+        try { f.mkdirSync(path.dirname(snippetPath), { recursive: true }); } catch { /* exists */ }
+        f.writeFileSync(snippetPath, text, { mode: 0o600 });
+      } else {
+        try { f.unlinkSync(snippetPath); } catch { /* not there */ }
+      }
       armed = true;
       present = true;
-      current = { bypassMacs: validMacs(bypassMacs), wanDevs: Array.isArray(wanDevs) ? wanDevs.slice() : [] };
+      current = { bypassMacs: validMacs(bypassMacs), wanDevs: Array.isArray(wanDevs) ? wanDevs.slice() : [], persist: !!persist };
     },
     /** Remove the boot snippet, then the table; a table that is not there is fine. */
     async disarm() {
@@ -143,12 +158,12 @@ function createKillSwitch({ run, dataDir, fs: fsImpl, tmpDir } = {}) {
       }
       armed = false;
       present = false;
-      current = { bypassMacs: [], wanDevs: [] };
+      current = { bypassMacs: [], wanDevs: [], persist: true };
     },
     /** The excluded devices changed under an armed switch: the set and the snippet, atomically. Disarmed: nothing. */
     async setBypassMacs(macs) {
       if (!armed) return;
-      await api.arm({ bypassMacs: macs, wanDevs: current.wanDevs });
+      await api.arm({ bypassMacs: macs, wanDevs: current.wanDevs, persist: current.persist });
     }
   };
   return api;

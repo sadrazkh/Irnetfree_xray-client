@@ -180,7 +180,8 @@ function deps(state, extra = {}) {
     orphans: () => [],
     kill: () => { throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' }); },
     syslog: () => {},
-    timing: { bootDelayMs: 5, bootEveryMs: 20, bootSlowAfter: 1000, bootSlowMs: 20, routerBackoffMs: [5, 5, 10], crashWindowMs: 0 }
+    // (verifyGapMs: the check after a rebuild runs only where a test hands in a probeTunnel)
+    timing: { bootDelayMs: 5, bootEveryMs: 20, bootSlowAfter: 1000, bootSlowMs: 20, routerBackoffMs: [5, 5, 10], crashWindowMs: 0, verifyGapMs: 5 }
   }, extra);
 }
 

@@ -3999,6 +3999,7 @@ function reconnectingKey() {
 function failedKey(reason) {
   if (reason === 'shutdown-cancelled') return 'net.shutdownCancelled';
   if (reason === 'shutdown-cancelled-partial') return 'net.shutdownCancelledPartial';
+  if (reason === 'verify-failed') return 'net.verifyFailed';   // rebuilt, and the way out does not answer (main.js hardReconnect)
   return DROP_REASONS.includes(reason) ? 'net.dropFailed' : 'net.failed';
 }
 if (window.api.onRouteHealth) window.api.onRouteHealth((d) => {
@@ -4012,7 +4013,9 @@ window.api.onStatus((d) => {
   // guard again, and its button would put every adapter on the ISP's resolvers
   // under a live tunnel. A failed teardown is no new state: it leaves it be.
   const gb = $('#guardBanner');
-  if (gb && d.state !== 'cleanup-failed') gb.hidden = !(d.state === 'reconnect-failed' && d.guardHeld);
+  // …and not beside the kill banner: a block kept after a failed reconnect has
+  // its own Retry and Unblock, and its Unblock (a disconnect) gives the resolvers back too.
+  if (gb && d.state !== 'cleanup-failed') gb.hidden = !(d.state === 'reconnect-failed' && d.guardHeld) || !!state.killEngaged;
   // the last connection's toasts not shown yet go with it ('connected' starts its own series)
   if (d.state !== 'connected' && d.state !== 'cleanup-failed') cancelToastSeries();
   if (d.state === 'connected') {
@@ -4181,7 +4184,10 @@ window.api.onKillSwitch((d) => {
   const wasEngaged = state.killEngaged;
   state.killEngaged = !!(d && d.engaged);
   const banner = $('#killBanner');
-  if (banner) banner.hidden = !state.killEngaged;
+  // A rebuild's own block (`pending`: main.js hardReconnect) lasts seconds and
+  // lifts itself: no banner and no toast for it — only when it stays, after a failure.
+  const pending = !!(d && d.pending);
+  if (banner) banner.hidden = !state.killEngaged || pending;
   // the router's switch carries its whole state (armed, blocking): the status
   // line follows it, and the toast says what it blocks — the LAN
   if (d && d.router) {
@@ -4189,8 +4195,14 @@ window.api.onKillSwitch((d) => {
     if (state.killEngaged && !wasEngaged) toast(t('kill.routerBlocked'), 'err');
     return;
   }
+  // which block it is: one kept after a reconnect that failed (so nothing leaks), or the kill switch's own
+  const text = $('#killBanner .kill-banner-text');
+  const key = d && d.why === 'reconnect' ? 'kill.reconnectHold' : 'kill.blocked';
+  if (text && state.killEngaged) { text.setAttribute('data-i18n', key); text.textContent = t(key); }
+  const gb = $('#guardBanner');
+  if (gb && state.killEngaged && !pending) gb.hidden = true;   // one way out on screen, not two (see onStatus)
   // on the way in only: a second drop under a switch already closed is not news
-  if (state.killEngaged && !wasEngaged) toast(t('kill.blocked'), 'err');
+  if (state.killEngaged && !wasEngaged && !pending) toast(t('kill.blocked'), 'err');
 });
 $('#killDisarm').onclick = async () => {
   // full teardown so the machine returns to normal direct internet
@@ -4237,6 +4249,15 @@ async function giveInternetBack() {
 $('#guardRelease').onclick = giveInternetBack;
 
 $('#killReconnect').onclick = async () => {
+  // The hard reconnect, UNDER the block (main.js hardReconnect): a disconnect
+  // first would lift it — the very gap it is holding shut. Only a host with
+  // nothing to rebuild ("not connected") takes the old way below.
+  let r = null;
+  try { r = await window.api.reconnect(); } catch { r = null; }
+  if (r && (r.ok || r.stale || r.error !== 'not connected')) {
+    if (r.ok === false && r.error && !r.stale) toast(r.error, 'err');
+    return;
+  }
   const id = state.activeServerId || state.selectedServerId || (state.servers[0] && state.servers[0].id);
   await window.api.disconnect();
   state.killEngaged = false;

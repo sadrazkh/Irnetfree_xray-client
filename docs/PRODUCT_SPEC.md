@@ -69,7 +69,7 @@ Profiles of rules by IP, domain, port, process; each target through an optional 
 | Feature | Rule | Evidence [V] |
 |---|---|---|
 | Leak guard | `off`, `standard` (physical adapters' DNS held), `strict` (plus firewall and strict route) | `leakGuard.js` |
-| Kill switch | Armed on an unexpected drop or a server switch; off by default | `armKillSwitch`, `killSwitch: false` |
+| Kill switch | Armed on an unexpected drop or a server switch; off by default. Whatever the setting says, a Reconnect, a settings apply and every automatic recovery block traffic for the rebuild and lift the block once the new tunnel answers; a failure keeps it until the user retries or unblocks (v1.48.x, phase 3R; not yet run on Windows) | `armKillSwitch`, `killSwitch: false`; `hardReconnect`, `armScopedBlock` |
 | Certificate pin | On first use when a link asks for `allowInsecure` | `certPin.js` |
 | Hello cut | Only when the path is seen to read names | `helloCut.js` |
 

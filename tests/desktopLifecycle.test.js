@@ -328,8 +328,12 @@ test('a connect whose core died while the tunnel was being built fails instead o
   const gate = body.lastIndexOf('if (stale()) return abandoned;');
   const dead = body.indexOf('if (!xray.running) throw new Error(');
   assert.ok(dead !== -1 && gate < dead, 'the dead-core check is the last gate before the watchers and the status');
-  const rec = slice('async function runRecovery(reason, attempt) {', '\n}');
-  assert.match(rec, /if \(held && !\(res && res\.stale\) && xray && xray\.running\) \{/, 'the block is lifted only over a running core');
+  // (phase 3R, H1: the recovery's block is the hard reconnect's — never lifted for a rebuild that failed or abandoned itself)
+  const hard = slice('async function hardReconnect(reason, opts = {}) {', '\n}');
+  const firstLift = hard.indexOf('await lift(');
+  for (const gate of ['if (res && res.stale) return res;', "if (!res || !res.ok) return Object.assign({ ok: false }, res, { blockHeld: blockHeldForReconnect() });"]) {
+    assert.ok(hard.indexOf(gate) !== -1 && hard.indexOf(gate) < firstLift, 'the block is lifted only over a connection that came back: ' + gate);
+  }
 });
 
 test('a drop waits for a connect in flight, joins a recovery in flight, and only then spends the budget', () => {
@@ -368,7 +372,8 @@ test('the kill switch is not re-armed over itself (a delete-then-add left a gap 
 test('a Retry that fails says so, instead of leaving the window on "Connecting"', () => {
   const retry = slice("ipcMain.handle('vpn:reconnect'", '\n  });');
   assert.match(retry, /catch \(e\) \{[\s\S]*send\('status', \{ state: 'error', message: e\.message \}\)/);
-  assert.match(retry, /if \(held && r && r\.ok && xray && xray\.running\)/);
+  // (phase 3R, H1: the Retry is the hard reconnect; a failure it reports itself keeps the block — hardReconnect.test.js)
+  assert.match(retry, /return await hardReconnect\('user', \{ byHand: true \}\);/);
 });
 
 test('the elevated relaunch tears this instance down BEFORE it hands over the lock and quits', () => {
@@ -400,7 +405,8 @@ test('a drop that lands during a recovery waits for it and rebuilds only if that
 test('the kill switch trusts killEngaged only when the rule is really there; a drop’s arm is undone if the user disconnected meanwhile', () => {
   const arm = slice('async function armKillSwitch() {', '\n}');
   assert.match(arm, /if \(killEngaged && await killRulePresent\(\)\) return \{ ok: true, added: false \};/);
-  assert.match(slice('function killRulePresent() {', '\n}'), /netsh\(\['advfirewall', 'firewall', 'show', 'rule', `name=\$\{KILL_RULE\}`\]\)\.then\(\(\) => true, \(\) => false\)/);
+  // (phase 3R, H2: the rule asked for is the one in place — the blanket rule, or the scoped block's IPv4 rule)
+  assert.match(slice('function killRulePresent() {', '\n}'), /netsh\(showArgs\(killScope \? KILL_RULES\.v4\[killScope\.slot\] : KILL_RULE\)\)\.then\(\(\) => true, \(\) => false\)/);
   const DROP = dropSrc();
   assert.match(DROP, /armedHere = !!\(r && r\.ok && r\.added\);/);
   assert.match(DROP, /if \(armedHere\) \{\n\s*send\('log', \{ line: 'Kill switch engaged/, 'said once, not on every drop');
@@ -444,13 +450,13 @@ test('the window says a DROP when it was one, and says the kill switch closed th
     assert.ok(inApp.includes(r), `the window knows ${r} as a drop`);
   }
   assert.match(APP, /toast\(t\(failedKey\(d\.reason\)\), 'err', 8000\);/);
-  assert.match(APP, /function failedKey\(reason\) \{\n\s*if \(reason === 'shutdown-cancelled'\) return 'net\.shutdownCancelled';\n\s*if \(reason === 'shutdown-cancelled-partial'\) return 'net\.shutdownCancelledPartial';\n\s*return DROP_REASONS\.includes\(reason\) \? 'net\.dropFailed' : 'net\.failed';/);
+  assert.match(APP, /function failedKey\(reason\) \{\n\s*if \(reason === 'shutdown-cancelled'\) return 'net\.shutdownCancelled';\n\s*if \(reason === 'shutdown-cancelled-partial'\) return 'net\.shutdownCancelledPartial';\n\s*if \(reason === 'verify-failed'\) return 'net\.verifyFailed';[^\n]*\n\s*return DROP_REASONS\.includes\(reason\) \? 'net\.dropFailed' : 'net\.failed';/);
   assert.match(APP, /DROP_REASONS\.includes\(state\.reconnectReason\) \? 'state\.reconnectingDrop' : 'state\.reconnecting'/);
   for (const key of ['net.dropFailed', 'state.reconnectingDrop', 'net.shutdownCancelled']) {
     assert.equal((I18N.match(new RegExp(`'${key.replace('.', '\\.')}':`, 'g')) || []).length, 2, `${key}: one fa and one en string`);
   }
   // the kill-switch toast on the way IN only — a second drop under an engaged switch is not news
-  assert.match(APP, /const wasEngaged = state\.killEngaged;[\s\S]*?if \(state\.killEngaged && !wasEngaged\) toast\(t\('kill\.blocked'\), 'err'\);/);
+  assert.match(APP, /const wasEngaged = state\.killEngaged;[\s\S]*?if \(state\.killEngaged && !wasEngaged && !pending\) toast\(t\('kill\.blocked'\), 'err'\);/);   // (phase 3R, H4: not for a rebuild's own short block)
 });
 
 test('a tunnel backend dying and a reload that leaves no core take the same path', () => {
@@ -627,8 +633,10 @@ test('the DNS guard watch re-applies the override only while the core is actuall
 
 test('Retry after a give-up rebuilds a core that is gone instead of answering "not connected"', () => {
   const retry = slice("ipcMain.handle('vpn:reconnect'", '\n  });');
-  assert.match(retry, /if \(xray && xray\.running\) return await reapplyConnection\(\);/);
-  assert.match(retry, /doConnect\(id, \{ holdKillSwitch: held \}\)/);
+  // (phase 3R, H1: the hard reconnect rebuilds over a core that is gone too — its reapply no longer answers "not connected" then)
+  assert.match(retry, /return await hardReconnect\('user', \{ byHand: true \}\);/);
+  assert.match(slice('async function reapplyConnection(opts = {}) {', '\n}'), /if \(!serverId \|\| !xray \|\| \(!xray\.running && !opts\.hard\)\) return \{ ok: false, error: 'not connected' \};/);
+  assert.match(slice('async function hardReconnect(reason, opts = {}) {', '\n}'), /if \(!serverId \|\| !xray \|\| \(opts\.needCore && !xray\.running\)\) return \{ ok: false, error: 'not connected' \};/);
 });
 
 /* ------------------------------- post-merge ------------------------------- */
@@ -1035,13 +1043,20 @@ function recoveryHarness({ rebuild = async () => { throw new Error('xray exited 
     isEn: () => lang === 'en',
     xray: { running: xrayRunning },
     tun: { isAvailable: () => true, isElevated: () => true },
-    // as the real one: nothing to rebuild around without a core
-    reapplyConnection: async (o) => { out.reapplies.push(o || {}); if (!env.xray.running) return { ok: false, error: 'not connected' }; return rebuild(); },
+    // as the real one: nothing to rebuild around without a core — unless the hard
+    // reconnect asks (phase 3R, H1), which then builds it again (its connect is
+    // recorded as one); a connect that throws is the reapply's { ok: false }
+    reapplyConnection: async (o) => {
+      out.reapplies.push(o || {});
+      if (!env.xray.running && !(o && o.hard)) return { ok: false, error: 'not connected' };
+      if (!env.xray.running) out.connects.push(['srv1', { recovery: !!(o && o.recovery) }]);
+      try { return await rebuild(); } catch (e) { return { ok: false, error: 'Reconnect failed: ' + e.message }; }
+    },
     doConnect: async (id, o) => { out.connects.push([id, o || {}]); return rebuild(); },
     disarmKillSwitch: async () => {},
     reportReconnectFailed: (reason, res) => { out.gaveUp.push([reason, res]); },
     recoverFromNetworkChange: (reason, attempt) => { out.recovers.push([reason, attempt]); return env.recoverAnswer || Promise.resolve(); },
-    drops: { reset() {} },
+    drops: { reset() {}, retryVerifyMiss: () => true },
     setTimeout: (fn, ms) => { const t = { fn, at: out.now + ms, unref() {} }; out.timers.push(t); return t; },
     clearTimeout: (t) => { const i = out.timers.indexOf(t); if (i !== -1) out.timers.splice(i, 1); }
   };
@@ -1050,6 +1065,17 @@ function recoveryHarness({ rebuild = async () => { throw new Error('xray exited 
     const { store, getSettings, send, notify, isEn, xray, tun, reapplyConnection, doConnect, disarmKillSwitch,
             reportReconnectFailed, recoverFromNetworkChange, drops, setTimeout, clearTimeout } = env;
     const RECOVER_BACKOFF_MS = [2000, 5000, 15000];
+    // what hardReconnect reaches (phase 3R, H1): no block here (not Windows, as far as these fakes go), nothing to verify
+    let hardGen = 0, recoverGen = 0, recovering = false, connGen = 0, disconnectGen = 0, hardBlock = false, killScope = null,
+        scopeRefused = false, pathCut = false, userDisconnecting = false, isQuitting = false, netWatcher = null,
+        liveDiagnostics = null, appliedSettings = null;
+    const startNetWatcher = () => {}, dohIpsOf = () => [], dialScope = () => ({ ips: [], unresolved: [] });
+    const buildPlan = () => ({ entryAddrs: [], plan: {} }), wgEndpointHosts = () => [];
+    const lastEntryHostIps = new Map(), lastWgEndpointIps = new Map();
+    const blockHeldForReconnect = () => false, armScopedBlock = async () => ({ ok: false }), armKillSwitch = async () => ({ ok: false });
+    const pathReadsHello = async () => null, rawServerOf = () => null, RAW_OPTS = {}, deadRouteNotice = () => null, getChains = () => [];
+    const verifyTunnel = async () => 'ok', probeRoute = async () => true;
+    ${slice('async function hardReconnect(reason, opts = {}) {', '\n}')}
     ${slice('const DROP_REASONS = new Set(', '\n')}
     ${slice('async function runRecovery(reason, attempt) {', '\n}')}
     ${slice('function endPendingRecovery() {', '\n}')}

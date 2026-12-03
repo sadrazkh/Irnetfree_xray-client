@@ -56,10 +56,13 @@ function deadRouteNotice(plan, settings = {}, chains = []) {
  *   probe(port)       resolves to whether the way out answered
  *   onChange(notice)  the notice when it stops answering, null when it answers again
  *   busy()            a connect, a recovery or a reload under way: nothing is asked or counted
+ *   onStall(notice)   optional: every second miss in a row (the 2nd, the 4th, …) — the tunnel is up and passes
+ *                     nothing. The host decides whether that is rebuilt (host/rebuildPolicy.js: at most one
+ *                     rebuild per stall gap); the watch only says it, after onChange.
  * start(notice, port) a connection stands; start(null) watches nothing. stop() it is gone.
  * notice() what stands right now, for a window opened later.
  */
-function createRouteWatch({ probe, onChange, busy = () => false, timing = {} }) {
+function createRouteWatch({ probe, onChange, onStall = null, busy = () => false, timing = {} }) {
   const T = Object.assign({}, TIMING, timing);
   let gen = 0, timer = null, watched = null, port = 0, misses = 0, dead = false;
 
@@ -83,6 +86,7 @@ function createRouteWatch({ probe, onChange, busy = () => false, timing = {} }) 
     }
     misses++;
     if (misses >= 2 && !dead) { dead = true; onChange(watched); }
+    if (onStall && misses >= 2 && misses % 2 === 0) onStall(watched);
     arm(T.recheckMs, g);
   }
   function stop() {

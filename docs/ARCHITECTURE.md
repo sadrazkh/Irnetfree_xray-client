@@ -196,8 +196,8 @@ Cores ship inside the APK, because Android 10 and newer will not execute files a
 | Concern | Desktop | Router | Android | Evidence [V] |
 |---|---|---|---|---|
 | Network moved | `netWatcher.js`, `recoverFromNetworkChange` | `wanWatch.js`, `judgeWanChange`: a probe decides before any rebuild | `NetWatch` | those files |
-| Core died | `onConnectionDrop`, `runRecovery`, `DropBudget` | `recoverFromDrop`, `backoffAfter`, tunnel watch | restart once, then fail (`onCoreExit`) | `main.js`, `service.js`, `XrayVpnService.kt` |
-| Kill switch | Windows firewall rule only (`armKillSwitch`) | nft table `inet irnetfree_ks`, armed from boot | system Always-on / lockdown | `main.js`; `killSwitchOpenwrt.js`; manifest `SUPPORTS_ALWAYS_ON` |
+| Core died, or up and passing nothing | `onConnectionDrop`, `onRouteStalled`, `runRecovery` → `hardReconnect`; limits from `host/rebuildPolicy.js` (desktop numbers) | `recoverFromDrop`, tunnel watch, `onRouteStalled` off a router; the same `host/rebuildPolicy.js` (service numbers); `verifyRebuilt` after a rebuild | restart once, then fail (`onCoreExit`) | `main.js`, `service.js`, `XrayVpnService.kt` |
+| Kill switch | Windows firewall rule only (`armKillSwitch`); a Reconnect, an Apply and every recovery block for the rebuild whatever the setting says (`hardReconnect`, `armScopedBlock`, `killSwitchWin.js`) [V code, not run on Windows] | nft table `inet irnetfree_ks`, armed from boot; with the setting off the same table for a rebuild only, no boot snippet (`holdLan` / `releaseLan`) | system Always-on / lockdown | `main.js`; `killSwitchOpenwrt.js`; manifest `SUPPORTS_ALWAYS_ON` |
 | DNS held across rebuild | `leakGuard.holdForReconnect`, receipt tokens, `tun-state.json` crash record | not used, gateway owns DNS | not applicable | `leakGuard.js` header |
 | System proxy recovery | `proxy-journal.json` | same file logic on headless | not applicable | `sysproxy.js` `useProxyJournal` |
 

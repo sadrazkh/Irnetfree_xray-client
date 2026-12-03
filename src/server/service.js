@@ -16,6 +16,8 @@ const os = require('os');
 
 const { parseMany, parseLink, unreadLinkKeys, unreadText, makeWireguardServer, makeProxyServer, createServer, applyServerEdits, buildShareLink, migrateStoredServer, parseWireguardConf } = require('../main/parser');
 const { createRouteWatch, deadRouteNotice } = require('../main/routeWatch');
+const { createRebuildPolicy, STALLED } = require('../main/host/rebuildPolicy');   // how often a connection is rebuilt by itself (both hosts)
+const { verifyTunnel } = require('../main/host/reconnect');                       // the check after a rebuild (both hosts)
 const { pathReadsHello, wouldCut } = require('../main/helloCut');
 const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, wgEndpointHosts, pinnedEntryIps, entryHosts, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, rawApplies, dialerTagsOf, unreadableRuleNote } = require('../main/configBuilder');
 const { latencyTest, testsAlone, udpOnly } = require('../main/latencyTest');
@@ -276,6 +278,8 @@ function createService(opts = {}) {
     // the router's tunnel watchdog (startTunnelWatch): how often the live tunnel is asked,
     // how soon a miss is asked again, and the least time between two rebuilds it starts
     tunnelWatchMs: 180000, tunnelRecheckMs: 60000, tunnelRebuildGapMs: 600000,
+    // the check after a rebuild (verifyRebuilt): how often the tunnel just built is asked, and how far apart
+    verifyTries: 3, verifyGapMs: 1500,
     // whether the live connection's way out still answers, for the window (routeWatch.js)
     routeWatchFirstMs: 8000, routeWatchEveryMs: 180000, routeWatchRecheckMs: 30000,
     // the weekly asset update's first look after start, and its interval (0: the
@@ -299,14 +303,19 @@ function createService(opts = {}) {
   const cutHelloOnDeadRoute = () => {
     // nothing in the live config to cut (a WireGuard, a config with its own way to dial): no restart for it
     const live = liveDiagnostics && liveDiagnostics.config;
-    if (pathCut || !live || !wouldCut(live.outbounds)) return;
+    if (pathCut || !live || !wouldCut(live.outbounds)) return false;
     pathCut = true;
     queueReload('The way out stopped answering: TLS hellos are cut from here on, in case the path reads them').catch((e) => send('log', { line: 'The reload to cut TLS hellos failed: ' + ((e && e.message) || e), level: 'warn' }));
+    return true;   // a reload is on its way
   };
+  let stallSkip = false;   // the dead route's first answer was the hello-cut reload: that goes first (see main.js)
   // whether the live connection's way out still answers, for the window (routeWatch.js)
   const routeWatch = createRouteWatch({
     probe: () => probeTunnel(),
-    onChange: (notice) => { send('route-health', { notice }); if (notice) cutHelloOnDeadRoute(); },
+    onChange: (notice) => { send('route-health', { notice }); stallSkip = !!notice && cutHelloOnDeadRoute(); },
+    // every second miss in a row: up and passing nothing — off a router, rebuilt within the policy's limits
+    // (onRouteStalled; the router has its own watchdog, tunnelWatchTick, on the same policy)
+    onStall: () => { if (stallSkip) { stallSkip = false; return; } onRouteStalled(); },
     busy: () => isQuitting || userDisconnecting || !!xrayReloading || recovering || !!recoverTimer || connectsInFlight.size > 0 || conn.state !== 'connected',
     timing: { firstMs: T.routeWatchFirstMs, everyMs: T.routeWatchEveryMs, recheckMs: T.routeWatchRecheckMs }
   });
@@ -1196,6 +1205,12 @@ function createService(opts = {}) {
   // or the setting off disarms it; `blocking` = armed with the gateway down.
   const ks = deps.killSwitch ? deps.killSwitch({ dataDir }) : createKillSwitch({ run: tunPlatform.run, dataDir, fs });
   let ksTold = null;   // {enabled|armed|blocking} as last told to the clients
+  // A rebuild's own block (the reconnect plan, R-H1; the owner's D1): with the
+  // switch off in the settings, the same table is loaded for a Reconnect, an
+  // Apply and every automatic recovery — no boot snippet — and lifted once the
+  // tunnel is back and answers (holdLan / releaseLan). It needs the intent like
+  // the switch itself: whatever clears that lifts it.
+  let ksTransient = false;
   function killSwitchState() {
     const enabled = !!getSettings().killSwitch;
     const armed = OPENWRT && ks.isArmed();
@@ -1220,7 +1235,9 @@ function createService(opts = {}) {
     if (!OPENWRT) return Promise.resolve();
     ksQueue = ksQueue.then(async () => {
       const s = getSettings();
-      const want = !!s.killSwitch && !!store.get('connectIntent', null);
+      const bySetting = !!s.killSwitch && !!store.get('connectIntent', null);
+      const want = bySetting || (ksTransient && !isQuitting && !!store.get('connectIntent', null));
+      const persistent = () => (ks.isPersistent ? ks.isPersistent() : true);
       const macs = validMacs(s.lanBypassMacs);
       if (want) {
         // armed as far as we remember — but is the table still in the kernel?
@@ -1231,8 +1248,13 @@ function createService(opts = {}) {
           send('log', { line: 'Kill switch: the table is gone from the kernel (a firewall flush or restart?) — re-arming', level: 'warn' });
         }
         if (!ks.isArmed()) {
-          await ks.arm({ bypassMacs: macs, wanDevs: [] });
-          send('log', { line: `Kill switch armed (${why}): while the VPN is on and the tunnel is down, LAN internet is blocked; ${macs.length} device(s) excluded`, level: 'info' });
+          await ks.arm({ bypassMacs: macs, wanDevs: [], persist: bySetting });
+          send('log', { line: bySetting
+            ? `Kill switch armed (${why}): while the VPN is on and the tunnel is down, LAN internet is blocked; ${macs.length} device(s) excluded`
+            : `LAN internet is blocked for the rebuild (the kill switch is off in the settings: this block is lifted once the tunnel is back and answers, and never survives a reboot); ${macs.length} device(s) excluded`, level: 'info' });
+        } else if (bySetting !== persistent()) {
+          // the switch came on under a rebuild's block (its boot snippet is owed), or went off under one (the snippet goes, the block stays for the rebuild)
+          await ks.arm({ bypassMacs: macs, wanDevs: [], persist: bySetting });
         } else if (why === 'settings') {
           await ks.setBypassMacs(macs);
         }
@@ -1245,6 +1267,19 @@ function createService(opts = {}) {
       .then(() => publishKillSwitch());
     return ksQueue;
   }
+  /** Block the LAN for a rebuild, whatever the switch says (R-H1). Nothing to do where the switch already holds it. */
+  function holdLan() {
+    if (!OPENWRT || ksTransient) return Promise.resolve();
+    ksTransient = true;
+    return syncKillSwitch('rebuild');
+  }
+  /** The rebuild is over — the tunnel is back and answers, or nothing rebuilds it any more: the block goes unless the switch itself wants it. */
+  function releaseLan(why) {
+    if (!OPENWRT || !ksTransient) return Promise.resolve();
+    ksTransient = false;
+    return syncKillSwitch(why || 'rebuilt');
+  }
+
   // A saved intent means "the VPN is on" only if the boot connect will run (B1,
   // review I1): with "Connect when the router starts" off the VPN stays off
   // after this boot, and a saved connection that no longer builds brings
@@ -1278,7 +1313,7 @@ function createService(opts = {}) {
   let ksTimer = null;
   if (OPENWRT) {
     ksTimer = setInterval(() => {
-      if (isQuitting || !getSettings().killSwitch || !store.get('connectIntent', null)) return;
+      if (isQuitting || !(getSettings().killSwitch || ksTransient) || !store.get('connectIntent', null)) return;
       syncKillSwitch('verify');
     }, T.ksVerifyMs);
     if (ksTimer.unref) ksTimer.unref();
@@ -2735,6 +2770,8 @@ function createService(opts = {}) {
       liveDirectInterface = null;
       if (prevActive) send('status', { state: 'disconnected', cause: 'abort' });
       else if (!boot) tell('status', { state: 'error', message, serverId, cause: 'abort' });
+      // a rebuild's own block was for a connection that is no longer being rebuilt (the switch's own stays, below)
+      await releaseLan('connect failed');
       // The intent stays (only the user's Disconnect clears it), so an armed
       // kill switch keeps the LAN blocked — with no retry coming. Said plainly.
       if (!boot && killSwitchState().blocking) {
@@ -2881,10 +2918,57 @@ function createService(opts = {}) {
    */
   async function reapplyByHand() {
     endPendingRecovery();
+    policy.resetStall();   // the user asked: the next stall may be rebuilt at once (R-H2)
+    // On a router the hard reconnect (the reconnect plan, R-H1 / R-H2): the LAN
+    // blocked for the rebuild whatever the switch says, the existing rebuild
+    // unchanged, then the tunnel just built is asked whether it answers —
+    // and only then is the block lifted. Only over something to rebuild.
+    const hard = OPENWRT && !!store.get('activeServerId', null) && !!(xray && xray.running);
+    if (hard) await holdLan();
     const r = await reapplyConnection();
     // (its 'error' status is said already: reapplyConnection, by hand)
     if (OPENWRT && r && !r.ok && !r.stale) handToRecovery('gateway-failed', { refused: !!r.refused, message: r.error, said: true });
+    if (!hard) return r;
+    // failed: the block stays for the recovery that took it over — unless
+    // nothing was torn down and nothing retries (the old connection still runs)
+    if (!r || !r.ok) {
+      if (r && !r.stale && !recoverTimer && !recovering && (xray && xray.running) && (tun && tun.active)) await releaseLan('nothing rebuilt');
+      return r;
+    }
+    const verdict = await verifyRebuilt();
+    if (verdict === 'stale') return { ok: false, stale: true };
+    if (verdict === 'miss') {
+      // Up and passing nothing: the recovery takes it over like a rebuild that
+      // failed (from its second attempt, after the first wait), under the block.
+      send('log', { line: 'The connection was rebuilt but the tunnel does not answer — LAN internet stays blocked while the recovery tries again', level: 'error' });
+      handToRecovery('gateway-failed', null, { up: true });
+      return { ok: false, verifyFailed: true, error: isEn() ? 'Reconnected, but the server does not answer' : 'اتصال دوباره ساخته شد ولی سرور جواب نمی‌دهد' };
+    }
+    await releaseLan('rebuilt');
     return r;
+  }
+
+  /**
+   * The check after a rebuild (the reconnect plan, R-H2): the tunnel just
+   * built is asked the watchdog's question (probeTunnel), a few times, before
+   * anyone calls it restored. Plan-aware like the route watch: a plan it would
+   * not watch (deadRouteNotice: an advanced plan with a direct or block
+   * default, a pool, a split-tunnel WireGuard, a config run as written) can
+   * never answer and is never judged — 'skip'. So is a connection with no
+   * tunnel where one was asked for, and a service run over a test's fake core
+   * with no probe of its own (as askPath).
+   * → 'ok' | 'miss' | 'skip' | 'stale' (the connection moved on meanwhile)
+   */
+  async function verifyRebuilt() {
+    if (!verifyProbe) return 'skip';
+    const live = liveDiagnostics;
+    const eff = Object.assign({}, getSettings(), appliedSettings || {});
+    const watched = live && live.plan && !rawServerOf(live.plan, eff, RAW_OPTS) ? deadRouteNotice(live.plan, eff, getChains()) : null;
+    if (!watched) return 'skip';
+    if (live.tunRequested && !(tun && tun.active)) return 'skip';
+    const built = connGen;
+    const moved = () => built !== connGen || isQuitting || userDisconnecting;
+    return verifyTunnel({ probe: () => verifyProbe(), tries: T.verifyTries, gapMs: T.verifyGapMs, stale: moved });
   }
 
   /** recoverQueued's mark for a hand-over that came while a recovery was in flight (handToRecovery). */
@@ -2900,7 +2984,7 @@ function createService(opts = {}) {
    * no backoff at all (review of v1.16.1, critical). `failure`: the core
    * refused it ({ refused, message, said }) — no quick retry (holdRefused).
    */
-  function handToRecovery(reason, failure = null) {
+  function handToRecovery(reason, failure = null, { up = false } = {}) {
     if (!OPENWRT || isQuitting || !store.get('activeServerId', null) || recoverTimer) return;
     // A recovery in flight is either the one this hand action overtook (it
     // goes stale and retries nothing) or one a drop started after it (it owns
@@ -2911,10 +2995,12 @@ function createService(opts = {}) {
     // handle that read as "a retry is coming" for good (v1.16.1 re-review).
     // A drop already queued behind it goes first: that one rebuilds too.
     if (recovering) { if (recoverQueued == null) recoverQueued = HAND_OVER; return; }
-    if ((xray && xray.running) || (tun && tun.active)) return;   // refused before anything was torn down: the old connection still runs
+    // refused before anything was torn down: the old connection still runs —
+    // unless that is the trouble (`up`: rebuilt, and it does not answer)
+    if (!up && ((xray && xray.running) || (tun && tun.active))) return;
     recoveryCause = causeOf(reason);
     if (failure && failure.refused) { holdRefused(reason, failure.message, { said: !!failure.said }); return; }
-    const wait = backoffAfter(0);
+    const wait = policy.backoffAfter(0);
     send('log', { line: `Reconnect failed — retrying in ${wait / 1000}s`, level: 'warn' });
     send('status', { state: 'reconnecting', reason, attempt: 2, retryInMs: wait, cause: recoveryCause });
     // every recovery timer lets go of its handle as it fires: whatever the
@@ -3041,6 +3127,11 @@ function createService(opts = {}) {
     catch (e) { return { ok: false, error: e.message }; }
   }
 
+  /** A rebuild's own block is in place (the router's: holdLan) — main.js has the desktop's, for the same question. */
+  function blockHeldForReconnect() {
+    return OPENWRT && ksTransient && ks.isArmed();
+  }
+
   /**
    * A connect that failed before any tunnel came up (a refused config, the core
    * not starting): a guard still held for a reconnect that was given up points
@@ -3050,6 +3141,7 @@ function createService(opts = {}) {
    * connect is being built (the guard is theirs). A recovery keeps its hold.
    */
   async function releaseGuardAfterFailedConnect() {
+    if (blockHeldForReconnect()) return null;   // a hard reconnect's block stands: the guard stays with it (its banner is the way out)
     if (guardInUse()) return null;
     const r = await releaseStrandedGuard(leakGuard);
     if (r && r.released) send('log', { line: 'The connect failed before a tunnel came up — the adapters’ DNS, held for the last connection, is theirs again', level: 'info' });
@@ -3243,12 +3335,19 @@ function createService(opts = {}) {
    * passing), not because the network moved.
    */
   const DROP_REASONS = new Set(['tunnel-exited', 'core-exited', 'gateway-failed', 'reload-failed', 'tunnel-stalled']);
-  /** The wait before attempt `i + 1` after attempt `i` did not hold; null: the desktop gives up. */
-  function backoffAfter(i) {
-    return OPENWRT ? T.routerBackoffMs[Math.min(i, T.routerBackoffMs.length - 1)] : RECOVER_BACKOFF_MS[i];
-  }
-  // The last recovery that brought the connection back: when, and on which attempt.
-  let lastRebuilt = null;
+  // How often the connection is rebuilt by itself, and when that stops: the one
+  // policy both hosts use (host/rebuildPolicy.js; plan 01 TWIN-15), with this
+  // host's numbers. It holds what `lastRebuilt` and `tunnelWatchRebuiltAt`
+  // held — the last recovery that brought the connection back (when, and on
+  // which attempt) and the last stall rebuild — and answers what backoffAfter()
+  // answered: the wait before attempt `i + 1` after attempt `i` did not hold
+  // (a router's never ends; off a router null past the last one: give up).
+  const policy = createRebuildPolicy({
+    backoffMs: OPENWRT ? T.routerBackoffMs : RECOVER_BACKOFF_MS, endless: OPENWRT,
+    dropLimit: Infinity, crashWindowMs: T.crashWindowMs, stallGapMs: T.tunnelRebuildGapMs
+  });
+  // the verify after a rebuild asks the tunnel through this; none over a test's fake core that hands in no probe
+  const verifyProbe = deps.probeTunnel || (deps.xray ? null : probeTunnel);
   // The recovery in flight, for the snapshot's `cause`: a drop being rebuilt
   // ('recovery') or the network having moved ('netwatch'). Read by the
   // connect/reapply it calls (their status events carry it).
@@ -3300,17 +3399,18 @@ function createService(opts = {}) {
       return;
     }
     if (!rebuilds) { dropNotRebuilt(reason); return; }
-    const since = lastRebuilt ? Date.now() - lastRebuilt.at : Infinity;
-    if (since >= T.crashWindowMs) { recoverFromNetworkChange(reason, 0).catch(fail); return; }
-    const wait = backoffAfter(lastRebuilt.attempt);
-    if (wait == null) {
+    const verdict = policy.onDrop();
+    if (verdict.action === 'rebuild') { recoverFromNetworkChange(reason, 0).catch(fail); return; }
+    const since = verdict.sinceMs;
+    const wait = verdict.waitMs;
+    if (verdict.action === 'give-up') {
       send('log', { line: `The connection keeps dropping right after every rebuild (${reason}) — giving up`, level: 'error' });
       // a tunnel that keeps dying over a live core leaves the proxy up — say
       // so, and whether the guard still holds the adapters (plan 01 A9)
       reportReconnectFailed(reason, { ok: !!(xray && xray.running) });
       return;
     }
-    const attempt = lastRebuilt.attempt + 1;
+    const attempt = verdict.attempt;
     send('log', { line: `The connection dropped again ${Math.round(since / 1000)}s after it was rebuilt (${reason}) — waiting ${wait / 1000}s before the next rebuild${memLine()}`, level: 'warn' });
     // Said at once and kept through the wait (S4): the clients would otherwise
     // show "disconnected" until the rebuild starts. The attempt is the one
@@ -3431,9 +3531,15 @@ function createService(opts = {}) {
     send('status', { state: 'reconnecting', reason, attempt: attempt + 1, retryInMs: 0, cause: recoveryCause });
     if (attempt === 0) notify('IRNetFree', isEn() ? 'Network changed — reconnecting' : 'شبکه عوض شد — در حال اتصال مجدد');
 
+    // On a router the LAN is blocked for the rebuild whatever the switch says
+    // (R-H1), until the tunnel is back and answers — through the waits between
+    // the attempts too.
+    await holdLan();
+    if (isQuitting || !store.get('activeServerId', null)) return;
+
     // Pick the rebuild path by what the core is ACTUALLY doing. Both paths answer
-    // in the same { ok, tunError, error } shape. (No kill switch here, so the
-    // direct path needs none of main.js's hold/release around it.)
+    // in the same { ok, tunError, error } shape. (No Windows firewall block here,
+    // so the direct path needs none of main.js's hold/release around it.)
     let res;
     try {
       // A previous attempt already stopped the core, so there is nothing to tear
@@ -3473,15 +3579,38 @@ function createService(opts = {}) {
     // so it belongs in the same judgement.
     const tunRetryable = !!(res && res.tunError) && tun.isAvailable() && tun.isElevated();
 
+    // Up — but does it answer (verifyRebuilt; R-H2)? A miss is a failed attempt
+    // for the backoff below, under the block — except where the policy keeps
+    // the connection as built: a stall's own rebuild (no worse than what it
+    // replaced; the stall gap decides the next one), and a router past its
+    // backoff table (left to the watchdog from there).
+    let kept = false;   // up, not answering, and kept as built: nothing to call restored
+    if (res && res.ok && !tunRetryable && !res.tunError) {
+      const verdict = await verifyRebuilt();
+      if (verdict === 'stale' || isQuitting) return;
+      if (verdict === 'miss') {
+        if (policy.retryVerifyMiss(reason, attempt)) {
+          send('log', { line: 'The connection was rebuilt but the tunnel does not answer', level: 'warn' });
+          res = { ok: false, error: 'the rebuilt connection does not answer', verifyFailed: true };
+        } else {
+          send('log', { line: 'The rebuilt connection does not answer either — kept as built; not rebuilt again for a while', level: 'warn' });
+          kept = true;
+        }
+      }
+    }
+
     if (res && res.ok && !tunRetryable) {
-      send('log', {
-        line: res.tunError
-          ? 'Connection restored after the network change — proxy only, TUN is unavailable: ' + res.tunError
-          : (dropped ? 'Connection restored' : 'Connection restored after the network change'),
-        level: res.tunError ? 'warn' : 'info'
-      });
-      notify('IRNetFree', isEn() ? 'Connection restored' : 'اتصال دوباره برقرار شد');
-      lastRebuilt = { at: Date.now(), attempt };   // a drop soon after this continues from here (recoverFromDrop)
+      if (!kept) {
+        send('log', {
+          line: res.tunError
+            ? 'Connection restored after the network change — proxy only, TUN is unavailable: ' + res.tunError
+            : (dropped ? 'Connection restored' : 'Connection restored after the network change'),
+          level: res.tunError ? 'warn' : 'info'
+        });
+        notify('IRNetFree', isEn() ? 'Connection restored' : 'اتصال دوباره برقرار شد');
+      }
+      policy.rebuilt(attempt);   // a drop soon after this continues from here (recoverFromDrop)
+      await releaseLan('rebuilt');
       return;
     }
     if (res && res.tunError) {
@@ -3491,7 +3620,7 @@ function createService(opts = {}) {
     // saved active server; a disconnect clears it and stops this timer) it
     // goes on trying, backing off to a minute between attempts. The desktop
     // gives up after its three and says so.
-    const delay = backoffAfter(attempt);
+    const delay = policy.backoffAfter(attempt);
     if (delay == null) {
       // "Nothing came back" and "everything came back except TUN" are different
       // failures: on the second, xray is running and the proxy ports carry traffic,
@@ -3575,7 +3704,7 @@ function createService(opts = {}) {
   // shutdown; the timer never holds the process.
   let tunnelWatchTimer = null;
   let tunnelWatchMisses = 0;
-  let tunnelWatchRebuiltAt = -Infinity;
+  // (when the last watchdog rebuild was: the policy's stall gap — rebuildPolicy.js takeStall)
   // bumped by every start and stop: a probe that was in flight then arms nothing
   let tunnelWatchGen = 0;
 
@@ -3645,17 +3774,34 @@ function createService(opts = {}) {
       return;
     }
     tunnelWatchMisses = 0;
-    const since = Date.now() - tunnelWatchRebuiltAt;
-    if (since < T.tunnelRebuildGapMs) {
+    const gap = policy.takeStall();
+    const since = gap.sinceMs;
+    if (!gap.ok) {
       send('log', { line: `Tunnel watchdog: the tunnel did not answer twice in a row — not rebuilt again, the last watchdog rebuild was ${inWords(Math.round(since / 1000) * 1000)} ago (at most one per ${inWords(T.tunnelRebuildGapMs)})`, level: 'warn' });
       armTunnelWatch(T.tunnelWatchMs);
       return;
     }
-    tunnelWatchRebuiltAt = Date.now();
     send('log', { line: `Tunnel watchdog: the tunnel did not answer twice in a row — the gateway is up but nothing passes through it; rebuilding the connection${memLine()}`, level: 'warn' });
     // the rebuild's connect arms it afresh; this keeps it going if the recovery ends without one
     armTunnelWatch(T.tunnelWatchMs);
-    recoverFromDrop('tunnel-stalled');
+    recoverFromDrop(STALLED);
+  }
+
+  /**
+   * Off a router: the route watch's second miss in a row (and every second
+   * one after it) — the tunnel is up and passes nothing — goes to the drop
+   * recovery as 'tunnel-stalled', as the router's watchdog above does (the
+   * reconnect plan, H3; the owner's D6). The same policy: at most one such
+   * rebuild per T.tunnelRebuildGapMs, and only where a drop is rebuilt at all
+   * (automatic reconnect on — with it off recoverFromDrop would disconnect,
+   * which a tunnel that is merely slow has not earned).
+   */
+  function onRouteStalled() {
+    if (OPENWRT || isQuitting || userDisconnecting || recovering || recoverTimer || connectsInFlight.size || conn.state !== 'connected') return;
+    if (!store.get('activeServerId', null) || !getSettings().autoReconnectOnNetworkChange) return;
+    if (!policy.takeStall().ok) return;   // rebuilt for this lately: the notice is what the clients have
+    send('log', { line: 'The tunnel is up but nothing passes through it — rebuilding the connection', level: 'warn' });
+    recoverFromDrop(STALLED);
   }
 
   function startNetWatcher() {
@@ -3744,7 +3890,8 @@ function createService(opts = {}) {
       disconnectGen = connGen;
       recoverGen++;
       recovering = false;
-      lastRebuilt = null;              // a connection made afresh starts with no crash history
+      policy.forget();                 // a connection made afresh starts with no crash history
+      ksTransient = false;             // …and no rebuild whose block is owed (the disconnect's own sync lifts it)
       stopProcWatcher();
       stopNetWatcher();                // nothing live to recover any more
       stopTunnelWatch();               // …nor a tunnel to watch
@@ -4127,7 +4274,7 @@ function createService(opts = {}) {
     // by hand: either one ends the boot-time retries — and a connect made
     // afresh starts with no crash history (recoverFromDrop), as after a disconnect
     'connect': (id) => {
-      bootCancelled = true; lastRebuilt = null;
+      bootCancelled = true; policy.forget();
       endPendingRecovery();   // a drop's pending retry would rebuild the connection this makes (review I5)
       // On a router a Connect on the connection that is already up — a page
       // that loaded while the tunnel was up and had no idea (S1), pressed again
@@ -4143,7 +4290,11 @@ function createService(opts = {}) {
       // failed keeps its intent (abortGateway) with nothing running: the
       // recovery takes it over like a failed Reconnect. A first connect or a
       // switch ends disconnected, and is not retried.
-      return p.catch((e) => {
+      return p.then(async (r) => {
+        // a connect by hand that came up is the connection: a rebuild's own block (R-H1) has nothing left to hold
+        if (r && r.ok && !r.stale) await releaseLan('connected');
+        return r;
+      }, (e) => {
         if (store.get('activeServerId', null) === id) handToRecovery('gateway-failed', { refused: !!(e && e.refused), message: e && e.message });
         throw e;
       });
@@ -4152,7 +4303,7 @@ function createService(opts = {}) {
     // and disarms the kill switch BEFORE the teardown: the user's own "off" never blocks the LAN
     'disconnect': async () => {
       bootCancelled = true;
-      if (OPENWRT) { setIfChanged('connectIntent', null); await syncKillSwitch('disconnect'); }
+      if (OPENWRT) { ksTransient = false; setIfChanged('connectIntent', null); await syncKillSwitch('disconnect'); }
       return doDisconnect();
     },
 
@@ -4434,7 +4585,7 @@ function createService(opts = {}) {
       // (reapplyByHand → handToRecovery), as before.
       if (!OPENWRT && !(xray && xray.running)) {
         endPendingRecovery();
-        lastRebuilt = null;
+        policy.forget();
         try { return await doConnect(id, { cause: 'user' }); } catch (e) {
           // 'connecting' already went out: every client hears how it ended (main.js says it too)
           send('status', { state: 'error', message: e.message, serverId: id, cause: 'user' });
@@ -4771,6 +4922,9 @@ function createService(opts = {}) {
     disconnectGen = connGen;
     recoverGen++;
     if (ksTimer) clearInterval(ksTimer);
+    // A rebuild's own block has no boot snippet and nobody left to lift it: it
+    // goes with the service (the switch's own stays: the boot script replays it).
+    if (OPENWRT && ksTransient) { ksTransient = false; await syncKillSwitch('shutdown'); }
     try { store.flush(); } catch {}   // whatever setLazy() still holds
     try { assetUpdater.stop(); } catch {}
     try { stopNetWatcher(); } catch {}
