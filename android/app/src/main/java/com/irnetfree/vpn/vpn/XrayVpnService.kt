@@ -25,6 +25,7 @@ import com.irnetfree.vpn.core.ConnectionPlan
 import com.irnetfree.vpn.core.DnsPlan
 import com.irnetfree.vpn.core.EngineChoice
 import com.irnetfree.vpn.core.GroupEvict
+import com.irnetfree.vpn.core.Groups
 import com.irnetfree.vpn.core.HelloCut
 import com.irnetfree.vpn.core.LanShare
 import com.irnetfree.vpn.core.LocalAuth
@@ -2379,14 +2380,18 @@ class XrayVpnService : VpnService() {
                 engine = EngineChoice.XRAY
             }
             if (engine == EngineChoice.PATTN && !XrayPattnCore.available(ctx)) {
-                // dialMode's OOB bytes or the `merge` mask (EngineChoice.needsPattn): the
-                // official core has neither, dials without them, and comes up "Connected"
-                // with nothing passing — refused by name instead, as the desktop refuses
-                // without PattN (xrayManager.validateWithFallback). Plaintext VLESS/Trojan
-                // still falls back: the official core refuses that in words of its own.
-                EngineChoice.planServers(plan).firstOrNull { srv: ServerConfig -> EngineChoice.needsPattn(srv) }?.let { srv: ServerConfig ->
-                    throw IllegalStateException(tf("engine.pattnMissing", "name" to srv.name.ifBlank { srv.address }))
-                }
+                // A server alone that carries dialMode's OOB bytes or the `merge` mask
+                // (EngineChoice.needsPattn): the official core has neither, dials without
+                // them, and comes up "Connected" with nothing passing — refused by name
+                // instead, as the desktop refuses without PattN (xrayManager.validateWithFallback).
+                // A plan of several servers — a chain, a group, the pool, a routing profile —
+                // keeps the fallback below as it was: advanced routing and chains must not
+                // change (the owner's rule, 2026-12-03), and the rest of such a plan may well
+                // run. Plaintext VLESS/Trojan falls back too: the official core refuses it in
+                // words of its own.
+                val alone: ServerConfig? = single?.server?.takeIf { srv: ServerConfig -> !Groups.isGroupRecord(srv) }
+                if (alone != null && EngineChoice.needsPattn(alone))
+                    throw IllegalStateException(tf("engine.pattnMissing", "name" to alone.name.ifBlank { alone.address }))
                 VpnState.addLog("Xray-PattN is not bundled for this device (arm64 only) — using the in-process core. A config that needs plaintext VLESS/Trojan will be refused by it.")
                 engine = EngineChoice.XRAY
             }
