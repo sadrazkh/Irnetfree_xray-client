@@ -56,14 +56,16 @@
 
 ## Owner decisions
 
-| ID | Question | Proposed |
+All six were accepted by the owner on 2026-12-03, as proposed.
+
+| ID | Question | Decision |
 |---|---|---|
-| D1 | Block traffic during a Reconnect and an automatic recovery even when the kill-switch setting is off? (Windows needs admin; the packaged build has it) | (asked) |
-| D2 | Windows: scoped block (only the VPN servers and DoH reachable while blocked), or blanket block with verify after lift? | (asked) |
-| D3 | After a failed hard reconnect, the block stays until the user acts (Retry / Unblock), on all three platforms? | (asked) |
-| D4 | Router: block the router's own DNS during the gap? | (asked) |
-| D5 | Android: a failed Reconnect by hand keeps the phone without internet (held TUN, Stop in the notification) instead of going direct? | (asked) |
-| D6 | Desktop stall rebuild limits: the router's (two misses, one rebuild per 10 minutes)? | (asked) |
+| D1 | Block traffic during a Reconnect and an automatic recovery even when the kill-switch setting is off? (Windows needs admin; the packaged build has it) | **Yes** |
+| D2 | Windows: scoped block (only the VPN servers and DoH reachable while blocked), or blanket block with verify after lift? | **Scoped**; the blanket block with verify after lift where `netsh` refuses the list |
+| D3 | After a failed hard reconnect, the block stays until the user acts (Retry / Unblock), on all three platforms? | **Yes** |
+| D4 | Router: block the router's own DNS during the gap? | **Yes, once a QEMU or device run shows the router's own NTP and opkg still work**; not before |
+| D5 | Android: a failed Reconnect by hand keeps the phone without internet (held TUN, Stop in the notification) instead of going direct? | **Yes** |
+| D6 | Desktop stall rebuild limits: the router's (two misses, one rebuild per 10 minutes)? | **Yes**, through one policy shared with the service (TWIN-15) |
 
 ## Could not be determined from the code
 
