@@ -701,6 +701,10 @@ internal object I18nWords {
         "notif.restartIn", "IRNetFree دوباره ناگهان متوقف شد — {s} ثانیهٔ دیگر خودش دوباره وصل می‌شود",
         "notif.rebuildIn", "VPN قطع شد و برنگشت — {s} ثانیهٔ دیگر دوباره تلاش می‌کند؛ اینترنت تا آن موقع منتظر می‌ماند",
         "notif.rebuildOff", "VPN برنگشت و خاموش است — {s} ثانیهٔ دیگر دوباره تلاش می‌کند",
+        // a failure that keeps the phone inside the VPN (FailHold): the notification, the error's end, the way out on Home
+        "notif.held", "وصل نشد — اینترنت تا برگشتن VPN بسته است؛ در برنامه دوباره وصل شو، یا «توقف» را بزن",
+        "hold.said", "اینترنت منتظر VPN می‌ماند — دوباره وصل شو، یا «توقف» را بزن تا برنامه‌ها بدون VPN بروند",
+        "home.unblock", "توقف — برنامه‌ها بدون VPN بروند",
         "health.unreachable", "سرور در دسترس نیست — کانفیگ دیگری را امتحان کن",
         "health.working", "کار می‌کند",
         "health.noApps", "برنامه‌ها به تونل نمی‌رسند",
@@ -1452,6 +1456,10 @@ internal object I18nWords {
         "notif.restartIn", "IRNetFree stopped unexpectedly again — it reconnects by itself in {s} s",
         "notif.rebuildIn", "The VPN dropped and could not come back — trying again in {s} s; internet waits for it",
         "notif.rebuildOff", "The VPN could not come back and is off — trying again in {s} s",
+        // a failure that keeps the phone inside the VPN (FailHold): the notification, the error's end, the way out on Home
+        "notif.held", "Could not connect — internet is blocked until the VPN is back; connect again in the app, or tap Stop",
+        "hold.said", "internet waits for the VPN: connect again, or tap Stop to go without it",
+        "home.unblock", "Stop — let apps go without the VPN",
         "health.unreachable", "Server unreachable — try another config",
         "health.working", "Working",
         "health.noApps", "Apps aren't reaching the tunnel",

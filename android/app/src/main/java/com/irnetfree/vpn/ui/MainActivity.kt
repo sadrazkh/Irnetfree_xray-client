@@ -366,6 +366,9 @@ private fun HomeScreen(store: Store) {
     val rev = observeStore()
     val state by VpnState.state.collectAsState()
     val err by VpnState.lastError.collectAsState()
+    // A failure that kept the phone inside the VPN — the TUN held, no internet (XrayVpnService
+    // holdAfterFail, a rebuild's wait): Reconnect stays offered, and so does a way out of it
+    val held by VpnState.held.collectAsState()
     // What the running tunnel was started on — not whatever is selected now.
     val connectedLabel by VpnState.label.collectAsState()
     var ip by remember { mutableStateOf("—") }
@@ -623,6 +626,16 @@ private fun HomeScreen(store: Store) {
                 ) { Text(tf("home.tryNext", "name" to nextUp.name), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
 
+            /* ---- a failure that holds the phone inside the VPN: the Stop the notification also has ---- */
+            if (state == ConnState.ERROR && held && !busy) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { AppWork.disconnect(ctx) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TXT2), border = BorderStroke(1.dp, STROKE)
+                ) { Text(t("home.unblock"), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+
             /* ---- post-connect verdict: does traffic really work ---- */
             health?.let { h ->
                 Spacer(Modifier.height(14.dp))
@@ -774,9 +787,11 @@ private fun HomeScreen(store: Store) {
                     modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TXT2), border = BorderStroke(1.dp, STROKE)
                 ) { Text(t("home.checkIp"), fontSize = 12.sp) }
+                // connected — or failed with the TUN held, where a Reconnect is the way back (A-H2)
+                val mayReconnect = state == ConnState.CONNECTED || (state == ConnState.ERROR && held)
                 OutlinedButton(
-                    onClick = { if (state == ConnState.CONNECTED) AppWork.reconnect(ctx, store) },
-                    enabled = state == ConnState.CONNECTED,
+                    onClick = { if (mayReconnect) AppWork.reconnect(ctx, store) },
+                    enabled = mayReconnect,
                     modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = TXT2), border = BorderStroke(1.dp, STROKE)
                 ) { Text(t("home.reconnect"), fontSize = 12.sp) }

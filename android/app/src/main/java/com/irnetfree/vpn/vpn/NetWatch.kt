@@ -1,5 +1,7 @@
 package com.irnetfree.vpn.vpn
 
+import kotlinx.coroutines.delay
+
 /**
  * The phone's own network under a live tunnel — the pure part of the
  * service's watcher (XrayVpnService.NetWatcher), kept here so the JVM tests
@@ -34,7 +36,10 @@ object NetWatch {
     /** At least this into the TUN in the watchdog's last tick (StallWatch.Judge.inBytes) is a full uplink. */
     const val BUSY_IN_BYTES = 1024 * 1024L
 
-    /** The second ask goes elsewhere: an exit that cannot reach the first ask's one host (Diagnostics.httpLatency's default) is not a dead tunnel. */
+    /** The first ask's page (Diagnostics.httpLatency's own default). */
+    const val FIRST_PROBE_URL = "https://cp.cloudflare.com/generate_204"
+
+    /** The second ask goes elsewhere: an exit that cannot reach the first ask's one host is not a dead tunnel. */
     const val SECOND_PROBE_URL = "https://www.gstatic.com/generate_204"
 
     /** The wake lock's own limit, for whatever path forgets it: longer than a settle and two asks at their longest. */
@@ -133,8 +138,56 @@ object NetWatch {
         }
     }
 
-    /** One ask's timeout, given what went into the TUN in the watchdog's last tick. */
-    fun probeTimeout(inBytes: Long): Int = if (inBytes >= BUSY_IN_BYTES) PROBE_TIMEOUT_BUSY_MS else PROBE_TIMEOUT_MS
+    /**
+     * One ask's timeout, given what went into the TUN in the watchdog's last
+     * tick: [PROBE_TIMEOUT_MS] on an idle tunnel, [PROBE_TIMEOUT_BUSY_MS] from
+     * [BUSY_IN_BYTES] on, and in proportion between the two. It jumped from 6
+     * to 15 s at 1 MB a tick, and a slow uplink is full long before that — 300
+     * KB in 15 s is all some mobile lines carry: its asks waited behind the
+     * upload, timed out at 6 s, and the tunnel was rebuilt for being busy
+     * (A-H3 of the reconnect plan; the proportion is a choice, not a measurement).
+     */
+    fun probeTimeout(inBytes: Long): Int = when {
+        inBytes <= 0L -> PROBE_TIMEOUT_MS
+        inBytes >= BUSY_IN_BYTES -> PROBE_TIMEOUT_BUSY_MS
+        else -> PROBE_TIMEOUT_MS + ((PROBE_TIMEOUT_BUSY_MS - PROBE_TIMEOUT_MS).toLong() * inBytes / BUSY_IN_BYTES).toInt()
+    }
+
+    /** What [askTwice] heard: the answer's time in ms (-1: no answer), and whether the second ask gave it. */
+    class Answer(val ms: Long, val second: Boolean) {
+        val ok: Boolean get() = ms >= 0L
+    }
+
+    /**
+     * The tunnel asked whether it carries, the way every check of the service
+     * asks it (plan 04 R12: it was written out twice, the network watcher's and
+     * the stall watchdog's, and the rebuild's check makes three): [probe] of
+     * [FIRST_PROBE_URL]; no answer, and — while [still] holds, and when
+     * [second] — [onFirstMiss], [pause] for [PROBE_GAP_MS], then [probe] of
+     * [SECOND_PROBE_URL]. [probe] is a blocking ask through the session's SOCKS
+     * port (Diagnostics.httpLatency): ms, or negative for no answer.
+     *
+     * It takes no wake lock: the network watcher holds one over a whole change
+     * (settle and asks), a rebuild over its start and its check, and the stall
+     * watchdog none — its ticks run only while the phone is awake, and a lock
+     * it let go of at its end would be the one the network watcher holds (it
+     * is not reference counted).
+     */
+    suspend fun askTwice(
+        timeout: Int,
+        second: Boolean = true,
+        still: () -> Boolean = { true },
+        onFirstMiss: () -> Unit = {},
+        pause: suspend (Long) -> Unit = { ms: Long -> delay(ms) },
+        probe: (String, Int) -> Long
+    ): Answer {
+        val first = probe(FIRST_PROBE_URL, timeout)
+        if (first >= 0L) return Answer(first, false)
+        if (!second || !still()) return Answer(-1L, false)
+        onFirstMiss()
+        pause(PROBE_GAP_MS)
+        return Answer(probe(SECOND_PROBE_URL, timeout), true)
+    }
 
     /**
      * How long until a rebuild may run (0 = now), given when the last one ran

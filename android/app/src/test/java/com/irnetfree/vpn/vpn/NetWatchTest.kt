@@ -1,5 +1,6 @@
 package com.irnetfree.vpn.vpn
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,8 +19,55 @@ class NetWatchTest {
 
     @Test fun aFullUplinkGivesTheAsksLonger() {
         assertEquals(NetWatch.PROBE_TIMEOUT_MS, NetWatch.probeTimeout(0L))
-        assertEquals(NetWatch.PROBE_TIMEOUT_MS, NetWatch.probeTimeout(NetWatch.BUSY_IN_BYTES - 1L))
+        // changed on purpose (the reconnect plan's A-H3): just under 1 MB a tick was 6 s, now all but the full 15
+        assertEquals(14_999, NetWatch.probeTimeout(NetWatch.BUSY_IN_BYTES - 1L))
         assertEquals(15_000, NetWatch.probeTimeout(NetWatch.BUSY_IN_BYTES))
+    }
+
+    @Test fun aSlowUplinkGivesTheAsksLongerInProportion() {
+        // A slow line is full long before 1 MB in 15 s: its asks waited behind the
+        // upload, timed out at 6 s, and a busy tunnel was rebuilt for it.
+        assertEquals(10_500, NetWatch.probeTimeout(NetWatch.BUSY_IN_BYTES / 2))
+        assertEquals(NetWatch.PROBE_TIMEOUT_MS, NetWatch.probeTimeout(-1L))
+        assertEquals(NetWatch.PROBE_TIMEOUT_BUSY_MS, NetWatch.probeTimeout(50L * NetWatch.BUSY_IN_BYTES))
+        var last = 0
+        for (k in 0..1100 step 50) {
+            val t = NetWatch.probeTimeout(k * 1024L)
+            assertTrue("$k KB: $t ms, less than before", t >= last)
+            last = t
+        }
+    }
+
+    @Test fun theAskIsOneHostThenAnotherAfterTheGap() {
+        // plan 04 R12: one way to ask, for the network watcher, the stall watchdog and a rebuild's check
+        runBlocking {
+            val asked = ArrayList<String>()
+            var waited = 0L
+            var missed = 0
+            fun answers(vararg ms: Long): (String, Int) -> Long {
+                val left = ms.toMutableList()
+                return { url: String, t: Int -> asked.add("$url $t"); left.removeAt(0) }
+            }
+            val first = NetWatch.askTwice(6_000, onFirstMiss = { missed++ }, pause = { ms: Long -> waited += ms }, probe = answers(120L))
+            assertTrue(first.ok); assertFalse(first.second); assertEquals(120L, first.ms)
+            assertEquals(listOf("${NetWatch.FIRST_PROBE_URL} 6000"), asked)
+            assertEquals("answered at once: no gap, nothing said", 0L, waited); assertEquals(0, missed)
+
+            asked.clear()
+            val second = NetWatch.askTwice(9_000, onFirstMiss = { missed++ }, pause = { ms: Long -> waited += ms }, probe = answers(-1L, 80L))
+            assertTrue(second.ok); assertTrue(second.second); assertEquals(80L, second.ms)
+            assertEquals(listOf("${NetWatch.FIRST_PROBE_URL} 9000", "${NetWatch.SECOND_PROBE_URL} 9000"), asked)
+            assertEquals(NetWatch.PROBE_GAP_MS, waited); assertEquals(1, missed)
+
+            val neither = NetWatch.askTwice(6_000, pause = { _: Long -> }, probe = answers(-1L, -1L))
+            assertFalse(neither.ok)
+
+            // once only (a DEAD tick), or the asks no longer wanted after the first: no second ask
+            asked.clear(); waited = 0L
+            assertFalse(NetWatch.askTwice(6_000, second = false, pause = { ms: Long -> waited += ms }, probe = answers(-1L)).ok)
+            assertFalse(NetWatch.askTwice(6_000, still = { false }, pause = { ms: Long -> waited += ms }, probe = answers(-1L)).ok)
+            assertEquals(2, asked.size); assertEquals(0L, waited)
+        }
     }
 
     @Test fun theTwoAsksFitTheWakeLock() {

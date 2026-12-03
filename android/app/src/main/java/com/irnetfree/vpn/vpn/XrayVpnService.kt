@@ -86,8 +86,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the notification under that server's name. What holds it:
  *  - every move (connect, disconnect) takes a generation, and the latest move
  *    always ends in a command to this service — its CONNECT, its DISCONNECT,
- *    or, for a connect that failed before it got here, a stop for whatever an
- *    older connect left up (connect → stopOlder);
+ *    or, for a connect that failed before it got here, a HOLD of whatever an
+ *    older connect left up (connect → holdOlder → holdFor): its TUN kept,
+ *    carrying nothing, with the error and a Stop (FailHold) — or, with
+ *    nothing of ours up, a stop as before;
  *  - Connecting / Connected / an error go on screen only under the generation
  *    lock and only while their move is still the latest (Generation.ifCurrent,
  *    next(show)), so an older start never writes over a newer one's state;
@@ -103,12 +105,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  * a session that stops carrying with no network change at all — the server
  * gone, the core's outbound hung, hev wedged — is caught by the stall watchdog
  * (StallWatch, watchStall): asked through its own SOCKS port, then rebuilt the
- * same way, instead of sitting at "Connected" with nothing behind it. A
- * rebuild that fails is tried again a few times on the crash loop's waits —
- * the session's TUN held meanwhile, so that nothing goes around the VPN — and
- * then ends with its error said (retryRebuild, RebuildRetry); it never moves
- * the tunnel to a selection or settings nobody connected (rebuildStays). A
- * subprocess core that dies twice is one such rebuild (coreGone).
+ * same way, instead of sitting at "Connected" with nothing behind it — only
+ * a plan with one way out to judge (StallWatch.watches). A rebuild of such a
+ * plan is over only once its tunnel answers (verifyRebuild). A rebuild that
+ * fails is tried again a few times on the crash loop's waits — the session's
+ * TUN held meanwhile, so that nothing goes around the VPN (retryRebuild,
+ * RebuildRetry) — and then, like a Reconnect by hand that failed, keeps that
+ * TUN held with its error said and a Stop, until the user acts (fail,
+ * FailHold); it never moves the tunnel to a selection or settings nobody
+ * connected (rebuildStays). A subprocess core that dies twice is one such
+ * rebuild (coreGone).
  *
  * Nothing that runs for a session may end the process: a coroutine or a worker
  * command that throws what nobody expected is one log line (unexpected,
@@ -135,9 +141,19 @@ class XrayVpnService : VpnService() {
      * or by any teardown that does not keep it. Held as well through a failed
      * rebuild's waits (retryRebuild — a few minutes at the most, RebuildRetry)
      * and while a rebuild under way takes over a session whose core is gone
-     * (downUnlessRebuilt). Worker only.
+     * (downUnlessRebuilt) — and after a failure that found the phone inside the
+     * VPN, until the user connects again or stops (holdAfterFail). Published as
+     * VpnState.held. Worker only.
      */
     @Volatile private var heldTun: ParcelFileDescriptor? = null
+    /**
+     * The phone has been inside a tunnel of ours since a session's hev started
+     * (startTunnel), and no teardown has let its TUN go since — a switch, a
+     * rebuild's wait and a failure's hold (FailHold) keep it. What a failed
+     * connect holds the TUN for (holdAfterFail): one from nothing ends as before.
+     * Worker only.
+     */
+    private var inVpn = false
     @Volatile private var xray: XrayCore? = null
     @Volatile private var singbox: SingboxCore? = null
     @Volatile private var pattn: XrayPattnCore? = null
@@ -168,6 +184,8 @@ class XrayVpnService : VpnService() {
     private var groupJob: Job? = null
     /** The running session's stall watchdog (watchStall); cancelled with it. */
     private var stallJob: Job? = null
+    /** A rebuild's check that its new tunnel answers (verifyRebuild); cancelled with the session. */
+    private var verifyJob: Job? = null
     /**
      * Stall rebuilds in a row that cured nothing (rebuildForStall): each waits
      * longer than the last (StallWatch.rebuildWait); the first tick that carries
@@ -229,11 +247,13 @@ class XrayVpnService : VpnService() {
      * [metricsPort] / [groups]: a config that runs a group — where its core's health check is read, and who
      * each `T~gm<i>` is (GroupEvict); 0 / empty: no group, nothing watched.
      * [intent]: the start it came from, whole — what a rebuild replays when the stored selection is no longer this session (rebuildStays).
+     * [watched]: its plan has one way out to judge (StallWatch.watches, read in prepare): only then is it asked
+     * about and rebuilt by the stall watchdog, and a rebuild of it checked (verifyRebuild).
      */
     private class Launch(
         val engine: String, val config: String, val socksPort: Int, val gen: Long, val startId: Int, val lan: LanShare?,
         val muxTested: List<String> = emptyList(), val metricsPort: Int = 0, val groups: List<GroupEvict.Group> = emptyList(),
-        val intent: Intent
+        val intent: Intent, val watched: Boolean = true
     ) {
         /** Its mux verdicts have been marked: one drop, one log line. */
         val muxMarked = AtomicBoolean(false)
@@ -316,12 +336,20 @@ class XrayVpnService : VpnService() {
                 // tapped a moment later (Reconnect used to be exactly that, 0.6 s
                 // on), and a busy main thread can deliver this later than that.
                 // The notification's Disconnect (and its Cancel while
-                // connecting) carries no generation and moves it here. A
-                // connect that failed before it reached the
-                // service sends this too, with ITS generation (stopOlder).
+                // connecting) carries no generation and moves it here. (A
+                // connect that failed before it reached the service sends a
+                // HOLD with ITS generation now — holdOlder, below.)
                 val gen = if (intent.hasExtra(EXTRA_GEN)) intent.getLongExtra(EXTRA_GEN, 0L) else generation.stop()
                 onWorker("disconnect") { stopFor(gen, startId) }
                 return START_NOT_STICKY
+            }
+            // A connect that failed before it reached the service (holdOlder):
+            // the session before is held, not taken down (holdFor). Sticky, as a
+            // session is: killed while it holds, the phone must not be let out.
+            ACTION_HOLD -> {
+                val gen = intent.getLongExtra(EXTRA_GEN, 0L)
+                val error = intent.getStringExtra(EXTRA_ERROR) ?: "connect failed"
+                onWorker("hold") { holdFor(gen, startId, error) }
             }
             ACTION_CONNECT -> {
                 val gen = if (intent.hasExtra(EXTRA_GEN)) intent.getLongExtra(EXTRA_GEN, 0L) else generation.next()
@@ -543,7 +571,7 @@ class XrayVpnService : VpnService() {
         // and nothing to stop it with. Never tried again either.
         if (destroyed) {
             endRebuild(gen)
-            fail(gen, startId, "The VPN service was stopped while this connect was being prepared — connect again", unattended)
+            fail(gen, startId, "The VPN service was stopped while this connect was being prepared — connect again", unattended, canHold = false)
             return
         }
         // Everything from here ends in fail() when it goes wrong — the expected
@@ -569,6 +597,7 @@ class XrayVpnService : VpnService() {
             val metricsPort = intent.getIntExtra(EXTRA_METRICS, 0)
             val groups: List<GroupEvict.Group> = GroupEvict.mapFromJson(intent.getStringExtra(EXTRA_GROUPS))
             val groupReload = intent.getBooleanExtra(EXTRA_GROUP_RELOAD, false)
+            val watched = intent.getBooleanExtra(EXTRA_WATCHED, true)
 
             // A connect onto a live service: the old core and hev go first.
             // Otherwise the new core cannot bind the port, hev ignores a second
@@ -626,7 +655,7 @@ class XrayVpnService : VpnService() {
             // 1) Proxy core with a local SOCKS inbound (no internal tun).
             //    EngineChoice already decided which, and prepare() already checked
             //    it is bundled for this ABI; anything else here is a real failure.
-            val first = Launch(engine, config, socksPort, gen, startId, lan, muxTested, metricsPort, groups, intent)
+            val first = Launch(engine, config, socksPort, gen, startId, lan, muxTested, metricsPort, groups, intent, watched)
             val firstErr = startCore(first)
             val launch: Launch
             if (firstErr != null && lan != null && gen == generation.get() && EngineReset.stuck == null) {
@@ -639,7 +668,7 @@ class XrayVpnService : VpnService() {
                 val held = LocalPort.takenNow(listOf(lan.socksPort, lan.httpPort), LocalPort.ANY, graceMs = 0L)
                 val why = if (held.isNotEmpty()) "port ${held.joinToString(" and ")} is in use by another app" else "the core would not start with it ($firstErr)"
                 VpnState.addLog("⚠ LAN sharing skipped: $why — connecting without it; choose other ports under Settings → LAN sharing")
-                launch = Launch(engine, TunnelSetup.withoutLan(config), socksPort, gen, startId, null, muxTested, metricsPort, groups, intent)
+                launch = Launch(engine, TunnelSetup.withoutLan(config), socksPort, gen, startId, null, muxTested, metricsPort, groups, intent, watched)
                 startCore(launch)?.let { err: String -> return failOrStuck(gen, startId, err, unattended) }
             } else {
                 launch = first
@@ -669,8 +698,9 @@ class XrayVpnService : VpnService() {
             // rebuild can wait out either: it ends here, said, not tried again.
             val fd = builder.establish()
             if (fd == null) {
+                // nothing to hold the phone in either: the TUN held so far is no longer Android's to keep
                 endRebuild(gen)
-                fail(gen, startId, "Android refused the VPN interface — VPN permission missing, or another VPN app holds it", unattended)
+                fail(gen, startId, "Android refused the VPN interface — VPN permission missing, or another VPN app holds it", unattended, canHold = false)
                 return
             }
             tun = fd
@@ -683,6 +713,7 @@ class XrayVpnService : VpnService() {
                 runCatching { old.close() }
                 VpnState.addLog("Switched in place: the previous TUN is closed — no app went around the VPN meanwhile")
             }
+            VpnState.setHeld(false)
             // "Block connections without VPN" leaves an app per-app routing keeps
             // out of the tunnel with no internet at all — it never goes direct.
             var lockdown = false
@@ -696,6 +727,7 @@ class XrayVpnService : VpnService() {
             TProxyService.TProxyStartService(cfgPath, fd.fd)   // JNI runs on its own thread
             tunnelRunning = true
             tunnelUp = true
+            inVpn = true
             running = launch
             VpnState.addLog("tun2socks started")
 
@@ -710,11 +742,17 @@ class XrayVpnService : VpnService() {
                 return
             }
             VpnState.addLog("Connected")
-            endRebuild(gen)   // up: a later failure is not this rebuild's to retry
+            // Up: a later failure is not this rebuild's to retry — unless it is a
+            // rebuild of a plan with one way out to judge, which is over only
+            // once its tunnel answers (verifyRebuild): until then a miss is one
+            // of its failed attempts, tried again with the TUN held.
+            val verify = rebuilding?.gen == gen && launch.watched
+            if (!verify) endRebuild(gen)
             // The rebuild's wake lock goes here, before the new session's network
             // watcher exists: let go in the finally, it took the lock that watcher
-            // had just taken for a change of its own with it.
-            if (awake) { awake = false; letSleep() }
+            // had just taken for a change of its own with it. A rebuild being
+            // checked keeps it, for the check (verifyRebuild lets it go).
+            if (awake) { awake = false; if (verify) keepAwake() else letSleep() }
             if (groupReload) VpnState.addLog("Groups: the core reloaded with the members that answer")
             updateNotification(label, true)
             launch.lan?.let { l: LanShare -> logLan(l) }
@@ -723,6 +761,7 @@ class XrayVpnService : VpnService() {
             watchNetwork(launch)
             watchStall(launch)
             watchGroups(launch)
+            if (verify) verifyRebuild(launch)
             Log.i(TAG, "tunnel up: $label")
         } catch (e: Throwable) {
             Log.e(TAG, "startTunnel failed", e)
@@ -975,6 +1014,8 @@ class XrayVpnService : VpnService() {
             val held = heldTun
             heldTun = null
             if (held != null) runCatching { held.close() }
+            inVpn = false
+            VpnState.setHeld(false)
         }
         return rebuilt
     }
@@ -1403,6 +1444,9 @@ class XrayVpnService : VpnService() {
         /** This change has been dealt with: the phone may sleep — unless another is already waiting out its settle, this watcher was let go (stop), or a rebuild is under way: the lock is that rebuild's by now. Main thread. */
         private fun dealtWith() { if (netWatcher === this && !settling && !rebuildUnderWay()) letSleep() }
 
+        /** No change is being dealt with — none settling, no ask in flight: the wake lock is not this watcher's. Main thread. */
+        fun idle(): Boolean = !settling && asking?.isActive != true
+
         override fun onAvailable(network: Network) {
             if (!mine()) return
             val before: Network? = current
@@ -1480,26 +1524,16 @@ class XrayVpnService : VpnService() {
             val timeout = NetWatch.probeTimeout(tickIn)
             asking?.cancel()
             asking = scope.launch {
-                val first = Diagnostics.httpLatency(port, timeout = timeout, fresh = true)
-                if (!isActive) return@launch
-                if (first >= 0) {
-                    main.post {
-                        if (mine()) VpnState.addLog("✓ Network: the tunnel still carries (${first}ms) — kept as it is")
-                        dealtWith()
-                    }
-                    return@launch
-                }
-                VpnState.addLog("Network: the tunnel did not answer — asked once more in ${NetWatch.PROBE_GAP_MS / 1000} s")
-                delay(NetWatch.PROBE_GAP_MS)
-                val second = Diagnostics.httpLatency(port, url = NetWatch.SECOND_PROBE_URL, timeout = timeout, fresh = true)
+                val a: NetWatch.Answer = NetWatch.askTwice(timeout, still = { isActive },
+                    onFirstMiss = { VpnState.addLog("Network: the tunnel did not answer — asked once more in ${NetWatch.PROBE_GAP_MS / 1000} s") }
+                ) { url: String, t: Int -> Diagnostics.httpLatency(port, url = url, timeout = t, fresh = true) }
                 if (!isActive) return@launch
                 main.post {
                     if (!mine()) { dealtWith(); return@post }
-                    if (second >= 0) {
-                        VpnState.addLog("✓ Network: the tunnel answered the second time (${second}ms) — kept as it is")
-                        dealtWith()
-                    } else {
-                        rebuild("the tunnel did not answer twice")
+                    when {
+                        a.ok && !a.second -> { VpnState.addLog("✓ Network: the tunnel still carries (${a.ms}ms) — kept as it is"); dealtWith() }
+                        a.ok -> { VpnState.addLog("✓ Network: the tunnel answered the second time (${a.ms}ms) — kept as it is"); dealtWith() }
+                        else -> rebuild("the tunnel did not answer twice")
                     }
                 }
             }
@@ -1539,8 +1573,17 @@ class XrayVpnService : VpnService() {
      * (LocalProxyAuth), twice StallWatch.PROBE_GAP_MS apart, exactly as the
      * network watcher asks; neither answered, it is rebuilt (rebuildForStall).
      * Traffic in and nothing at all back for StallWatch.DEAD_TICKS ticks is
-     * rebuilt unasked: the core answers a probe while hev, between the TUN and
-     * it, carries nothing. Every step is one log line.
+     * asked once, and rebuilt when that goes unanswered (StallWatch.Judge.asksFor):
+     * rebuilt unasked, a phone whose apps knock over UDP a server drops was
+     * rebuilt every few minutes. Every step is one log line.
+     *
+     * Only a plan with one way out to judge ([Launch.watched], StallWatch.watches
+     * — the desktop's deadRouteNotice): the ask goes to a site no rule names,
+     * which an advanced default that goes direct or is blocked, a pool or a
+     * WireGuard that carries only its own ranges never answers, and such a
+     * session was rebuilt in a loop for it. Its counters are still read (the
+     * network watcher's ask timeout, the stall rebuilds' reset); nothing is
+     * asked or rebuilt.
      *
      * Battery: one counter read a tick, screen on or off (the per-second stats
      * loop waits for the screen; this cannot — the session nobody is looking at
@@ -1552,6 +1595,7 @@ class XrayVpnService : VpnService() {
     private fun watchStall(l: Launch) {
         stallJob?.cancel()
         tickIn = 0L
+        if (!l.watched) VpnState.addLog("Watchdog: this connection has no one way out to ask about (its default goes direct or is blocked, a pool, or a WireGuard that carries only its own ranges) — a stall is not judged on it")
         stallJob = scope.launch {
             val judge = StallWatch.Judge()
             var offlineSaid = false
@@ -1569,34 +1613,34 @@ class XrayVpnService : VpnService() {
                 // refused anyway (rebuildForStall). Said once per time without one.
                 val offline = netWatcher?.let { w: NetWatcher -> w.track.id == null } ?: false
                 if (!offline) offlineSaid = false
+                val asks = if (l.watched) judge.asksFor(v, SystemClock.elapsedRealtime()) else 0
                 if (v == StallWatch.Verdict.FINE) {
                     if (stallRebuilds != 0) main.post { stallRebuilds = 0 }
-                } else if (offline && (v == StallWatch.Verdict.ASK || v == StallWatch.Verdict.DEAD)) {
+                } else if (asks <= 0) {
+                    // nothing to ask about — or a DEAD within a minute of an answer, which stands
+                } else if (offline) {
                     if (!offlineSaid) {
                         offlineSaid = true
                         VpnState.addLog("Watchdog: the tunnel carries nothing, and the phone has no network at the moment — not asked until one comes (the network watcher checks it then)")
                     }
-                } else if (v == StallWatch.Verdict.DEAD) {
-                    main.post { rebuildForStall(l, "${StallWatch.size(judge.inBytes)} went into the tunnel in the last ${StallWatch.TICK_MS / 1000} s and nothing at all came back, for ${StallWatch.DEAD_TICKS * StallWatch.TICK_MS / 1000} s now") }
-                } else if (v == StallWatch.Verdict.ASK) {
-                    VpnState.addLog("Watchdog: ${StallWatch.size(judge.inBytes)} went into the tunnel in ${StallWatch.TICK_MS / 1000} s and ${StallWatch.size(judge.outBytes)} came back — asking the tunnel whether it still carries")
+                } else {
+                    val dead = v == StallWatch.Verdict.DEAD
+                    VpnState.addLog(
+                        if (dead) "Watchdog: ${StallWatch.size(judge.inBytes)} went into the tunnel in the last ${StallWatch.TICK_MS / 1000} s and nothing at all came back, for ${StallWatch.DEAD_TICKS * StallWatch.TICK_MS / 1000} s now — asking the tunnel once whether it still carries"
+                        else "Watchdog: ${StallWatch.size(judge.inBytes)} went into the tunnel in ${StallWatch.TICK_MS / 1000} s and ${StallWatch.size(judge.outBytes)} came back — asking the tunnel whether it still carries")
                     val timeout = NetWatch.probeTimeout(judge.inBytes)
-                    val first = Diagnostics.httpLatency(l.socksPort, timeout = timeout, fresh = true)
+                    val a: NetWatch.Answer = NetWatch.askTwice(timeout, second = asks >= 2, still = { isActive && groupQuiet(l) },
+                        onFirstMiss = { VpnState.addLog("Watchdog: the tunnel did not answer — asked once more in ${StallWatch.PROBE_GAP_MS / 1000} s") }
+                    ) { url: String, t: Int -> Diagnostics.httpLatency(l.socksPort, url = url, timeout = t, fresh = true) }
                     if (!isActive || !groupQuiet(l)) continue
-                    if (first >= 0) {
+                    if (a.ok) {
                         judge.answered(SystemClock.elapsedRealtime())
-                        VpnState.addLog("✓ Watchdog: the tunnel answers (${first}ms) — kept as it is; not asked again for a minute")
-                        continue
-                    }
-                    VpnState.addLog("Watchdog: the tunnel did not answer — asked once more in ${StallWatch.PROBE_GAP_MS / 1000} s")
-                    delay(StallWatch.PROBE_GAP_MS)
-                    val second = Diagnostics.httpLatency(l.socksPort, url = NetWatch.SECOND_PROBE_URL, timeout = timeout, fresh = true)
-                    if (!isActive || !groupQuiet(l)) continue
-                    if (second >= 0) {
-                        judge.answered(SystemClock.elapsedRealtime())
-                        VpnState.addLog("✓ Watchdog: the tunnel answered the second time (${second}ms) — kept as it is")
+                        VpnState.addLog(if (a.second) "✓ Watchdog: the tunnel answered the second time (${a.ms}ms) — kept as it is"
+                            else "✓ Watchdog: the tunnel answers (${a.ms}ms) — kept as it is; not asked again for a minute")
                     } else {
-                        main.post { rebuildForStall(l, "the tunnel stopped carrying and did not answer twice") }
+                        val why = if (dead) "nothing at all came back for ${StallWatch.DEAD_TICKS * StallWatch.TICK_MS / 1000} s and the tunnel did not answer"
+                            else "the tunnel stopped carrying and did not answer twice"
+                        main.post { rebuildForStall(l, why) }
                     }
                 }
             }
@@ -1640,6 +1684,43 @@ class XrayVpnService : VpnService() {
         rebuildSession(l, "the tunnel stopped carrying")
     }
 
+    /**
+     * A rebuild [l] is up — the network watcher's, the stall watchdog's, a
+     * group reload, a core gone for good — and it is not over until its tunnel
+     * answers (the reconnect plan's A-H4): asked through its own SOCKS port,
+     * twice, as the watchers ask (NetWatch.askTwice). An answer ends the
+     * rebuild; none is one of its failed attempts (fail → retryRebuild): tried
+     * again on RebuildRetry's waits with the TUN held, then held until the user
+     * acts (FailHold). It used to end at "Connected", and a rebuild onto a
+     * server that had gone carried nothing until the stall watchdog's next
+     * minutes — or for good, on a phone nobody used meanwhile. Only a plan with
+     * one way out to judge (startTunnel asks [Launch.watched]): an ask the plan
+     * can never answer would fail every rebuild of it. The wake lock the
+     * rebuild took stays through the check. Runs on IO; the verdict on the worker.
+     */
+    private fun verifyRebuild(l: Launch) {
+        verifyJob?.cancel()
+        verifyJob = scope.launch {
+            val a: NetWatch.Answer = NetWatch.askTwice(NetWatch.probeTimeout(0L), still = { isActive && running === l && l.gen == generation.get() },
+                onFirstMiss = { VpnState.addLog("Rebuild: the new tunnel did not answer — asked once more in ${NetWatch.PROBE_GAP_MS / 1000} s") }
+            ) { url: String, t: Int -> Diagnostics.httpLatency(l.socksPort, url = url, timeout = t, fresh = true) }
+            if (!isActive) return@launch
+            onWorker("rebuild check") {
+                // overtaken (a connect, a disconnect, another rebuild), or the session went: theirs now
+                if (running !== l || rebuilding?.gen != l.gen || l.gen != generation.get()) return@onWorker
+                if (a.ok) {
+                    VpnState.addLog("✓ Rebuild: the new tunnel answers (${a.ms}ms)")
+                    endRebuild(l.gen)
+                    // the rebuild's lock — not while the network watcher deals with a change of its own under it
+                    main.post { val w: NetWatcher? = netWatcher; if (w == null || w.idle()) letSleep() }
+                } else {
+                    markMuxRecheck(l, "the rebuilt connection carried nothing")
+                    fail(l.gen, l.startId, "The rebuilt tunnel did not answer twice", notify = true)
+                }
+            }
+        }
+    }
+
     /** The transports of the phone's network, as NetWatch names them. */
     private fun transportsOf(caps: NetworkCapabilities): Set<String> {
         val out = HashSet<String>()
@@ -1667,6 +1748,7 @@ class XrayVpnService : VpnService() {
         checkJob?.cancel(); checkJob = null
         groupJob?.cancel(); groupJob = null
         stallJob?.cancel(); stallJob = null
+        verifyJob?.cancel(); verifyJob = null
         running = null
         VpnState.setLanShared(null)
         if (tunnelRunning) {
@@ -1696,7 +1778,9 @@ class XrayVpnService : VpnService() {
         } else if (!keepTun) {
             runCatching { t?.close() }
             runCatching { heldTun?.close() }; heldTun = null
+            inVpn = false
         }
+        VpnState.setHeld(heldTun != null)
         LocalProxyAuth.release(auth); auth = null
         letSleep()
     }
@@ -1719,8 +1803,8 @@ class XrayVpnService : VpnService() {
     }
 
     /**
-     * A stop of generation [gen] — a disconnect, or a connect that failed
-     * before it reached the service (stopOlder) — for whatever is up. Never a
+     * A stop of generation [gen] — a disconnect (a connect that failed before
+     * it reached the service holds instead: holdFor) — for whatever is up. Never a
      * tunnel a NEWER connect brought up (Generation.reaches): such a stop,
      * sent from another thread, can arrive after that connect's start, and
      * taking its tunnel down would leave the earlier request standing over the
@@ -1750,11 +1834,19 @@ class XrayVpnService : VpnService() {
      * looking at a rebuild. Its teardown leaves a TUN held only for a rebuild
      * that is under way meanwhile (downUnlessRebuilt): this failure may be
      * the session before's, said late.
+     *
+     * Ending, though, is only for a connect that found the phone outside the
+     * VPN. One that found it inside — a Reconnect, a switch, a rebuild out of
+     * tries, a core gone for good — keeps its TUN held instead, the error said
+     * with a Stop, until the user acts (holdAfterFail, FailHold): ending there
+     * let every app out directly. [canHold] false: nothing to hold the phone
+     * in any more (Android refused the interface, the service is destroyed).
      */
-    private fun fail(gen: Long, startId: Int, error: String, notify: Boolean) {
+    private fun fail(gen: Long, startId: Int, error: String, notify: Boolean, canHold: Boolean = true) {
         val r: Rebuild? = rebuilding?.takeIf { x: Rebuild -> x.gen == gen }
         if (r != null && retryRebuild(r, startId, error)) return
         val gaveUp = r != null && r.spent
+        if (holdAfterFail(gen, if (gaveUp) "$error — tried ${RebuildRetry.TRIES + 1} times" else error, notify || gaveUp, canHold)) return
         val said = if (gaveUp) "$error — tried ${RebuildRetry.TRIES + 1} times; the VPN is off now — connect again" else error
         val newer = !Generation.reaches(gen, running?.gen)
         if (!newer) downUnlessRebuilt()
@@ -1765,6 +1857,51 @@ class XrayVpnService : VpnService() {
             VpnState.addLog("⚠ $error — a disconnect or another connect has been asked for since")
             if (!newer) finishIfIdle(startId)
         }
+    }
+
+    /**
+     * The failure of [gen], the latest move, while the phone is inside a
+     * tunnel of ours (inVpn): the core and hev go, the TUN stays held —
+     * carrying nothing, so no app goes around the VPN — and ERROR says
+     * [error] and what now; the notification says it with its Stop, and the
+     * screen offers Reconnect and Stop (VpnState.held). Nothing tries again
+     * by itself: the owner's D3 and D5 (2026-12-03), a block until the user
+     * acts. The service stays started, holding. [notify]: a notification of
+     * its own too, for when nobody is looking. False — and the caller ends
+     * the session as before — when overtaken, or for a connect from outside
+     * the VPN (FailHold.step). Runs on the worker.
+     */
+    private fun holdAfterFail(gen: Long, error: String, notify: Boolean, canHold: Boolean): Boolean {
+        if (gen != generation.get() || !Generation.reaches(gen, running?.gen)) return false
+        val inside = inVpn
+        if (FailHold.step(inside, tunHeld = tun != null || heldTun != null, canHold = canHold && !destroyed) != FailHold.Step.HOLD) return false
+        teardown(keepTun = true)
+        if (heldTun == null) return false
+        val said = "$error — ${t("hold.said")}"
+        if (!generation.ifCurrent(gen) { VpnState.set(ConnState.ERROR, error = said) }) return false
+        VpnState.addLog("The TUN stays held, carrying nothing: no app goes around the VPN until you connect again or tap Stop")
+        if (notify) notifyError(this, said)
+        main.post { if (gen == generation.get()) goForeground(t("notif.held"), action = "Stop") }
+        return true
+    }
+
+    /**
+     * A connect of [gen] that failed before it reached the service (holdOlder
+     * — its prepare refused, or its plan could not be built): the session it
+     * was to replace is held, not taken down (holdAfterFail) — taking it down
+     * let every app out directly behind the error. With nothing of ours up it
+     * stops as a DISCONNECT of that generation did (stopFor). Never a tunnel a
+     * newer connect brought up; overtaken, the newer move owns what is up.
+     * Runs on the worker.
+     */
+    private fun holdFor(gen: Long, startId: Int, error: String) {
+        if (!Generation.reaches(gen, running?.gen)) {
+            VpnState.addLog("A stop asked for before the connection now up arrived after it — the connection stays")
+            return
+        }
+        if (gen != generation.get()) { finishIfIdle(startId); return }
+        if (holdAfterFail(gen, error, notify = false, canHold = true)) return
+        stopAll(startId)
     }
 
     /**
@@ -1780,7 +1917,9 @@ class XrayVpnService : VpnService() {
      *    a service that stopped under "Block connections without VPN" was a
      *    phone with no internet until somebody opened the app. Those waits
      *    hold no wake lock: a phone asleep tries again when it wakes;
-     *  - otherwise (STOP): false, and fail() ends the session, said.
+     *  - otherwise (STOP): false, and fail() keeps the TUN held with the error
+     *    said and a Stop, trying no more (holdAfterFail: the owner's D3) — it
+     *    used to end the session there, and let every app out directly.
      * The wait is on screen and in the notification, whose Stop ends it; a
      * Disconnect or a connect meanwhile moves the generation on and drops the
      * try (afterWait). False as well when the rebuild was overtaken: fail()
@@ -1958,6 +2097,11 @@ class XrayVpnService : VpnService() {
 
         const val ACTION_CONNECT = "com.irnetfree.vpn.CONNECT"
         const val ACTION_DISCONNECT = "com.irnetfree.vpn.DISCONNECT"
+        /** A connect that failed before it reached the service: hold what is up (holdFor), with EXTRA_GEN and EXTRA_ERROR. */
+        const val ACTION_HOLD = "com.irnetfree.vpn.HOLD"
+        const val EXTRA_ERROR = "error"
+        /** The plan has one way out to judge (StallWatch.watches): the stall watchdog asks about it, a rebuild of it is checked. */
+        const val EXTRA_WATCHED = "watched"
         const val EXTRA_CONFIG = "config"; const val EXTRA_SOCKS = "socks"; const val EXTRA_DNS = "dns"
         const val EXTRA_LABEL = "label"; const val EXTRA_IPV6 = "ipv6"; const val EXTRA_ENGINE = "engine"
         const val EXTRA_PERAPP_MODE = "perAppMode"; const val EXTRA_PERAPPS = "perApps"
@@ -2000,8 +2144,9 @@ class XrayVpnService : VpnService() {
          * the app instead (GroupEvict). Process-wide: every connect's prepare()
          * starts it on its plan and reads what stays out; the session's
          * watchGroups feeds it. On elapsed real time — a clock set by hand moves nothing.
+         * Its reloads GroupReload.GAP_MS apart: each is the whole session rebuilt here.
          */
-        private val groupEvict = GroupEvict.Evictor(now = { SystemClock.elapsedRealtime() })
+        private val groupEvict = GroupEvict.Evictor(now = { SystemClock.elapsedRealtime() }, reloadGap = GroupReload.GAP_MS)
 
         /** Moved on by every connect and disconnect: a prepare or a start carrying an older value was overtaken. */
         private val generation = Generation()
@@ -2206,9 +2351,11 @@ class XrayVpnService : VpnService() {
          * FIRST, even for a selection that cannot be built: an older connect
          * still in prepare() then stops there instead of finishing later and
          * taking over. A connect that fails at any point before the service
-         * also takes down a tunnel an older connect left up (stopOlder) — it
+         * no longer leaves a tunnel an older connect left up running — it
          * carried the old server under the new one's error, notification
-         * still "Connected".
+         * still "Connected" — nor takes it down, which let every app out
+         * directly behind the error: it is held, carrying nothing, with the
+         * error and a Stop (holdOlder, FailHold — the reconnect plan's A-H1).
          */
         fun connect(ctx: Context, store: Store) {
             val label = store.selectionLabel()
@@ -2216,7 +2363,7 @@ class XrayVpnService : VpnService() {
             val gen = generation.next { VpnState.set(ConnState.CONNECTING, label) }
             asked = Asked(gen, sel)
             val plan = try { store.buildPlan() } catch (e: Throwable) {
-                stopOlder(ctx, gen)
+                holdOlder(ctx, gen, e.message ?: "connect failed")
                 throw e                           // a user-facing message; the caller reports it
             }
             Thread {
@@ -2231,20 +2378,23 @@ class XrayVpnService : VpnService() {
                     // that overtook it owns the screen and the tunnel)
                     if (e is java.util.concurrent.CancellationException && gen != generation.get()) { VpnState.addLog("Connect cancelled"); return@Thread }
                     Log.e(TAG, "connect failed", e)
-                    if (generation.ifCurrent(gen) { VpnState.set(ConnState.ERROR, error = e.message ?: "connect failed") }) stopOlder(ctx, gen)
+                    val msg = e.message ?: "connect failed"
+                    if (generation.ifCurrent(gen) { VpnState.set(ConnState.ERROR, error = msg) }) holdOlder(ctx, gen, msg)
                 }
             }.also { it.isDaemon = true; it.name = "irnf-connect" }.start()
         }
 
         /**
-         * A connect that never reached the service: whatever an older connect
-         * left up goes (a DISCONNECT carrying this connect's generation reaches
-         * only older tunnels — Generation.reaches). No service, nothing to stop.
+         * A connect that never reached the service, its [error]: whatever an
+         * older connect left up is held by the service, carrying nothing, with
+         * the error and a Stop — or, nothing of ours being up, stopped as
+         * before (holdFor; it reaches only older tunnels — Generation.reaches).
+         * No service, nothing to hold or stop.
          */
-        private fun stopOlder(ctx: Context, gen: Long) {
+        private fun holdOlder(ctx: Context, gen: Long, error: String) {
             if (!alive) return
-            runCatching { ctx.startService(Intent(ctx, XrayVpnService::class.java).setAction(ACTION_DISCONNECT).putExtra(EXTRA_GEN, gen)) }
-                .onFailure { e -> Log.w(TAG, "could not stop the older tunnel: ${e.message}") }
+            runCatching { ctx.startService(Intent(ctx, XrayVpnService::class.java).setAction(ACTION_HOLD).putExtra(EXTRA_GEN, gen).putExtra(EXTRA_ERROR, error)) }
+                .onFailure { e -> Log.w(TAG, "could not hold the older tunnel: ${e.message}") }
         }
 
         /**
@@ -2465,6 +2615,8 @@ class XrayVpnService : VpnService() {
                 if (mux.onDrop.isNotEmpty() && built.engine != EngineChoice.SINGBOX) putStringArrayListExtra(EXTRA_MUX, ArrayList(mux.onDrop))
                 if (watched) { putExtra(EXTRA_METRICS, metricsPort); putExtra(EXTRA_GROUPS, GroupEvict.mapToJson(built.groups)) }
                 if (groupReload) putExtra(EXTRA_GROUP_RELOAD, true)
+                // read off the plan as built, never fed back into it (the desktop's deadRouteNotice)
+                putExtra(EXTRA_WATCHED, StallWatch.watches(plan, s.routingMode))
             }
         }
 
