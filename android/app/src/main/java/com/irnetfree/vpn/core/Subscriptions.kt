@@ -2,6 +2,7 @@ package com.irnetfree.vpn.core
 
 import okhttp3.ConnectionSpec
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -44,6 +45,27 @@ object Subscriptions {
 
     data class Usage(val upload: Long, val download: Long, val total: Long, val expire: Long)
     data class Result(val servers: List<ServerConfig>, val usage: Usage?, val errors: List<String>)
+
+    /**
+     * What a subscription added without a name is called: its URL's host, else
+     * a fixed word (the desktop's `hostnameOf(url) || 'Subscription'`). It was
+     * the URL's first 24 or 30 characters — with a short host, the start of the
+     * path, which is the panel's secret token — and the name goes into the log
+     * people share ([forLog]).
+     */
+    fun defaultName(url: String): String = DeepLink.hostOf(url.trim()) ?: t("subs.defaultName")
+
+    /**
+     * A subscription as the log names it: its name and its host, never its URL.
+     * A name that is the start of its own URL — what a nameless one was called
+     * before [defaultName], and still is in a store saved then — is left out:
+     * the host alone.
+     */
+    fun forLog(name: String, url: String): String {
+        val host = DeepLink.hostOf(url.trim()) ?: "?"
+        val n = name.trim()
+        return if (n.isEmpty() || url.trim().startsWith(n)) host else "\"$n\" ($host)"
+    }
 
     /**
      * DoH first, the platform second — the opposite of TrustedDns's own order,
@@ -93,12 +115,20 @@ object Subscriptions {
         }
     }
 
-    private fun clientFor(socksPort: Int?, fragment: Boolean = false): OkHttpClient {
+    /**
+     * OkHttp follows no redirect itself: [request] does, one hop at a time,
+     * through [redirectTarget]. Left to OkHttp (followRedirects +
+     * followSslRedirects) an https subscription redirected to plain http was
+     * followed, and the next request — the panel's secret URL — went out in
+     * the clear; with followSslRedirects off alone, OkHttp hands back the 302
+     * and the user reads "HTTP 302", and an http → https upgrade is lost too.
+     */
+    internal fun clientFor(socksPort: Int?, fragment: Boolean = false): OkHttpClient {
         val b = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .callTimeout(35, TimeUnit.SECONDS)
-            .followRedirects(true).followSslRedirects(true)
+            .followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(true)
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS, ConnectionSpec.CLEARTEXT))
         if (socksPort != null && socksPort > 0) {
@@ -178,23 +208,73 @@ object Subscriptions {
 
     private fun attempt(url: String, socksPort: Int?): Result = request(url, client(socksPort))
 
+    /** Redirects one fetch follows at most (the desktop's fetchUrl: 5). */
+    internal const val MAX_REDIRECTS = 5
+
+    /**
+     * The whole fetch, every redirect included, against one clock: what the
+     * client's callTimeout gave when OkHttp followed the redirects inside one
+     * call. Each hop is a call of its own now, and gets what is left.
+     */
+    private const val FETCH_BUDGET_MS = 35_000L
+
     private fun request(url: String, http: OkHttpClient): Result {
-        val req = Request.Builder()
-            .url(url.trim())
-            .header("User-Agent", "v2rayNG/1.9.5")
-            .header("Accept", "*/*")
-            .build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
-            // charStream: the charset and BOM handling of string(), without its unlimited read
-            val body = resp.body?.charStream()?.let { r: Reader -> readCapped(r) } ?: ""
-            if (body.isBlank()) throw RuntimeException("empty response")
-            val (servers, errors) = LinkParser.parseMany(body)
-            // OkHttp header lookup is case-insensitive.
-            val usage = parseUserInfo(resp.header("subscription-userinfo"))
-            return Result(servers, usage, errors)
+        var current = url.trim()
+        var redirectsLeft = MAX_REDIRECTS
+        val deadline = System.currentTimeMillis() + FETCH_BUDGET_MS
+        while (true) {
+            val req = Request.Builder()
+                .url(current)
+                .header("User-Agent", "v2rayNG/1.9.5")
+                .header("Accept", "*/*")
+                .build()
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0) throw SocketTimeoutException("timeout")
+            val call = http.newCall(req)
+            call.timeout().timeout(left, TimeUnit.MILLISECONDS)
+            val next: String = call.execute().use { resp ->
+                // OkHttp header lookup is case-insensitive.
+                val location: String = resp.header("Location") ?: ""
+                if (resp.code in 300..399 && location.isNotBlank()) {
+                    if (redirectsLeft <= 0) throw RuntimeException("too many redirects")
+                    redirectTarget(current, location)
+                } else {
+                    if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}")
+                    // charStream: the charset and BOM handling of string(), without its unlimited read
+                    val body = resp.body?.charStream()?.let { r: Reader -> readCapped(r) } ?: ""
+                    if (body.isBlank()) throw RuntimeException("empty response")
+                    val (servers, errors) = LinkParser.parseMany(body)
+                    val usage = parseUserInfo(resp.header("subscription-userinfo"))
+                    return Result(servers, usage, errors)
+                }
+            }
+            current = next
+            redirectsLeft--
         }
     }
+
+    /**
+     * Where a redirect from [from] leads: [location] resolved against it (the
+     * desktop's subscription.js redirectTarget). Refused when it would leave
+     * https for plain http: whoever answered the TLS request with a 302 — a
+     * captive portal, anyone on the path — must not get the next request, the
+     * subscription's secret URL, in the clear. A scheme other than http(s) is
+     * refused too. https → https, http → http and the upgrade http → https are
+     * followed. Pure: the JVM tests pin it without a network.
+     */
+    internal fun redirectTarget(from: String, location: String): String {
+        val base = from.trim().toHttpUrlOrNull() ?: throw RuntimeException("invalid url")
+        // null: not a URL, or one OkHttp cannot fetch (ftp:, a javascript: link …)
+        val next = base.resolve(location.trim()) ?: throw RuntimeException("refused redirect to " + schemeOf(location))
+        if (base.scheme == "https" && next.scheme != "https")
+            throw RuntimeException("refused redirect from https to http (the subscription's link would have gone out unencrypted)")
+        return next.toString()
+    }
+
+    /** The scheme [location] names ("ftp:"), for the refusal; never the rest of it, which may hold a token. */
+    private fun schemeOf(location: String): String =
+        Regex("^\\s*([A-Za-z][A-Za-z0-9+.-]*):").find(location)?.groupValues?.get(1)?.lowercase()?.let { s: String -> "$s:" }
+            ?: "an address that cannot be read"
 
     /** Far past any real subscription; a body beyond it is a broken or hostile server. */
     internal const val MAX_BODY_CHARS = 16 * 1024 * 1024

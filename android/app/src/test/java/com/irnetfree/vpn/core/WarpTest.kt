@@ -939,7 +939,9 @@ class WarpTest {
         // the chains: the hop, then the account's WARP
         assertEquals(res.added.map { s: ServerConfig -> "UK xhttp → ${s.name}" to listOf("hop", s.id) },
             res.addedChains.map { c: ChainConfig -> c.name to c.members })
-        for (c in res.addedChains) assertTrue(c.id, Regex("^chain-[0-9a-z]+[0-9a-f]{4}$").matches(c.id))
+        // newId's form (time, 32 random bits, the process's counter): chains made in one batch never share an id
+        for (c in res.addedChains) assertTrue(c.id, Regex("^chain-[0-9a-z]+[0-9a-f]{8}[0-9a-z]{1,4}$").matches(c.id))
+        assertEquals(res.addedChains.size, res.addedChains.map { c: ChainConfig -> c.id }.toSet().size)
         assertEquals(res.added.mapIndexed { i: Int, s: ServerConfig -> listOf(s.name, listOf(s.id), res.addedChains[i].id, res.addedChains[i].name, s.warp?.license) },
             res.accounts.map { x: Warp.AccountResult -> listOf(x.name, x.serverIds, x.chainId, x.chainName, x.info.license) })
         assertTrue(res.warnings.isEmpty())

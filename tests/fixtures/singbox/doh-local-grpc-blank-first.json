@@ -1,0 +1,60 @@
+{
+  "name": "doh-local-grpc-blank-first",
+  "what": "a blank entry is skipped; https+local and an upper-case scheme are DoH too; grpc",
+  "from": "trojan://pw@g.example.com:443?type=grpc&serviceName=svc&security=tls&sni=g.example.com#grpc",
+  "server": {
+    "id": "f2-doh-local-grpc-blank-first",
+    "name": "grpc",
+    "protocol": "trojan",
+    "address": "g.example.com",
+    "port": 443,
+    "outbound": {
+      "protocol": "trojan",
+      "settings": {
+        "servers": [
+          {
+            "address": "g.example.com",
+            "port": 443,
+            "password": "pw"
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "grpc",
+        "security": "tls",
+        "grpcSettings": {
+          "serviceName": "svc",
+          "multiMode": false
+        },
+        "tlsSettings": {
+          "serverName": "g.example.com",
+          "allowInsecure": false,
+          "fingerprint": "chrome"
+        }
+      }
+    }
+  },
+  "settings": {
+    "dnsRemote": [
+      "  ",
+      "HTTPS+LOCAL://192.0.2.20/resolve"
+    ]
+  },
+  "expect": {
+    "dns": {
+      "servers": [
+        {
+          "type": "https",
+          "tag": "dns-direct",
+          "server": "192.0.2.20",
+          "path": "/resolve"
+        }
+      ],
+      "final": "dns-direct"
+    },
+    "transport": {
+      "type": "grpc",
+      "service_name": "svc"
+    }
+  }
+}

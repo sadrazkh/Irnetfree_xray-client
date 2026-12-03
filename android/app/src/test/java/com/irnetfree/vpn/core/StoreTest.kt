@@ -140,7 +140,7 @@ class StoreTest {
         assertEquals(got, ids(Store(prefs)))
     }
 
-    @Test fun deletingAServerShortensTheChainsThatNameIt_butNotItsGroups() {
+    @Test fun deletingAServerLeavesItsIdInChainsAndGroups_andTheChainRefuses() {
         val prefs = MapPrefs()
         val store = Store(prefs)
         store.servers.addAll(listOf(srv("a"), srv("b"), srv("c"))); store.saveServers()
@@ -153,10 +153,13 @@ class StoreTest {
         store.deleteServer("b")
         assertEquals(listOf("a", "c"), ids(store))
         assertEquals(listOf("a", "c"), storedIds(prefs, "servers"))
-        // TODAY: A → B → C becomes A → C, in memory and on disk (C5 / OQ-22 may stop this)
-        assertEquals(listOf("a", "c"), store.chainById("c1")!!.members)
+        // A → B → C is never dialled as A → C (OQ-22, D-034): the chain keeps the id,
+        // has no hops, and its plan is refused by name; a chain without B is untouched
+        assertEquals(listOf("a", "b", "c"), store.chainById("c1")!!.members)
+        assertTrue(store.chainMembers(store.chainById("c1")!!).isEmpty())
         assertEquals(listOf("a", "c"), store.chainById("c2")!!.members)
-        assertEquals(listOf(listOf("a", "c"), listOf("a", "c")), Store(prefs).chains.map { c: ChainConfig -> c.members })
+        assertEquals(2, store.chainMembers(store.chainById("c2")!!).size)
+        assertEquals(listOf(listOf("a", "b", "c"), listOf("a", "c")), Store(prefs).chains.map { c: ChainConfig -> c.members })
         // a group keeps the id; its record skips the member that is gone
         assertEquals(listOf("a", "b"), store.groupById("grp-1")!!.members.map { m: GroupMember -> m.id })
         assertEquals(1, Groups.sizeOf(store.groupRecord("grp-1")))
@@ -188,7 +191,7 @@ class StoreTest {
         assertEquals("m", store.selection)
     }
 
-    @Test fun deletingAGroupTakesItOutOfTheChains() {
+    @Test fun deletingAGroupLeavesItsIdInTheChains_andTheChainRefuses() {
         val prefs = MapPrefs()
         val store = Store(prefs)
         store.servers.addAll(listOf(srv("a"), srv("b"))); store.saveServers()
@@ -199,8 +202,9 @@ class StoreTest {
         store.deleteGroup("grp-1")
         assertEquals(listOf("grp-2"), store.groups.map { g: GroupConfig -> g.id })
         assertEquals(listOf("grp-2"), storedIds(prefs, Groups.STORE_KEY))
-        assertEquals(listOf("a", "b"), store.chainById("c1")!!.members)
-        assertEquals(listOf("a", "b"), Store(prefs).chainById("c1")!!.members)
+        assertEquals(listOf("a", "grp-1", "b"), store.chainById("c1")!!.members)
+        assertEquals(listOf("a", "grp-1", "b"), Store(prefs).chainById("c1")!!.members)
+        assertTrue(store.chainMembers(store.chainById("c1")!!).isEmpty())
         assertEquals("a", store.selection)
     }
 

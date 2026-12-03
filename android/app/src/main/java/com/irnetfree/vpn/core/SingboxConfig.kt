@@ -64,12 +64,15 @@ object SingboxConfig {
         // read the system resolver, so without this the server domain never
         // resolves and nothing connects. (This is the usual "works on Xray, not on
         // sing-box" cause.) Resolving via `direct` also keeps it off the tunnel.
-        // A plain address the sing-box `udp` server can take: the first literal
-        // resolver in the remote list (a DoH URL gives its address), else 1.1.1.1.
-        val dnsServer = s.dnsRemote.mapNotNull { DnsPlan.resolverIp(it) }.firstOrNull() ?: "1.1.1.1"
+        // The first remote resolver, in sing-box's own shape (singboxBuilder.js
+        // buildSingboxConfig): a DoH URL is an `https` server, anything else a
+        // `udp` one; no resolver at all is 1.1.1.1. This used to take the first
+        // literal address and ask it over plain UDP — with the default list,
+        // every sing-box server's name and its ECH lookup in cleartext off the
+        // tunnel, and nothing at all on a network that poisons port 53 (KI-068).
+        val first = s.dnsRemote.firstOrNull { e: String -> e.isNotBlank() }?.trim() ?: "1.1.1.1"
         val dns = JSONObject()
-            .put("servers", JSONArray().put(JSONObject()
-                .put("type", "udp").put("tag", "dns-direct").put("server", dnsServer)))
+            .put("servers", JSONArray().put(dnsServer(first)))
             .put("final", "dns-direct")
 
         // resolve outbound server domains via dns-direct (no resolve→proxy loop)
@@ -83,6 +86,32 @@ object SingboxConfig {
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)
             .put("route", route)
+    }
+
+    /**
+     * A DoH entry as the desktop reads it (singboxBuilder.js singboxDnsServer):
+     * `https://` or `https+local://`, any case, then the host, an optional
+     * port and an optional path. Read exactly as there, so one remote list
+     * gives one DNS server on both.
+     */
+    private val DOH = Regex("^https(?:\\+local)?://([^/:?#]+)(?::(\\d+))?(/[^?#]*)?", RegexOption.IGNORE_CASE)
+
+    /**
+     * One resolver entry → a sing-box 1.12+ DNS server object, tagged
+     * `dns-direct` (singboxBuilder.js singboxDnsServer): a DoH URL is an
+     * `https` server — its host, its port when it names one, its path — and
+     * anything else is handed over as it is, as a plain `udp` server.
+     */
+    fun dnsServer(entry: String): JSONObject {
+        val m = DOH.find(entry)
+        if (m != null) {
+            val srv = JSONObject().put("type", "https").put("tag", "dns-direct").put("server", m.groupValues[1])
+            val port = m.groupValues[2].toIntOrNull()
+            if (port != null) srv.put("server_port", port)
+            if (m.groupValues[3].isNotEmpty()) srv.put("path", m.groupValues[3])
+            return srv
+        }
+        return JSONObject().put("type", "udp").put("tag", "dns-direct").put("server", entry)
     }
 
     private fun logLevel(x: String): String {
@@ -109,8 +138,9 @@ object SingboxConfig {
             }
             "vmess" -> {
                 val u = vnextUser(ob)
+                // an empty security is a missing one, as the desktop's `u.security || 'auto'` reads it
                 out.put("type", "vmess").put("uuid", u.optString("id"))
-                    .put("security", u.optString("security", "auto")).put("alter_id", u.optInt("alterId", 0))
+                    .put("security", u.optString("security").ifEmpty { "auto" }).put("alter_id", u.optInt("alterId", 0))
             }
             "trojan" -> out.put("type", "trojan").put("password", serverObj(ob).optString("password"))
             "shadowsocks" -> {
@@ -157,7 +187,8 @@ object SingboxConfig {
         }
         // Reject transports sing-box can't express so the caller falls back to Xray
         // instead of silently dialing plain TCP (which would just fail to connect).
-        val net = ss.optString("network", "tcp").lowercase()
+        // An empty network is TCP, as the desktop's `ss.network || 'tcp'` reads it.
+        val net = ss.optString("network").ifEmpty { "tcp" }.lowercase()
         if (net !in listOf("tcp", "raw", "ws", "grpc", "http", "h2", "httpupgrade")) {
             throw Unsupported("sing-box: '$net' transport not supported (use Xray)")
         }
@@ -283,7 +314,8 @@ object SingboxConfig {
         if (t.optBoolean("allowInsecure")) tls.put("insecure", true)
         val alpn = normalizeAlpn(t.opt("alpn"))
         if (alpn.length() > 0) tls.put("alpn", alpn)
-        tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", t.optString("fingerprint", "chrome")))
+        // an empty fingerprint is chrome, as a missing one is (the desktop's `t.fingerprint || 'chrome'`)
+        tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", t.optString("fingerprint").ifEmpty { "chrome" }))
         if (security == "reality") {
             val r = ss.optJSONObject("realitySettings") ?: JSONObject()
             tls.put("reality", JSONObject().put("enabled", true).put("public_key", r.optString("publicKey")).put("short_id", r.optString("shortId")))
@@ -312,7 +344,7 @@ object SingboxConfig {
     }
 
     private fun translateTransport(ss: JSONObject): JSONObject? {
-        return when (ss.optString("network", "tcp").lowercase()) {
+        return when (ss.optString("network").ifEmpty { "tcp" }.lowercase()) {
             "ws" -> {
                 val w = ss.optJSONObject("wsSettings") ?: JSONObject()
                 val tr = JSONObject().put("type", "ws")
@@ -323,7 +355,10 @@ object SingboxConfig {
                     tr.put("max_early_data", m.groupValues[1].toInt()).put("early_data_header_name", "Sec-WebSocket-Protocol")
                 }
                 if (p.isNotBlank()) tr.put("path", p)
-                val host = w.optString("host").ifBlank { w.optJSONObject("headers")?.optString("Host") ?: "" }
+                // the Host a CDN routes by: `host`, else the headers' `Host` — or `host`,
+                // as a hand-written JSON config spells it (singboxBuilder.js)
+                val hdr = w.optJSONObject("headers")
+                val host = w.optString("host").ifBlank { hdr?.optString("Host").orEmpty().ifBlank { hdr?.optString("host").orEmpty() } }
                 if (host.isNotBlank()) tr.put("headers", JSONObject().put("Host", host))
                 tr
             }
@@ -339,6 +374,13 @@ object SingboxConfig {
                 val h = ss.optJSONObject("httpSettings") ?: JSONObject()
                 val tr = JSONObject().put("type", "http")
                 if (h.optString("path").isNotBlank()) tr.put("path", h.optString("path"))
+                // The Host list (singboxBuilder.js translateTransport): without it an h2
+                // server behind a CDN is asked for the wrong name and never answers. The
+                // record keeps a list (a link without a host keeps an empty one, written
+                // as the desktop writes it); a lone name is a list of one.
+                val host = h.opt("host")
+                if (host is JSONArray) tr.put("host", JSONArray(host.toString()))
+                else if (host is String && host.isNotEmpty()) tr.put("host", JSONArray().put(host))
                 tr
             }
             else -> null

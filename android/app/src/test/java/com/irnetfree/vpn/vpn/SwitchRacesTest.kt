@@ -29,6 +29,44 @@ class SwitchRacesTest {
         assertTrue(Generation.reaches(b, a))
     }
 
+    @Test fun anOvertakenPrepareWritesNothingProcessWide_andStopsAtItsNextCheck() {
+        // Tap A — slow: a certificate-pin dial of seconds, a WireGuard name —
+        // then B. Each prepare runs on a thread of its own, and A's used to
+        // reach its group-evictor reset and its "applied" settings after B's:
+        // the evictor followed A's plan and the screens read A's settings while
+        // B ran (KI-059). prepare() checks after each blocking step now, and
+        // those writes go through ifCurrent.
+        val g = Generation()
+        val a = g.next { }
+        val wantedA = { a == g.get() }
+        assertTrue("A is wanted until something else is asked for", wantedA())
+        val b = g.next { }
+        val written = ArrayList<String>()
+        // B, quick, writes first
+        assertTrue(g.ifCurrent(b) { written.add("evictor: B") })
+        assertTrue(g.ifCurrent(b) { written.add("applied: B") })
+        // A back from its dial: its check stops it there…
+        assertFalse(wantedA())
+        // …and one already past that check when B was tapped writes nothing either
+        assertFalse(g.ifCurrent(a) { written.add("evictor: A") })
+        assertFalse(g.ifCurrent(a) { written.add("applied: A") })
+        assertEquals(listOf("evictor: B", "applied: B"), written)
+        // a disconnect overtakes it the same way: nothing of B's is written after it
+        g.stop()
+        assertFalse(g.ifCurrent(b) { written.add("applied: B late") })
+        assertEquals(2, written.size)
+    }
+
+    @Test fun theStopIsACancellationException_whichAutoStartMustTellApartFromARefusal() {
+        // An overtaken prepare() throws CancellationException; autoStart reads
+        // an IllegalStateException as a refusal for good (a rebuild ends on
+        // it) — and a CancellationException IS one. So its "superseded" branch
+        // comes first: after the refusal check, an overtaken rebuild would end
+        // for good and fail() take down the tunnel the newer move still holds.
+        val stop: Throwable = java.util.concurrent.CancellationException("Connect superseded")
+        assertTrue(stop is IllegalStateException)
+    }
+
     @Test fun aStopSentLateNeverTakesDownATunnelANewerConnectBroughtUp() {
         // A is up (1). B (2) fails in prepare on its own thread and sends a
         // stop for what an older connect left up; before that stop is handled

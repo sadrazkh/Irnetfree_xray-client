@@ -1,0 +1,107 @@
+{
+  "about": "of the rules with no matcher, the last one for TCP and UDP both (network absent counts) wins over a later one for one network only (the phone took the last one of all)",
+  "main": "b",
+  "address": "b.example.com",
+  "config": {
+    "remarks": "main outbound: tcp and udp",
+    "outbounds": [
+      {
+        "tag": "a",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "a.example.com",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-4000-8000-0000000000e4",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "a.example.com"
+          }
+        }
+      },
+      {
+        "tag": "b",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "b.example.com",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-4000-8000-0000000000e5",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "b.example.com"
+          }
+        }
+      },
+      {
+        "tag": "c",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "c.example.com",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-4000-8000-0000000000e6",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "c.example.com"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom"
+      }
+    ],
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "a"
+        },
+        {
+          "type": "field",
+          "outboundTag": "b"
+        },
+        {
+          "type": "field",
+          "network": "udp",
+          "outboundTag": "c"
+        }
+      ]
+    }
+  }
+}

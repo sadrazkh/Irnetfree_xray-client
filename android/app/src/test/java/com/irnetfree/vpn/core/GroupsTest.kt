@@ -69,7 +69,13 @@ class GroupsTest {
         assertEquals(GroupConfig("grp-a1", "Fast", "leastPing",
             listOf(GroupMember("de"), GroupMember("cdn", "2606:4700::1", 2053), GroupMember("nl"))), g)
         assertEquals("roundRobin", Groups.normalizeGroup(JSONObject().put("strategy", "leastLoad"), now)!!.strategy)
-        assertTrue(Regex("^grp-[0-9a-z]+[0-9a-f]{4}$").matches(Groups.normalizeGroup(JSONObject().put("id", "chain-1"), now)!!.id))
+        // an id that is not a group's gets a new one, of newId's form (time, 32 random bits, the process's counter) — still a group's
+        val fresh = Groups.normalizeGroup(JSONObject().put("id", "chain-1"), now)!!.id
+        assertTrue(fresh, Regex("^grp-[0-9a-z]+[0-9a-f]{8}[0-9a-z]{1,4}$").matches(fresh))
+        assertTrue(fresh, Groups.isGroupId(fresh))
+        // made in a burst, none twice (16 random bits a millisecond used to repeat)
+        val burst = (1..5000).map { Groups.newGroupId() }
+        assertEquals(burst.size, burst.toSet().size)
         assertEquals("Group", Groups.normalizeGroup(JSONObject(), now)!!.name)
         assertNull(Groups.normalizeGroup(null))
         assertNull(Groups.normalizeGroup("x"))
@@ -373,14 +379,18 @@ class GroupsTest {
     }
 
     @Test fun theEngine_aGroupRunsOnXray_pattnWhenAMemberAsks_neverSingBox() {
-        val sb = de.copy(id = "sb", engine = "sing-box")
+        // (members over TLS here: `de` is plaintext VLESS to a public name, which the
+        // official core refuses — a group holding it runs on PattN, pinned below)
+        val sb = cdn.copy(id = "sb", engine = "sing-box")
         val pn = nl.copy(id = "pn", engine = "xray-pattn")
         val all = byId + ("sb" to sb) + ("pn" to pn)
-        assertEquals("xray", EngineChoice.chooseEngine(ConnectionPlan.Single(Groups.groupRecord(group("grp-s", listOf("sb", "de")), all)!!)))
-        assertEquals("xray-pattn", EngineChoice.chooseEngine(ConnectionPlan.Single(Groups.groupRecord(group("grp-p", listOf("pn", "de")), all)!!)))
+        assertEquals("xray", EngineChoice.chooseEngine(ConnectionPlan.Single(Groups.groupRecord(group("grp-s", listOf("sb", "nl")), all)!!)))
+        assertEquals("xray-pattn", EngineChoice.chooseEngine(ConnectionPlan.Single(Groups.groupRecord(group("grp-p", listOf("pn", "nl")), all)!!)))
         assertEquals("a server alone as before", "sing-box", EngineChoice.chooseEngine(ConnectionPlan.Single(sb)))
         // the throwaway test of a group runs on an Xray core too
-        assertEquals("xray", EngineChoice.testEngineFor(Groups.groupRecord(group("grp-s", listOf("sb", "de")), all)!!))
+        assertEquals("xray", EngineChoice.testEngineFor(Groups.groupRecord(group("grp-s", listOf("sb", "nl")), all)!!))
+        // a plaintext member to a public name: the official core refuses the whole config, PattN runs it (EngineChoice.needsPlaintextCore, O2)
+        assertEquals("xray-pattn", EngineChoice.chooseEngine(ConnectionPlan.Single(Groups.groupRecord(group("grp-d", listOf("sb", "de")), all)!!)))
     }
 
     /* ------------------------------ selection, routing links ------------------------------ */

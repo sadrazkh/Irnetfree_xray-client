@@ -112,6 +112,17 @@ object CertPin {
     private fun firstHop(list: List<ServerConfig>?): ServerConfig? = list?.firstOrNull { it.outbound.length() > 0 }
 
     /**
+     * A rule's or a profile's literal target "proxy" is the first server, the
+     * one ConfigBuilder dials for it (proxyFallback) — the same first server
+     * with an outbound. Until v1.48.0 this pass skipped it, so a profile
+     * using "proxy" connected to a server whose pin was never learned
+     * (owner's decision OQ-29, 2026-12-03: "proxy" stays, and means the same
+     * everywhere; D-035).
+     */
+    private const val PROXY_TARGET = "proxy"
+    private fun firstServerOf(sById: Map<String, ServerConfig>): ServerConfig? = sById.values.firstOrNull { it.outbound.length() > 0 }
+
+    /**
      * The servers the phone dials directly: a single server, a chain's first
      * hop, and for advanced / pool plans each target's server or chain first hop.
      * Only these can be probed from here — a later hop is reached through the
@@ -123,7 +134,7 @@ object CertPin {
         fun target(tg: String?, sById: Map<String, ServerConfig>, cById: Map<String, List<ServerConfig>>) {
             if (tg.isNullOrEmpty() || tg == "direct" || tg == "block") return
             if (tg.startsWith("chain:")) { add(firstHop(cById[tg.substring(6)])); return }
-            add(sById[tg])
+            add(if (tg == PROXY_TARGET) firstServerOf(sById) else sById[tg])
         }
         when (plan) {
             is ConnectionPlan.Single -> add(plan.server)
@@ -147,7 +158,7 @@ object CertPin {
         fun target(tg: String?, sById: Map<String, ServerConfig>, cById: Map<String, List<ServerConfig>>) {
             if (tg.isNullOrEmpty() || tg == "direct" || tg == "block") return
             if (tg.startsWith("chain:")) { cById[tg.substring(6)]?.forEach { add(it) }; return }
-            add(sById[tg])
+            add(if (tg == PROXY_TARGET) firstServerOf(sById) else sById[tg])
         }
         when (plan) {
             is ConnectionPlan.Single -> add(plan.server)

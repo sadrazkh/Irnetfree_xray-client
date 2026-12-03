@@ -1,0 +1,75 @@
+{
+  "about": "port 0-65535 is every port, so no matcher: the app's own catch-all form is a catch-all (the phone counted any port as a matcher and fell back to the first proxy outbound)",
+  "main": "b",
+  "address": "b.example.com",
+  "config": {
+    "remarks": "main outbound: any port",
+    "outbounds": [
+      {
+        "tag": "a",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "a.example.com",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-4000-8000-0000000000e3",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "a.example.com"
+          }
+        }
+      },
+      {
+        "tag": "b",
+        "protocol": "trojan",
+        "settings": {
+          "servers": [
+            {
+              "address": "b.example.com",
+              "port": 443,
+              "password": "placeholder-pw"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "b.example.com"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom"
+      }
+    ],
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "ip": [
+            "geoip:private"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "port": "0-65535",
+          "outboundTag": "b"
+        }
+      ]
+    }
+  }
+}
