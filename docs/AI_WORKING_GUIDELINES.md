@@ -16,12 +16,12 @@ Project-specific rules. Evidence is in brackets; rules marked **[R]** are recomm
 | If you touch | Also check |
 |---|---|
 | `main.js` connect or settings logic | The matching code in `service.js` (D-005, KI-001) |
-| `preload.js` | `src/server/web-api.js`, `service.js` `handlers` |
+| `preload.js` | `src/server/web-api.js`, `service.js` `handlers`; `tests/bridgeParity.test.js` holds the one allowed difference between the two bridges |
 | `parser.js`, `configBuilder.js`, `dnsBuilder.js`, `engineChoice.js`, `groups.js`, `sniffRules.js`, `helloCut.js`, `mux.js` | The Kotlin twin in `android/.../core` and its test |
 | `serverFields.js` or editor strings | Run `node scripts/gen-android-server-fields.js` (`tests/serverFieldsAndroid.test.js` fails when stale) |
 | A setting baked into a config | Add to `RECONNECT_KEYS` in `settingsMeta.js` |
 | A new config shape | Add it to `scripts/validate-configs.js`, so real cores see it |
-| A core version | `SUGGESTED`, `android/scripts/fetch-libs.sh`, CI matrix in `test.yml` |
+| A core version | `SUGGESTED`, `android/scripts/fetch-libs.sh`, CI matrix in `test.yml`, `tests/fixtures/pins.json` (`tests/corePins.test.js` fails until all agree or a waiver says why) |
 | Any new user-visible string | Both `fa` and `en` in `i18n.js`; RTL layout; Android `I18nWords.kt` where it applies |
 | Anything an extension owns | `data-module` in `index.html` and the check in pickers (`modules.js` header) |
 
@@ -39,6 +39,8 @@ Project-specific rules. Evidence is in brackets; rules marked **[R]** are recomm
 
 - `npm test` must stay offline and must not touch the machine; `tests/noNetwork.preload.js` enforces it.
 - `tests/syntax.test.js` parses every shipped JS file. It came from a release that shipped a dead UI (D-027).
+- A test that needs a function's source text takes it from `tests/hostSource.js` (`main.js`, `service.js`, `src/main/host/*.js`) or `tests/rendererSource.js` (the renderer's scripts in `index.html` order), never from a private extractor: moving a function between files then touches one reader, not forty tests.
+- A CI failure can be read without a GitHub login: the Android unit-test and OpenWrt jobs write what failed as annotations (`docs/ENVIRONMENT_AND_SETUP.md`, CI).
 - Android cannot be compiled locally here: push and read CI (`test.yml` job `android`). Do not claim Kotlin works from reading it.
 - Do not run real TUN, firewall or route changes on a developer's own machine. Real-TUN probes are for CI namespaces [`scripts/tun-dns-probe.js`, `IRNF_TUN_PROBE` guard; `docs/releases/v1.37.0.md`].
 - Do not report a device behaviour as working unless it ran there. Say what was and was not run, as the release notes do.
