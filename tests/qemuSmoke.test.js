@@ -174,19 +174,131 @@ function findSh() {
 }
 const SH = findSh();
 
-test('sh -n: the LAN and route lines parse as typed (with their marker)', (t) => {
+test('sh -n: every line the boot types parses as typed (with its marker)', (t) => {
   if (!SH) return t.skip('no POSIX sh here');
   const lan = q.lanUpCommand(300);
   const route = q.routeCommand('192.168.1.2', '192.168.1.3', 90);
-  for (const line of [lan, route]) {
+  for (const line of [q.WAIT_FN, lan, route]) {
     const r = spawnSync(SH, ['-n', '-c', q.markerLine(line, 'IRNF_1_')], { encoding: 'utf8' });
     assert.equal(r.status, 0, `${line}\n${r.stderr}`);
   }
-  assert.match(lan, /ubus call network\.interface\.lan status 2>\/dev\/null \| jsonfilter -e '@\.up' 2>\/dev\/null \| grep -qx true/);
-  assert.match(lan, /ps w \| grep -v '\\\]\$'/, 'what the boot is still running, without the kernel threads');
-  assert.match(route, /uci commit network && \{ \/etc\/init\.d\/network reload; t0=\$\(date \+%s\);/, 'the reload, then a wait by the clock');
-  assert.match(route, /grep -q 'via 192\.168\.1\.2'/);
+  assert.equal(lan.indexOf(`irnf_wait 300 "${q.LAN_IS_UP}" 'the LAN up (netifd)' "`), 0);
+  assert.match(q.LAN_IS_UP, /^ubus call network\.interface\.lan status 2>\/dev\/null \| jsonfilter -e '@\.up' 2>\/dev\/null \| grep -qx true$/);
+  assert.match(lan, /ps w \| grep -v ' \[\[\]'/, 'what the boot is still running, without the kernel threads');
+  assert.match(route, /uci commit network && \{ \/etc\/init\.d\/network reload; irnf_wait 90 "ip route show default \| grep -q 'via 192\.168\.1\.2'"/, 'the reload, then a wait by the clock');
   assert.match(route, /; \} && echo nameserver 192\.168\.1\.3 > \/etc\/resolv\.conf$/, 'no resolver before the route');
+  // and the function is in the guest shell before the first wait uses it
+  const prep = SRC.slice(SRC.indexOf('async function prepare('));
+  assert.ok(prep.indexOf('sh(con, WAIT_FN') > 0 && prep.indexOf('sh(con, WAIT_FN') < prep.indexOf('lanUpCommand('));
+  assert.throws(() => q.guestWait('echo "$x"', 1, 'a'), /carries a quote or an expansion/);
+  assert.throws(() => q.guestWait('true', 1, "it's"), /carries a quote or an expansion/);
+});
+
+/* ------------------------------ the line the guest's shell really took (run 47182484709) ------------------------------ */
+
+const CUT = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'qemu', 'line-editor-cut.json'), 'utf8'));
+
+/** The editor's rows (80 columns, a blank line after each, the prompt first, the `>` prompt last) back into the one line it kept. */
+function keptLine(rows) {
+  assert.equal(rows[rows.length - 1], '> ', 'the shell waits for the rest of an unclosed `if`');
+  const body = rows.slice(0, -1);
+  body[0] = body[0].replace(/^root@OpenWrt:\S*# /, '');
+  return body.filter((r, i) => i % 2 === 0).join('');
+}
+
+test('both releases\' shells kept 510 characters of a typed line and dropped the rest: the driver types nothing longer', () => {
+  assert.equal(CUT.typed.length, 542);
+  for (const release of ['24.10.2', '23.05.5']) {
+    const kept = keptLine(CUT.echoed[release].rows.slice());
+    assert.equal(kept, CUT.typed.slice(0, kept.length), `${release}: the start of what was typed, unchanged`);
+    assert.equal(kept.length, q.MAX_TYPED_LINE, `${release}: kept ${kept.length}`);
+    assert.match(CUT.typed.slice(kept.length), /false; fi; echo IRNF_4_rc=\$\?$/, 'what went: the end of the `if` and the marker');
+  }
+  // the line that was cut is the wait as it was then; the wait now is a short call
+  assert.ok(CUT.typed.startsWith('t0=$(date +%s); until ' + q.LAN_IS_UP + '; do'));
+  assert.ok(q.markerLine(q.lanUpCommand(q.LAN_LIMIT_S), 'IRNF_9999_').length - 1 <= q.MAX_TYPED_LINE);
+});
+
+test('every line the driver types fits what the guest\'s shell takes', () => {
+  const typed = [q.WAIT_FN, q.lanUpCommand(q.LAN_LIMIT_S), q.routeCommand(q.HOST_IP, q.DNS_IP, q.ROUTE_LIMIT_S),
+    'wget -O /tmp/guest-smoke.sh http://192.168.1.2:65535/guest-smoke.sh', 'sh /tmp/guest-smoke.sh 2>&1'];
+  // and every literal line elsewhere in the driver (the LuCI language switch, the sync, the pause between downloads)
+  for (const m of SRC.matchAll(/\bsh\(con, (['"])((?:(?!\1).)*)\1/g)) typed.push(m[2]);
+  assert.ok(typed.length >= 9, `found ${typed.length}`);
+  for (const line of typed) {
+    const n = q.markerLine(line, 'IRNF_9999_').length - 1;
+    assert.ok(n <= q.MAX_TYPED_LINE - 100, `${n} characters, under 100 short of the cut: ${line}`);
+  }
+});
+
+test('a line the guest\'s shell would cut is refused at once, and nothing of it is typed', async () => {
+  const p = fakeQemu();
+  const con = new q.Console(p, null);
+  const started = Date.now();
+  await assert.rejects(q.sh(con, 'echo ' + 'x'.repeat(520), 60000), /^Error: a line of 5\d\d characters would be cut at 510 by the guest's line editor/);
+  assert.ok(Date.now() - started < 1000, 'not after a wait');
+  assert.equal(p.stdin.typed, '');
+  const ok = q.sh(con, 'true', 1000);
+  assert.match(p.stdin.typed, /^true; echo IRNF_\d+_rc=\$\?\n$/);
+  p.say(p.stdin.typed.replace(/^true; echo (IRNF_\d+_)rc=\$\?\n$/, '$1rc=0\r\n'));
+  assert.equal(await ok, 0);
+});
+
+/* ------------------------------ the LAN check, run ------------------------------ */
+
+// netifd's answer to `ubus call network.interface.lan status`, cut to the fields
+// around "up". Written here, not captured: the annotations of run 47182484709
+// hold no ubus output, since the cut line never ran. Three states: netifd not
+// on ubus yet (what the first failures showed: "Command failed: Not found"),
+// the interface down, and up.
+const FAKE_UBUS = `#!/bin/sh
+[ "$*" = "call network.interface.lan status" ] || { echo "unexpected: $*" >&2; exit 2; }
+case "$(cat "$FAKE_NETIFD" 2>/dev/null)" in
+  up) printf '{\\n\\t"up": true,\\n\\t"pending": false,\\n\\t"available": true,\\n\\t"autostart": true,\\n\\t"proto": "static",\\n\\t"device": "br-lan"\\n}\\n' ;;
+  down) printf '{\\n\\t"up": false,\\n\\t"pending": true,\\n\\t"available": true,\\n\\t"autostart": true,\\n\\t"proto": "static"\\n}\\n' ;;
+  *) echo "Command failed: Not found" >&2; exit 4 ;;
+esac
+`;
+// jsonfilter -e '@.<key>' over stdin: what it prints for a value, nothing and a non-zero exit for no JSON
+const FAKE_JSONFILTER = `#!/usr/bin/env node
+const fs = require('fs');
+const m = /^@\\.(\\w+)$/.exec(process.argv[process.argv.indexOf('-e') + 1] || '');
+if (!m) process.exit(2);
+let v;
+try { v = JSON.parse(fs.readFileSync(0, 'utf8'))[m[1]]; } catch (e) { process.exit(1); }
+if (v == null || typeof v === 'object') process.exit(1);
+console.log(String(v));
+`;
+
+test('the LAN check as typed: it waits while netifd is not on ubus or the LAN is down, passes once it is up, and shows why when it never is', (t) => {
+  if (!SH) return t.skip('no POSIX sh here');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-qemu-lan-'));
+  t.after(() => { try { fs.rmSync(work, { recursive: true, force: true }); } catch {} });
+  const bin = path.join(work, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'ubus'), FAKE_UBUS, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'jsonfilter'), FAKE_JSONFILTER, { mode: 0o755 });
+  // the failure branch's diagnostics, so none of the machine's own runs
+  for (const c of ['ip', 'ps', 'logread']) fs.writeFileSync(path.join(bin, c), `#!/bin/sh\necho "${c.toUpperCase()} $*"\n`, { mode: 0o755 });
+  const state = path.join(work, 'netifd').split(path.sep).join('/');
+  const env = Object.assign({}, process.env, { PATH: bin + path.delimiter + path.dirname(process.execPath) + path.delimiter + process.env.PATH, FAKE_NETIFD: state });
+  // the two lines the driver types, in order, each with its marker
+  const run = (pre, limit) => spawnSync(SH, ['-c', pre + q.markerLine(q.WAIT_FN, 'IRNF_1_') + q.markerLine(q.lanUpCommand(limit), 'IRNF_2_')],
+    { encoding: 'utf8', env, timeout: 60000 });
+
+  fs.writeFileSync(state, 'up');
+  let r = run('', 5);
+  assert.match(r.stdout, /^IRNF_1_rc=0\nthe LAN up \(netifd\): yes, after [01] s\nIRNF_2_rc=0\n$/, r.stdout + r.stderr);
+
+  fs.writeFileSync(state, 'down');
+  r = run('', 2);
+  assert.match(r.stdout, /the LAN up \(netifd\): not within 2 s\nIP addr\nIP route\n== still running:\nPS w\nLOGREAD \nIRNF_2_rc=1\n$/, r.stdout + r.stderr);
+
+  // not on ubus at first, then down, then up: as a slow boot goes
+  fs.rmSync(state);
+  r = run(`( sleep 1; echo down > '${state}'; sleep 1; echo up > '${state}' ) & `, 20);
+  assert.match(r.stdout, /the LAN up \(netifd\): yes, after \d+ s\nIRNF_2_rc=0\n$/, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /Command failed/, 'ubus\'s complaint while netifd is not there yet stays out of the log');
 });
 
 test('a guest wait leaves $? non-zero when its condition never held, and 0 when it came', (t) => {
@@ -197,7 +309,7 @@ test('a guest wait leaves $? non-zero when its condition never held, and 0 when 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-qemu-wait-'));
   try {
     const flag = path.join(dir, 'up').replace(/\\/g, '/');
-    const run = (pre, limit) => spawnSync(SH, ['-c', `${pre}${q.guestWait(`[ -e '${flag}' ]`, limit, 'the flag', 'echo DIAG')}; echo "rc=$?"`],
+    const run = (pre, limit) => spawnSync(SH, ['-c', `${q.WAIT_FN}; ${pre}${q.guestWait(`[ -e '${flag}' ]`, limit, 'the flag', 'echo DIAG')}; echo "rc=$?"`],
       { encoding: 'utf8', timeout: 30000 });
     let r = run('', 2);
     assert.match(r.stdout, /^the flag: not within 2 s\nDIAG\nrc=1\n$/, r.stdout + r.stderr);

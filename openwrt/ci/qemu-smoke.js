@@ -71,6 +71,16 @@ function secs(ms) {
 
 /* ----------------------------- the lines typed into the guest ----------------------------- */
 
+/**
+ * The most the guest's shell takes from one typed line. Its line editor
+ * (busybox ash) keeps 510 characters and drops the rest without a word: run
+ * 47182484709 typed a 542-character wait, both releases kept the first 510,
+ * lost its closing `fi` and its marker, and sat at the `>` continuation prompt
+ * until every boot timed out (tests/fixtures/qemu/line-editor-cut.json). So a
+ * longer line is refused here, at once, by name.
+ */
+const MAX_TYPED_LINE = 510;
+
 /** What is typed for `cmd`: the command, then its exit code behind a marker no other line carries. */
 function markerLine(cmd, mark) { return `${cmd}; echo ${mark}rc=$?\n`; }
 /**
@@ -80,17 +90,23 @@ function markerLine(cmd, mark) { return `${cmd}; echo ${mark}rc=$?\n`; }
 function markerRe(mark) { return new RegExp(`${mark}rc=(\\d+)\\s`); }
 
 /**
- * A guest line that waits up to `limitS` seconds for `cond`, by the guest's
+ * A guest function, defined once after the shell answers: `irnf_wait <s>
+ * <cond> <what> <onFail>` waits up to <s> seconds for <cond>, by the guest's
  * clock (a count of tries is no measure of time on an emulated CPU), says how
- * long it took, runs `onFail` when `cond` never held — and leaves $? non-zero
- * then. The route wait this replaced ended in `{ ip addr; ip route; false; break; }`:
+ * long it took, runs <onFail> when <cond> never held — and returns non-zero
+ * then. The route wait it replaced ended in `{ ip addr; ip route; false; break; }`:
  * `break` exits 0, so a route that never came reported success, and the run
- * failed a step later at three downloads that could not have worked.
+ * failed a step later at three downloads that could not have worked. A
+ * function, not the loop written out in each line: written out, one wait
+ * passed MAX_TYPED_LINE.
  */
-function guestWait(cond, limitS, what, onFail) {
-  return `t0=$(date +%s); until ${cond}; do [ $(($(date +%s) - t0)) -lt ${limitS} ] || break; sleep 1; done; ` +
-    `if ${cond}; then echo "${what}: yes, after $(($(date +%s) - t0)) s"; ` +
-    `else echo "${what}: not within ${limitS} s"; ${onFail ? onFail + '; ' : ''}false; fi`;
+const WAIT_FN = 'irnf_wait() { t0=$(date +%s); until eval "$2"; do [ $(($(date +%s) - t0)) -lt "$1" ] || break; sleep 1; done; ' +
+  'if eval "$2"; then echo "$3: yes, after $(($(date +%s) - t0)) s"; else echo "$3: not within $1 s"; eval "$4"; false; fi; }';
+
+/** One call of irnf_wait. Its arguments are quoted as they are, so none may carry what those quotes would expand. */
+function guestWait(cond, limitS, what, onFail = '') {
+  if (/["$`\\]/.test(cond + onFail) || /'/.test(what)) throw new Error(`guestWait: ${JSON.stringify(cond + ' / ' + what + ' / ' + onFail)} carries a quote or an expansion`);
+  return `irnf_wait ${limitS} "${cond}" '${what}' "${onFail}"`;
 }
 
 /**
@@ -107,7 +123,8 @@ function guestWait(cond, limitS, what, onFail) {
 const LAN_IS_UP = "ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true";
 function lanUpCommand(limitS) {
   return guestWait(LAN_IS_UP, limitS, 'the LAN up (netifd)',
-    "ip addr; ip route; echo '-- still running:'; ps w | grep -v '\\]$'; logread 2>/dev/null | tail -n 10");
+    // ps without the kernel threads (their names are in brackets)
+    "ip addr; ip route; echo '== still running:'; ps w | grep -v ' [[]'; logread 2>/dev/null | tail -n 10");
 }
 
 /**
@@ -301,7 +318,11 @@ let n = 0;
 /** Run one shell line in the guest; resolve with its exit code. */
 async function sh(con, cmd, ms, what) {
   const mark = `IRNF_${++n}_`;
-  con.send(markerLine(cmd, mark));
+  const line = markerLine(cmd, mark);
+  if (line.length - 1 > MAX_TYPED_LINE) {
+    throw new Error(`a line of ${line.length - 1} characters would be cut at ${MAX_TYPED_LINE} by the guest's line editor: \`${cmd.slice(0, 60)}...\``);
+  }
+  con.send(line);
   const m = await con.waitFor(markerRe(mark), ms, what || `\`${cmd.length > 60 ? cmd.slice(0, 57) + '...' : cmd}\` to finish`);
   return Number(m[1]);
 }
@@ -330,6 +351,7 @@ async function prepare(con, port) {
     catch (e) { if (e.kind !== 'timeout') throw e; why = e.message; con.send('\n'); }
   }
   if (synced !== 0) throw new Error(`the shell did not answer \`true\` in 3 tries (${why || 'exit code ' + synced})`);
+  step('defining irnf_wait in the guest shell', await sh(con, WAIT_FN, 30000, 'the guest shell to take irnf_wait'));
   step(`waiting for the LAN (netifd, up to ${LAN_LIMIT_S} s)`,
     await sh(con, lanUpCommand(LAN_LIMIT_S), (LAN_LIMIT_S + 60) * 1000, 'the LAN to come up (netifd)'));
   step(`the route to the host (up to ${ROUTE_LIMIT_S} s)`,
@@ -465,6 +487,7 @@ async function main() {
 
 module.exports = {
   Console, markerLine, markerRe, guestWait, lanUpCommand, routeCommand, capWait, secs, bootWithRetry, finalLines,
+  sh, WAIT_FN, MAX_TYPED_LINE, LAN_IS_UP, HOST_IP, DNS_IP,
   RUN_BUDGET_MS, BOOT_ATTEMPTS, BOOT_BUDGET_MS, CONSOLE_LIMIT_MS, LAN_LIMIT_S, ROUTE_LIMIT_S, SMOKE_LIMIT_MS
 };
 
