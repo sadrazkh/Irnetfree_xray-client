@@ -50,6 +50,20 @@ The largest gap in the project. Each row needs the owner's device.
 | Fix stale comments and pointers | KI-004, KI-009, KI-011, KI-019 |
 | Retire legacy chain and tun2socks when a migration is agreed | KI-018 |
 
+## Backlog from the audit of 2026-12-03
+
+A static audit for optimization and drift (Android and Windows first) produced seven plans. They are **backlog, not history**: none has been executed. The order between them, the lanes that can run side by side, and the eleven questions that need the owner (OQ-21 to OQ-31) are in [2026-12-03-audit-00-roadmap.md](superpowers/plans/2026-12-03-audit-00-roadmap.md). The priorities there are a **[R]** proposal.
+
+| Wave | What | Refs |
+|---|---|---|
+| 0 | Enablers with no behaviour change: a fast Android unit-test job, CI timeouts and cancellation, shared test readers for `main.js` and `app.js`, a test seam for the Android store, shared fixtures read by both the JS and the Kotlin tests | plans 07, 01, 03, 04, 06 |
+| 1 | Behaviour that is wrong today | KI-050 to KI-078 |
+| 2 | Speed: Windows connect path, renderer rebuilds, Android fixed sleeps and quadratic work | plans 02, 03, 04, 05 |
+| 3 | Structure: one shared host for `main.js` and `service.js`; split `app.js`, `MainActivity.kt`, `XrayVpnService.kt` | KI-001, KI-003 |
+| 4 | Package size and installer content | plan 07 |
+
+These overlap P1 (KI-020 gets its concrete gate in plan 07 B12) and P3 (KI-001, KI-002, KI-003 get ordered steps).
+
 ## Not on this list
 
-Anything not in the repo. Plans in `docs/superpowers/plans/` describe completed rounds, so they are history, not backlog [V: each matches a shipped tag].
+Anything not in the repo. Plans in `docs/superpowers/plans/` dated before 2026-12-03 describe completed rounds, so they are history, not backlog [V: each matches a shipped tag].
