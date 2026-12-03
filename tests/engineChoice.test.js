@@ -86,3 +86,49 @@ test('a Hysteria2 that asked for insecure and names no certificate runs on sing-
   // a chain is Xray's whatever its members are
   assert.equal(chooseEngine({ mode: 'chain', chain: [hy, hy] }), 'xray');
 });
+
+/* ---------- shared fixture (tests/fixtures/engine/cases.json, read by android EngineChoiceTest.kt too) ---------- */
+
+const ENGINE_CASES = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures', 'engine', 'cases.json'), 'utf8'));
+
+/** A fixture plan (servers named by id) as the desktop's plan object. */
+function fixturePlan(p) {
+  const servers = ENGINE_CASES.servers;
+  const serversById = JSON.parse(JSON.stringify(servers));
+  const chainsById = {};
+  for (const [id, ids] of Object.entries(ENGINE_CASES.chains)) chainsById[id] = ids.map((s) => serversById[s]);
+  switch (p.mode) {
+    case 'single': return { mode: 'single', server: serversById[p.server] };
+    case 'chain': return { mode: 'chain', chain: p.chain.map((s) => serversById[s]) };
+    case 'pool': return { mode: 'pool', entries: p.entries.map((t, i) => ({ id: 'e' + i, target: t })), primary: p.primary, serversById, chainsById };
+    case 'advanced': return { mode: 'advanced', rules: p.rules.map((t) => ({ type: 'domain', value: 'example.com', target: t })), def: p.def, serversById, chainsById };
+    default: throw new Error('unknown mode ' + p.mode);
+  }
+}
+
+test('shared fixture: the core each plan runs on — the phone chooses the same (EngineChoiceTest.kt)', () => {
+  assert.ok(ENGINE_CASES.cases.length >= 10);
+  for (const c of ENGINE_CASES.cases) {
+    assert.equal(chooseEngine(fixturePlan(c.plan), c.defaultEngine), c.expect, c.name);
+  }
+});
+
+test('shared fixture: what the desktop moves to Xray-PattN at validation, the phone chooses up front — and the desktop still moves it', () => {
+  const { pattnOobNeeds, PLAINTEXT_REJECT } = require('../src/main/xrayManager');
+  for (const c of ENGINE_CASES.decidedAtValidation) {
+    const plan = fixturePlan(c.plan);
+    assert.equal(chooseEngine(plan, c.defaultEngine), c.desktopChooses, c.name + ': the desktop\'s choice before validation');
+    assert.equal(c.android, 'xray-pattn', c.name + ': the move is to PattN');
+    const outbounds = planServers(plan).flatMap((s) => [s.outbound, ...(s.source === 'json' && Array.isArray(s.extraOutbounds) ? s.extraOutbounds : [])]);
+    if (c.desktopMoves === 'pattnOobNeeds') {
+      // validateWithFallback runs this on the built config, every outbound: anything it finds runs on PattN
+      assert.deepEqual(pattnOobNeeds({ outbounds }), c.needs, c.name);
+    } else {
+      assert.equal(c.desktopMoves, 'plaintext', c.name);
+      // the official core's refusal, as validateWithFallback reads it before retrying on PattN
+      assert.match(c.coreSays, PLAINTEXT_REJECT, c.name);
+      assert.ok(outbounds.some((o) => ['vless', 'trojan'].includes(o.protocol) && !['tls', 'reality'].includes(String((o.streamSettings || {}).security || 'none'))), c.name + ': a plaintext VLESS / Trojan is in it');
+      assert.deepEqual(pattnOobNeeds({ outbounds }), [], c.name + ': nothing else moves it');
+    }
+  }
+});
