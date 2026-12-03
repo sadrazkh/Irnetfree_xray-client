@@ -14,10 +14,16 @@
 #   --port <n>        web UI port (default 6969)
 #   --host <addr>     bind address (default 127.0.0.1; use 0.0.0.0 to expose)
 #   --dir <path>      install dir (default ~/.irnetfree)
+#   --ref <name>      install this branch or tag instead of the latest release
+#                     (e.g. --ref main for the development branch)
 set -euo pipefail
 
 REPO="sadrazkh/Irnetfree_xray-client"
-BRANCH="main"
+# Empty: the latest published release. Until v1.48.0 this installed main's head,
+# which from then on carries the next release's work as each phase is merged
+# (as pre-releases); a server should run what was released (plan 07 of the
+# 2026-12-03 audit, B5). GitHub's releases/latest never names a pre-release.
+REF=""
 DIR="${HOME}/.irnetfree"
 PORT="6969"
 HOST="127.0.0.1"
@@ -31,6 +37,7 @@ while [ $# -gt 0 ]; do
     --port) PORT="$2"; shift ;;
     --host) HOST="$2"; shift ;;
     --dir) DIR="$2"; shift ;;
+    --ref) REF="$2"; shift ;;
     *) echo "unknown flag: $1" >&2 ;;
   esac
   shift
@@ -71,9 +78,18 @@ fi
 say "Using Node: $($NODE -v)  ($NODE)"
 
 # ----------------------------- app source -----------------------------
-say "Fetching IRNetFree source (${BRANCH})…"
+if [ -z "$REF" ]; then
+  say "Finding the latest release…"
+  API="https://api.github.com/repos/${REPO}/releases/latest"
+  if have curl; then JSON="$(curl -fsSL "$API" 2>/dev/null || true)"; else JSON="$(wget -qO- "$API" 2>/dev/null || true)"; fi
+  # Node is here already; no jq needed
+  REF="$(printf '%s' "$JSON" | "$NODE" -e 'let s="";process.stdin.on("data",(d)=>{s+=d;}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).tag_name||""));}catch(e){}});')"
+  [ -n "$REF" ] || err "could not find the latest release ($API). Retry later, or pass --ref main to install the development branch."
+fi
+say "Fetching IRNetFree source (${REF})…"
 tmp="$(mktemp -d)"
-TARURL="https://codeload.github.com/${REPO}/tar.gz/refs/heads/${BRANCH}"
+# codeload takes a tag or a branch name alike
+TARURL="https://codeload.github.com/${REPO}/tar.gz/${REF}"
 if have curl; then curl -fsSL "$TARURL" -o "$tmp/src.tgz"; else wget -qO "$tmp/src.tgz" "$TARURL"; fi
 tar -xzf "$tmp/src.tgz" -C "$tmp"
 SRCDIR="$(find "$tmp" -maxdepth 1 -type d -name 'Irnetfree_xray-client-*' | head -n1)"

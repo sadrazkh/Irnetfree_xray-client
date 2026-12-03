@@ -22,28 +22,15 @@ const vm = require('node:vm');
 const SF = require('../src/renderer/serverFields');
 
 const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-const APP = R('src', 'renderer', 'app.js');
 const HTML = R('src', 'renderer', 'index.html');
 const I18N = R('src', 'renderer', 'i18n.js');
 const LISTS = R('src', 'renderer', 'lists.css');
 
-/** A top-level (async) function of app.js, as source: a one-liner whole, else up to the `}` in column 0 that closes it. */
-function fnSource(name) {
-  let start = APP.indexOf(`\nfunction ${name}(`);
-  if (start === -1) start = APP.indexOf(`\nasync function ${name}(`);
-  assert.ok(start > -1, `app.js has no function ${name}`);
-  const eol = APP.indexOf('\n', start + 1);
-  if (/\}\s*$/.test(APP.slice(start + 1, eol))) return APP.slice(start, eol);
-  const end = APP.indexOf('\n}\n', eol);
-  assert.ok(end > -1, `app.js: ${name} does not end in column 0`);
-  return APP.slice(start, end + 2);
-}
-/** A top-level one-line `const NAME = …;` of app.js, as source. */
-function constSource(name) {
-  const m = APP.match(new RegExp(`\\nconst ${name} = [^\\n]*;\\n`));
-  assert.ok(m, `app.js has no const ${name}`);
-  return m[0];
-}
+const rendererSource = require('./rendererSource');
+/** A top-level (async) function of the renderer scripts, as source: a one-liner whole, else up to the `}` in column 0 that closes it (tests/rendererSource.js). */
+const fnSource = (name) => rendererSource.fn(name, { cut: 'column0' });
+/** A top-level one-line `const NAME = …;` of the renderer scripts, as source. */
+const constSource = (name) => rendererSource.constOf(name);
 /** Both languages' tables, as the renderer has them. */
 function i18n() {
   const ctx = { window: {}, document: { documentElement: {}, querySelectorAll: () => [] } };

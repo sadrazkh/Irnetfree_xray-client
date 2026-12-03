@@ -30,3 +30,21 @@ bin/xray-pattn.exe
 
 # The Pages site, built by scripts/build-site.js (CI writes it; never committed)
 /_site/
+
+# tun2socks on macOS and Linux (the in-app downloader's name for it, downloader.js);
+# only the Windows build is tracked.
+bin/tun2socks
+
+# Design notes that code comments point at (KI-019); kept out of the repository.
+.superpowers/
+
+# Signing keys and local secrets, wherever they land (android/.gitignore covers
+# its own folder only).
+*.keystore
+*.jks
+.env
+.env.*
+
+# Editor folders
+.idea/
+.vscode/

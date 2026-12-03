@@ -257,7 +257,7 @@ test('both DEFAULT_SETTINGS: no extension installed, migrated already (a new sto
   const { DEFAULT_SETTINGS } = require('../src/server/service');
   assert.deepEqual(DEFAULT_SETTINGS.modules, {});
   assert.equal(DEFAULT_SETTINGS.modulesMigrated, true);
-  const block = MAIN.slice(MAIN.indexOf('const DEFAULT_SETTINGS = {'));
+  const block = require('./hostSource').sliceBetween('main', 'const DEFAULT_SETTINGS = {', null);
   const body = block.slice(0, block.indexOf('\n};'));
   assert.match(body, /\n {2}modules: \{\},\n {2}modulesMigrated: true,\n/, 'main.js has the same');
   // a reconnect key, compared as the builder reads it

@@ -17,7 +17,6 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 
 const { recoverMacNetwork } = require('../src/main/macRecovery');
@@ -118,20 +117,14 @@ test('the real backends mark every "a live tunnel owns this" refusal with the co
 
 /* --------------------------- main.js / service.js --------------------------- */
 
-// Both require their runtime at load, so the wiring is read as text.
-const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-const MAIN = read('src', 'main', 'main.js');
-const SERVICE = read('src', 'server', 'service.js');
+// Both require their runtime at load, so the wiring is read as text (tests/hostSource.js).
 
-function launchChain(source, label) {
-  const start = source.lastIndexOf('macRepairPromise = ');   // not the `let … = Promise.resolve()` declaration
-  assert.notEqual(start, -1, `${label}: the launch recovery is gone`);
-  return source.slice(start, source.indexOf('} else {', start));
-}
+/** The launch recovery, cut through tests/hostSource.js: the last assignment, not the `let … = Promise.resolve()` declaration. */
+const launchChain = (file) => require('./hostSource').sliceBetween(file, 'macRepairPromise = ', '} else {', { last: true, exclusive: true });
 
 test('the launch recovery runs every step on its own and always the guard\'s DNS repair', () => {
-  for (const [label, src] of [['main.js', MAIN], ['service.js', SERVICE]]) {
-    const chain = launchChain(src, label);
+  for (const label of ['main.js', 'service.js']) {
+    const chain = launchChain(label);
     assert.match(chain, /recoverMacNetwork\(\{/, `${label}: steps are not independent`);
     assert.match(chain, /guard: async \(\) => \{\s*await leakGuard\.repairAtLaunch\(\);\s*if \(leakGuard\.readState\(\)\) throw new Error\('Saved DNS recovery is incomplete'\);/,
       `${label}: the guard's repair is not a step of its own`);
@@ -141,9 +134,8 @@ test('the launch recovery runs every step on its own and always the guard\'s DNS
 });
 
 test('manual recovery: on macOS the guard release is the recovery\'s own last step (skipped under a live tunnel), elsewhere it runs as before', () => {
-  for (const [label, src] of [['main.js', MAIN], ['service.js', SERVICE]]) {
-    const start = src.indexOf('async function repairNetwork()');
-    const body = src.slice(start, src.indexOf('finally { networkRepairing = false; }', start));
+  for (const label of ['main.js', 'service.js']) {
+    const body = require('./hostSource').sliceBetween(label, 'async function repairNetwork()', 'finally { networkRepairing = false; }', { exclusive: true });
     assert.match(body, /if \(process\.platform === 'darwin'\) failed = await recoverMacNetwork\(\{[^\n]*guard: \(\) => releaseGuardChecked\(leakGuard\) \}\);\n\s*else await releaseGuardChecked\(leakGuard\);\n\s*if \(failed\) throw failed;/,
       `${label}: recover (guard as its step) → report; other platforms release directly`);
     assert.doesNotMatch(body, /await new (NativeMacTun|TunSingbox|TunManager)\(/);

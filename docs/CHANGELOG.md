@@ -5,11 +5,13 @@ Scope: all 146 git tags at commit 3e5b74d, summarised from tag messages, merge c
 
 ## Milestones
 
+- 2026-12-03: Static audit for optimization and drift, Android and Windows first: seven plans in `docs/superpowers/plans/2026-12-03-audit-*.md`, KI-050 to KI-078, OQ-21 to OQ-31. Nothing was run and no code changed; no app version.
 - 2026-11-19: Website on GitHub Pages (`site/`, `scripts/build-site.js`, `pages.yml`), Persian and English, with the latest release's downloads; no app version.
 - 2026-11-08: Documentation baseline (Mode A): 13 files in `docs/`. Consistency review against the code moved ten rows from Done to Partial, corrected dates and spec details, and logged what remains in KNOWN_ISSUES (numbered KI-001 onward).
 
 ## Releases
 
+- v1.48.0-beta.1 (2026-12-03, pre-release): Phase 1 of the audit round. A tag runs the whole test workflow and one job publishes everything after all passed; an APK must carry its tunnel; CI failures are public annotations, the Android unit tests run on their own and the long jobs only where something changed. `main`, red since v1.47.5, is green. Shared test readers, Store tests on Android, core pins, connect timings at log level debug; the headless installer takes the latest release. App behaviour unchanged.
 - v1.47.5 (2026-11-23): Android, from a review of its code: under per-app "Only these apps" an idle tunnel is no longer called broken, and the app picker lists every app (ticked first, no silent cut at 150, Persian labels in place); a link's JSON holding NaN or nested thousands deep can no longer empty the server list or stop a subscription refresh; an IP or port rule value no core reads is left out instead of refusing the whole config; a chain missing a hop no longer connects short; ids no longer collide in big subscriptions; subscription URLs stay out of the log. Not run on a phone.
 - v1.47.4 (2026-11-16): The suggested official Xray is 26.11.9, on the desktop and the router; the APK carries it. Its uTLS makes the fingerprint `chrome`, which every config without one of its own gets, Chrome 155.
 - v1.47.3 (2026-11-10): Android, the APK installs over an earlier one again: its versionCode is made of the version (1.47.3 is 1047003), not of the release workflow's run number, which began again at 1 in the recreated repository (KI-048).

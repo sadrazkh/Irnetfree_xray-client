@@ -173,18 +173,11 @@ test('router: the update button says when a version install holds the same core 
 
 /* ------------------------------ main.js, as text ------------------------------ */
 
-const MAIN = R('src', 'main', 'main.js');
+// read and cut through tests/hostSource.js (LF, like R)
+const { text, sourceOf, sliceBetween } = require('./hostSource');
+const MAIN = text('main');
 /** A top-level function of main.js, as source. */
-function mainFn(name) {
-  const start = MAIN.indexOf(`\nfunction ${name}(`);
-  assert.ok(start > -1, `main.js has no function ${name}`);
-  let depth = 0, j = MAIN.indexOf('{', MAIN.indexOf(')', start));
-  for (; j < MAIN.length; j++) {
-    if (MAIN[j] === '{') depth++;
-    else if (MAIN[j] === '}' && --depth === 0) break;
-  }
-  return MAIN.slice(start, j + 1);
-}
+const mainFn = (name) => sourceOf(name, { file: 'main', topLevel: true });
 
 test('desktop: main registers both channels on the shared handlers, refusing while connected, connecting or rebuilding', () => {
   assert.match(MAIN, /require\('\.\/coreVersions'\)/);
@@ -203,7 +196,7 @@ test('desktop: main registers both channels on the shared handlers, refusing whi
 test('desktop: after a core changed — a download or a chosen version — the same refresh, sing-box included', () => {
   const after = mainFn('afterCoreChanged');
   assert.match(after, /if \(component === 'xray'\) xray\.binPath = null;\s*xray\.forgetVersions\(\);\s*stats\.setBin\(xray\.anyBin\(\)\);/);
-  const dl = MAIN.slice(MAIN.indexOf("ipcMain.handle('assets:download'"), MAIN.indexOf("ipcMain.handle('xray:locate'"));
+  const dl = sliceBetween('main', "ipcMain.handle('assets:download'", "ipcMain.handle('xray:locate'", { exclusive: true });
   assert.match(dl, /if \(CORE_IDS\.includes\(component\)\) afterCoreChanged\(component\);/);
   assert.doesNotMatch(dl, /xray\.binPath = null/, 'one place says what a core change clears');
   // another download or install of the same core (M1): a flag the page words in its language
@@ -211,7 +204,7 @@ test('desktop: after a core changed — a download or a chosen version — the s
 });
 
 test('the router’s service wires the same shared handlers', () => {
-  const svc = R('src', 'server', 'service.js');
+  const svc = text('service');
   assert.match(svc, /const downloader = deps\.downloader \? deps\.downloader\(downloaderOpts\) : new Downloader\(downloaderOpts\);/);
   assert.match(svc, /'cores:versions': \(arg\) => coreVersions\.versions\(arg\),/);
   assert.match(svc, /'cores:install': \(arg\) => coreVersions\.install\(arg\),/);

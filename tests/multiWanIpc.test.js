@@ -217,22 +217,13 @@ test('router: the stats tick counts each internet; one over its cap is set aside
 
 /* ------------------------------ main.js, as text ------------------------------ */
 
-const MAIN = R('src', 'main', 'main.js');
-const SVC = R('src', 'server', 'service.js');
-/** A function of a source, as source (its first `function name(`). */
-function fnOf(src, name) {
-  const at0 = src.search(new RegExp(`\\n\\s*(async )?function ${name}\\(`));
-  assert.ok(at0 > -1, `no function ${name}`);
-  let depth = 0, j = src.indexOf('{', src.indexOf(')', at0));
-  for (; j < src.length; j++) {
-    if (src[j] === '{') depth++;
-    else if (src[j] === '}' && --depth === 0) break;
-  }
-  return src.slice(at0, j + 1);
-}
+// read and cut through tests/hostSource.js (LF, like R)
+const host = require('./hostSource');
+const MAIN = host.text('main');
+const SVC = host.text('service');
 
 test('desktop: main registers the three channels with the router’s shapes', () => {
-  const reg = fnOf(MAIN, 'registerIpc');
+  const reg = host.sourceOf('registerIpc', { file: 'main' });
   assert.match(reg, /ipcMain\.handle\('multiwan:get', async \(\) => \{/);
   assert.match(reg, /return \{ settings: mw, links, usage: mwQuota \? mwQuota\.usage\(\) : \{\}, live \};/);
   assert.match(reg, /ipcMain\.handle\('multiwan:set', \(e, partial\) => \{/);
@@ -245,7 +236,7 @@ test('desktop: main registers the three channels with the router’s shapes', ()
 test('desktop and router: the connect and the reload build with multiWanSkip, and hold the caps to what that core was built without', () => {
   for (const [f, src] of [['main.js', MAIN], ['service.js', SVC]]) {
     for (const fn of ['connectOnce', 'rebuildActiveConfig']) {
-      const body = fnOf(src, fn);
+      const body = host.sourceOf(fn, { file: f });
       assert.match(body, /const mwSkip = mwQuota(?: \? mwQuota\.skip\(\) : \[\]|\.skip\(\));\n\s*settings = Object\.assign\(\{\}, settings, \{ multiWanSkip: mwSkip \}\);/, `${f} ${fn}: the skip list in the effective settings`);
       assert.match(body, /mwQuota\.reset\(mwSkip\);/, `${f} ${fn}: the fresh core is told`);
       assert.match(body, /liveMwSplit = config\.multiWanSplit \|\| null;/, `${f} ${fn}: the split list kept (not enumerable: the diagnostics copy lacks it)`);
@@ -290,7 +281,7 @@ test('both DEFAULT_SETTINGS start from the same empty multiWan — the normalize
   const empty = normalizeMultiWan({});
   assert.deepEqual(DEFAULT_SETTINGS.multiWan, empty);
   assert.deepEqual(empty, { enabled: false, mode: 'balance', links: [], split: { up: '', down: '' } });
-  const block = MAIN.slice(MAIN.indexOf('const DEFAULT_SETTINGS = {'));
+  const block = host.sliceBetween('main', 'const DEFAULT_SETTINGS = {', null);
   const head = block.indexOf('\n  multiWan: {');
   assert.ok(head > -1 && head < block.indexOf('\n};'), 'main.js DEFAULT_SETTINGS has multiWan');
   const text = block.slice(head + '\n  multiWan: '.length, block.indexOf('\n  },', head) + '\n  }'.length);

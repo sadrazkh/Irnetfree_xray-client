@@ -25,18 +25,8 @@ const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').re
 const APP = R('src', 'renderer', 'app.js');
 const CSS = R('src', 'renderer', 'styles.css');
 
-/** fitNav and its constant, as app.js has them (brace counting from the function's own brace). */
-function fitNavSource() {
-  const start = APP.indexOf('const NAV_MIN_ZOOM');
-  const fn = APP.indexOf('function fitNav() {', start);
-  assert.ok(start > -1 && fn > -1, 'app.js: NAV_MIN_ZOOM and fitNav()');
-  let i = APP.indexOf('{', fn);
-  for (let depth = 0; i < APP.length; i++) {
-    if (APP[i] === '{') depth++;
-    else if (APP[i] === '}' && --depth === 0) break;
-  }
-  return APP.slice(start, i + 1);
-}
+/** fitNav and its constants, as the renderer has them (brace counting from the function's own brace; tests/rendererSource.js). */
+const fitNavSource = () => require('./rendererSource').fn('fitNav', { from: 'const NAV_MIN_ZOOM', open: 'head' });
 
 const SKINS = ['', 'console', 'legacy'];
 const MODES = ['pro', 'simple'];

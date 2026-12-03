@@ -14,17 +14,11 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-// CRLF on a Windows checkout (core.autocrlf): the patterns below are written with \n.
-const MAIN = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
-
-/** The source from `start` up to the first `end` after it. */
-function slice(start, end) {
-  const a = MAIN.indexOf(start);
-  assert.notEqual(a, -1, `main.js: ${start} is gone`);
-  const b = MAIN.indexOf(end, a + start.length);
-  assert.notEqual(b, -1, `main.js: nothing ends ${start}`);
-  return MAIN.slice(a, b + end.length);
-}
+// Read and cut through tests/hostSource.js (LF text: the patterns below are written with \n).
+const { text, sliceBetween } = require('./hostSource');
+const MAIN = text('main');
+/** main.js from `start` up to the first `end` after it. */
+const slice = (start, end) => sliceBetween('main', start, end);
 
 const WHEN_READY = slice('app.whenReady().then(() => {', '\n});');
 
@@ -443,7 +437,7 @@ test('the window says a DROP when it was one, and says the kill switch closed th
   const I18N = R('i18n.js');
   // the reasons main.js calls a drop (DROP_REASONS) are the ones the window knows
   // — and the router's (service.js), whose web UI is the same window
-  const SVC = fs.readFileSync(path.join(__dirname, '..', 'src', 'server', 'service.js'), 'utf8').replace(/\r\n/g, '\n');
+  const SVC = text('service');
   const reasons = (src, re) => (re.exec(src) || [, ''])[1].split(',').map((x) => x.trim()).filter(Boolean);
   const inApp = reasons(APP, /const DROP_REASONS = \[([^\]]*)\];/);
   for (const r of [...reasons(MAIN, /const DROP_REASONS = new Set\(\[([^\]]*)\]\)/), ...reasons(SVC, /const DROP_REASONS = new Set\(\[([^\]]*)\]\)/)]) {
@@ -581,8 +575,7 @@ test('a reload caught restarting the core when a Disconnect comes ends the core 
   }
 
   // the same gate in the headless service (run there against the gateway fakes: serviceGateway.test.js)
-  const SERVICE = fs.readFileSync(path.join(__dirname, '..', 'src', 'server', 'service.js'), 'utf8').replace(/\r\n/g, '\n');
-  for (const [name, src] of [['main.js', slice('async function rebuildActiveConfig(why) {', '\n}')], ['service.js', SERVICE.slice(SERVICE.indexOf('async function rebuildActiveConfig(why) {'), SERVICE.indexOf('function queueReload(why) {'))]]) {
+  for (const [name, src] of [['main.js', slice('async function rebuildActiveConfig(why) {', '\n}')], ['service.js', sliceBetween('service', 'async function rebuildActiveConfig(why) {', 'function queueReload(why) {', { exclusive: true })]]) {
     assert.match(src, /const overtaken = \(\) => gen !== connGen && connGen === disconnectGen;/, name);
     const start = src.indexOf('await xray.start(config, check.engine)');
     const gate = src.indexOf('if (overtaken()) {', start);
@@ -617,8 +610,7 @@ test('a core that dies while a reload is still checking its new config is a drop
   assert.deepEqual(ok.drops, []);
 
   // the same order in the headless service (run there against the gateway fakes: serviceGateway.test.js)
-  const SERVICE = fs.readFileSync(path.join(__dirname, '..', 'src', 'server', 'service.js'), 'utf8').replace(/\r\n/g, '\n');
-  for (const [name, src] of [['main.js', slice('async function rebuildActiveConfig(why) {', '\n}')], ['service.js', SERVICE.slice(SERVICE.indexOf('async function rebuildActiveConfig(why) {'), SERVICE.indexOf('function queueReload(why) {'))]]) {
+  for (const [name, src] of [['main.js', slice('async function rebuildActiveConfig(why) {', '\n}')], ['service.js', sliceBetween('service', 'async function rebuildActiveConfig(why) {', 'function queueReload(why) {', { exclusive: true })]]) {
     const check = src.indexOf('await xray.validateWithFallback(config, engine)');
     const flag = src.indexOf('xrayReloading++;');
     const start = src.indexOf('await xray.start(config, check.engine)');
@@ -953,15 +945,14 @@ test('a reapply over a held guard asks the OS for no name — at the standard le
 });
 
 test('service.js holds the guard across a reapply the same way', () => {
-  const SERVICE = fs.readFileSync(path.join(__dirname, '..', 'src', 'server', 'service.js'), 'utf8').replace(/\r\n/g, '\n');
-  const hold = (src, label) => {
-    const body = src.slice(src.indexOf('async function reapplyConnection(opts = {}) {'));
+  const hold = (label) => {
+    const body = sliceBetween(label, 'async function reapplyConnection(opts = {}) {', null);
     const a = body.indexOf('let hold = null;');
     const b = body.indexOf('await stopAllTuns({ keepDns');
     assert.ok(a !== -1 && b > a, label);
     return body.slice(a, b).split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('//')).join('\n');
   };
-  assert.equal(hold(SERVICE, 'service.js'), hold(MAIN, 'main.js'));
+  assert.equal(hold('service.js'), hold('main.js'));
 });
 
 /** scheduleShutdownCancelCheck() run at once on a given platform/uid; what it logs and reports. */

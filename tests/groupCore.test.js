@@ -9,7 +9,6 @@
 process.env.IRNETFREE_PLATFORM = 'openwrt';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const G = require('../src/main/groups');
@@ -64,15 +63,14 @@ test('the builder’s group configs on Xray 26.3.27: moved to a new Xray-PattN, 
 });
 
 test('the connect says it in the log — a warning, in the user’s language, right after the core is chosen — desktop and router', () => {
-  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n');
+  // read and cut through tests/hostSource.js (LF)
+  const { text, blockAt } = require('./hostSource');
   for (const f of ['src/main/main.js', 'src/server/service.js']) {
-    const src = read(f);
+    const src = text(f);
     const at = src.indexOf('if (check.groupCoreOld) {');
     assert.ok(at > 0, f);
     assert.match(src.slice(src.lastIndexOf('const runEngine = check.engine;', at), at), /^const runEngine = check\.engine;\n(\s*\/\/[^\n]*\n)*\s*$/, f + ': straight after the core is chosen');
-    let end = src.indexOf('{', at), depth = 0;
-    do { if (src[end] === '{') depth++; else if (src[end] === '}') depth--; end++; } while (depth > 0);
-    const body = src.slice(at, end);
+    const body = blockAt(f, 'if (check.groupCoreOld) {');
     assert.match(body, /This config runs a group, and Xray \$\{check\.coreVersion\} can cut short the end of a download through it \(fixed in \$\{check\.need\}\) — update Xray under Settings → Required files/, f);
     assert.match(body, /این کانفیگ گروه دارد و Xray \$\{check\.coreVersion\} ممکن است انتهای دانلودی را که از گروه می‌گذرد ببُرد \(از \$\{check\.need\} درست شده\)/, f);
     assert.match(body, /level: 'warn'/, f);

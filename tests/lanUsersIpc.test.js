@@ -180,20 +180,15 @@ test('router: module not installed — the connect’s config has no users’ in
 
 /* ------------------------------ main.js and service.js, as text ------------------------------ */
 
-const MAIN = R('src', 'main', 'main.js');
-const SVC = R('src', 'server', 'service.js');
-function fnOf(src, name) {
-  const at0 = src.search(new RegExp(`\\n\\s*(async )?function ${name}\\(`));
-  assert.ok(at0 > -1, `no function ${name}`);
-  let depth = 0, j = src.indexOf('{', src.indexOf(')', at0));
-  for (; j < src.length; j++) { if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break; }
-  return src.slice(at0, j + 1);
-}
+// read and cut through tests/hostSource.js (LF, like R)
+const host = require('./hostSource');
+const MAIN = host.text('main');
+const SVC = host.text('service');
 
 test('desktop and router: the connect and the reload build with lanUsers after multiWanSkip; the tick feeds the meter; the stats event carries it', () => {
   for (const [f, src] of [['main.js', MAIN], ['service.js', SVC]]) {
     for (const fn of ['connectOnce', 'rebuildActiveConfig']) {
-      const body = fnOf(src, fn);
+      const body = host.sourceOf(fn, { file: f });
       // (v1.39.0: forBuild(settings, more) — the routing profiles and the geo files beside the settings)
       const i = body.indexOf('lanUsers.forBuild(settings');
       assert.ok(i > body.indexOf('multiWanSkip: mwSkip') && i < body.indexOf('buildActive(serverId, settings)'), `${f} ${fn}`);
@@ -204,7 +199,7 @@ test('desktop and router: the connect and the reload build with lanUsers after m
     assert.match(src, /require\('\.\.\/modules\/lanUsers\/ipc'\)/, `${f}: the require`);
   }
   // the desktop: right after multiwan:test, over ipcMain
-  const reg = fnOf(MAIN, 'registerIpc');
+  const reg = host.sourceOf('registerIpc', { file: 'main' });
   assert.ok(reg.indexOf('lanUsers = registerLanUsers({') > reg.indexOf("ipcMain.handle('multiwan:test'"));
   assert.match(reg, /handle: \(channel, fn\) => ipcMain\.handle\(channel, \(e, arg\) => fn\(arg\)\),/);
   // the router: its table takes the same handlers right after multiwan:test

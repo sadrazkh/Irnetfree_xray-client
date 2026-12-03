@@ -18,26 +18,16 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const { sliceBetween } = require('./hostSource');
 
-const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
-const MAIN = R('src', 'main', 'main.js');
-const SERVICE = R('src', 'server', 'service.js');
-
+// to the line that clears the busy flag ("nothing ends" it: the flag is no longer cleared)
 const TAIL = 'finally { networkRepairing = false; }';
 
-/** The body of repairNetwork(), with the one Electron-vs-server word levelled. */
-function repairNetwork(source, label) {
-  const start = source.indexOf('async function repairNetwork()');
-  assert.notEqual(start, -1, `${label}: repairNetwork() is gone`);
-  const end = source.indexOf(TAIL, start);
-  assert.notEqual(end, -1, `${label}: repairNetwork() no longer clears its busy flag`);
-  return source.slice(start, end + TAIL.length).replace(/app\.getPath\('userData'\)/g, 'dataDir');
-}
+/** The body of repairNetwork(), read through tests/hostSource.js, with the one Electron-vs-server word levelled. */
+const repairNetwork = (file) => sliceBetween(file, 'async function repairNetwork()', TAIL).replace(/app\.getPath\('userData'\)/g, 'dataDir');
 
-const MAIN_REPAIR = repairNetwork(MAIN, 'main.js');
-const SERVICE_REPAIR = repairNetwork(SERVICE, 'service.js');
+const MAIN_REPAIR = repairNetwork('main.js');
+const SERVICE_REPAIR = repairNetwork('service.js');
 
 test('network recovery refuses while the core is running instead of disconnecting', () => {
   for (const [label, body] of [['main.js', MAIN_REPAIR], ['service.js', SERVICE_REPAIR]]) {

@@ -971,8 +971,7 @@ test('…and a Reconnect by hand the core refuses is not handed to the quick ret
 test('the give-up of a crash loop says whether the proxy is still up', () => {
   // Reached only on the desktop (a router never gives up) and only after 2+5+15 s of
   // waits, so pinned as text: a tunnel that keeps dying over a live core leaves the proxy up.
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'server', 'service.js'), 'utf8');
-  const body = src.slice(src.indexOf('function recoverFromDrop(reason, seq = null) {'), src.indexOf('async function recoverFromNetworkChange('));
+  const body = require('./hostSource').sliceBetween('service', 'function recoverFromDrop(reason, seq = null) {', 'async function recoverFromNetworkChange(', { exclusive: true });
   assert.match(body, /send\('status', \{ state: 'reconnect-failed', reason, proxyUp: !!\(xray && xray\.running\), tunError: null \}\);/);
 });
 

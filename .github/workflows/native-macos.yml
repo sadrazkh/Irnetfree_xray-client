@@ -21,6 +21,8 @@ jobs:
   package:
     name: Native macOS ${{ matrix.arch }}
     runs-on: macos-latest
+    # a hang must not run for GitHub's six hours (plan 07 of the 2026-12-03 audit, B2)
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

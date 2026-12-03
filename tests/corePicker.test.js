@@ -741,19 +741,10 @@ test('every class the picker builds with is styled, in both themes’ tokens onl
 
 const APP = R('src', 'renderer', 'app.js');
 const HTML = R('src', 'renderer', 'index.html');
-/** A top-level (async) function of app.js, as source. */
-function fnSource(name) {
-  let start = APP.indexOf(`\nfunction ${name}(`);
-  if (start === -1) start = APP.indexOf(`\nasync function ${name}(`);
-  assert.ok(start > -1, `app.js has no function ${name}`);
-  let depth = 0, j = APP.indexOf('{', APP.indexOf(')', start));
-  for (; j < APP.length; j++) {
-    if (APP[j] === '{') depth++;
-    else if (APP[j] === '}' && --depth === 0) break;
-  }
-  return APP.slice(start, j + 1);
-}
-const constSource = (name) => { const m = APP.match(new RegExp(`\\nconst ${name} = [\\[{][\\s\\S]*?\\n[\\]}];`)); assert.ok(m, `no const ${name}`); return m[0]; };
+const rendererSource = require('./rendererSource');
+/** A top-level (async) function of the renderer scripts, as source, by counting braces (tests/rendererSource.js). */
+const fnSource = (name) => rendererSource.fn(name);
+const constSource = (name) => rendererSource.constOf(name, { block: true });
 
 /** renderComponents over a page of plain objects: each row's markup, and its two buttons by class. */
 function rowsHarness(assets, coreVersions = {}, flavor = null) {

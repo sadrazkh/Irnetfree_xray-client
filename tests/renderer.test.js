@@ -20,6 +20,8 @@ const path = require('path');
 const R = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', f), 'utf8');
 const HTML = R('index.html');
 const APP = R('app.js');
+// functions, constants and handlers are cut out of the renderer scripts through tests/rendererSource.js
+const rendererSource = require('./rendererSource');
 // The diagnostics dialog is built entirely in JS, so none of its strings and
 // none of its classes reach index.html — it has to be read on its own.
 const DIAG = R('diagnostics.js');
@@ -323,16 +325,9 @@ test('escapeHtml covers every character that can leave an attribute or a text no
 
 /* --------------------------- the edit form's transports --------------------------- */
 
-/** A top-level `function name(…) {…}` from app.js, compiled on its own (it must not need the DOM). */
+/** A top-level `function name(…) {…}` of the renderer, compiled on its own (it must not need the DOM): braces counted from the first after its name. */
 function appFunction(name) {
-  const start = APP.indexOf(`\nfunction ${name}(`);
-  assert.ok(start > -1, `app.js has no function ${name}`);
-  let depth = 0, j = APP.indexOf('{', start);
-  for (; j < APP.length; j++) {
-    if (APP[j] === '{') depth++;
-    else if (APP[j] === '}' && --depth === 0) break;
-  }
-  return new Function(`${APP.slice(start, j + 1)}; return ${name};`)();
+  return new Function(`${rendererSource.fn(name, { open: 'head' })}; return ${name};`)();
 }
 
 test('the edit form offers every transport the parser builds, httpupgrade included', () => {
@@ -394,19 +389,8 @@ function editFormHarness() {
   const $ = (sel) => (typeof sel === 'string' && sel[0] === '#' ? el(sel.slice(1)) : null);
   const document = { createElement: () => makeOption('') };
   const ctx = vm.createContext({ $, document, window: { ServerFields: require('../src/renderer/serverFields') } });
-  const src = (name) => {
-    const start = APP.indexOf(`\nfunction ${name}(`);
-    assert.ok(start > -1, `app.js has no function ${name}`);
-    let depth = 0, j = APP.indexOf('{', start);
-    for (; j < APP.length; j++) {
-      if (APP[j] === '{') depth++;
-      else if (APP[j] === '}' && --depth === 0) break;
-    }
-    return APP.slice(start, j + 1);
-  };
-  const consts = APP.match(/^const NOISE_PRESET_KEYS = .*;$/m);
-  assert.ok(consts, 'no NOISE_PRESET_KEYS in app.js');
-  vm.runInContext([consts[0], ...['readServerFields', 'fillEditForm', 'collectEditFields', 'setNoiseFields', 'readNoiseField',
+  const src = (name) => rendererSource.fn(name, { open: 'head' });
+  vm.runInContext([rendererSource.constOf('NOISE_PRESET_KEYS'), ...['readServerFields', 'fillEditForm', 'collectEditFields', 'setNoiseFields', 'readNoiseField',
     'syncNoiseCustom', 'show', 'selectValue', 'sfTable', 'setMasqueHttpForm', 'syncSimplePresets', 'simplePresetPairs'].map(src)].join('\n'), ctx);
   return ctx;
 }
@@ -555,27 +539,10 @@ test('the edit form shows and sends back ECH, pcs, vcn, pqv, gRPC authority and 
 
 /* --------------------------- the connection snapshot (v1.16 S1 / S4) --------------------------- */
 
-/** A top-level (async) function of app.js, as source. */
-function fnSource(name) {
-  let start = APP.indexOf(`\nfunction ${name}(`);
-  if (start === -1) start = APP.indexOf(`\nasync function ${name}(`);
-  assert.ok(start > -1, `app.js has no function ${name}`);
-  let depth = 0, j = APP.indexOf('{', APP.indexOf(')', start));
-  for (; j < APP.length; j++) {
-    if (APP[j] === '{') depth++;
-    else if (APP[j] === '}' && --depth === 0) break;
-  }
-  return APP.slice(start, j + 1);
-}
+/** A top-level (async) function of the renderer scripts, as source, by counting braces (tests/rendererSource.js). */
+const fnSource = (name) => rendererSource.fn(name);
 /** The body of a `window.api.onX((d) => { … });` handler, as a named function. */
-function handlerSource(name) {
-  const head = `window.api.${name}((d) => {`;
-  const start = APP.indexOf(head);
-  assert.ok(start > -1, `app.js has no ${name} handler`);
-  const end = APP.indexOf('\n});', start);
-  // `var`: a vm script's top-level let/const never becomes a property of its context
-  return `var ${name} = (d) => {${APP.slice(start + head.length, end)}\n};`;
-}
+const handlerSource = (name) => rendererSource.handler(name);
 const STRINGS = { 'state.reconnectingN': 'Reconnecting… (attempt {n})', 'state.waiting': 'Waiting for internet… (attempt {n})', 't.disconnected': 'Disconnected' };
 
 /** applyConnSnapshot and the status handlers over a fake page: what they paint and what they say. */

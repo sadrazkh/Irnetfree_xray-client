@@ -37,32 +37,18 @@ const { advancedTargets } = require('../src/main/routingProfiles');
 
 // CRLF on a Windows checkout (core.autocrlf): the patterns below are written with \n.
 const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-const MAIN = R('src', 'main', 'main.js');
 const PRELOAD = R('src', 'preload', 'preload.js');
+// main.js is read and cut through tests/hostSource.js (LF too)
+const { text, sourceOf, sliceBetween } = require('./hostSource');
+const MAIN = text('main');
+/** A top-level (async) function of main.js, as source. */
+const mainFn = (name) => sourceOf(name, { file: 'main', topLevel: true });
 
-/** A top-level (async) function of a source file, as source. */
-function fnOf(src, name) {
-  let start = src.indexOf(`\nfunction ${name}(`);
-  if (start === -1) start = src.indexOf(`\nasync function ${name}(`);
-  assert.ok(start > -1, `no function ${name}`);
-  let depth = 0, j = src.indexOf('{', src.indexOf(')', start));
-  for (; j < src.length; j++) {
-    if (src[j] === '{') depth++;
-    else if (src[j] === '}' && --depth === 0) break;
-  }
-  return src.slice(start, j + 1);
-}
-/** The source from `start` up to the first `end` after it. */
-function slice(src, start, end) {
-  const a = src.indexOf(start);
-  assert.notEqual(a, -1, `${start} is gone`);
-  const b = src.indexOf(end, a + start.length);
-  assert.notEqual(b, -1, `nothing ends ${start}`);
-  return src.slice(a, b + end.length);
-}
+// the renderer's functions and handlers are cut through tests/rendererSource.js
+const rendererSource = require('./rendererSource');
 /** A value made in the vm, as a plain value of this realm (deepStrictEqual compares prototypes). */
 const plain = (v) => JSON.parse(JSON.stringify(v));
-const CONNECT = slice(MAIN, 'async function connectOnce(serverId, opts = {}) {', '\n  return { ok: true, tunError };\n}');
+const CONNECT = sliceBetween('main', 'async function connectOnce(serverId, opts = {}) {', '\n  return { ok: true, tunError };\n}');
 
 /* ------------------------------ main: the connect's notices (W1 / W4 / W3) ------------------------------ */
 
@@ -97,7 +83,7 @@ function hintsHarness({ servers, subs = SUBS, rules = [], ifaces = {}, platform 
     TUN_ADDR4: '172.19.0.1/30',
     ...notices
   });
-  vm.runInContext([fnOf(MAIN, 'planServerIds'), fnOf(MAIN, 'connectHints')].join('\n'), ctx);
+  vm.runInContext([mainFn('planServerIds'), mainFn('connectHints')].join('\n'), ctx);
   return { ctx, logs };
 }
 
@@ -187,7 +173,7 @@ test('W4 is a fact about the tunnel’s routes: with TUN off (the system proxy b
 test('W3: managed DNS off is said for a WireGuard resolver the plan routes to — not for every record an advanced or pool plan carries', () => {
   const { wgResolverAddresses } = require('../src/main/configBuilder');
   const ctx = vm.createContext({ wgResolverAddresses, advancedTargets, serversOf: require('../src/main/groups').serversOf });
-  vm.runInContext([fnOf(MAIN, 'planServerIds'), fnOf(MAIN, 'routedWgResolvers')].join('\n'), ctx);
+  vm.runInContext([mainFn('planServerIds'), mainFn('routedWgResolvers')].join('\n'), ctx);
   const corp = wg('b47f', 'vpn.acme.example');
   const DNS = wgResolverAddresses({ mode: 'single', server: corp });
   assert.ok(DNS.includes('192.168.160.1'));
@@ -244,7 +230,7 @@ function guardReleaseHarness({ running = false, active = false, inFlight = 0, la
     send: (ch, p) => { if (ch === 'log') logs.push(p); },
     isEn: () => lang === 'en'
   });
-  vm.runInContext([fnOf(MAIN, 'guardInUse'), fnOf(MAIN, 'releaseGuardOnRequest')].join('\n'), ctx);
+  vm.runInContext([mainFn('guardInUse'), mainFn('releaseGuardOnRequest')].join('\n'), ctx);
   return { ctx, calls, logs };
 }
 
@@ -300,7 +286,7 @@ function autostartHarness({ platform = 'win32', packaged = true, xml = null, err
     autostartStale: autostart.autostartStale,
     Promise, setImmediate
   });
-  vm.runInContext(['var autostartChecked = null;', fnOf(MAIN, 'sameFile'), fnOf(MAIN, 'autostartCheck'), fnOf(MAIN, 'autostartRepoint')].join('\n'), ctx);
+  vm.runInContext(['var autostartChecked = null;', mainFn('sameFile'), mainFn('autostartCheck'), mainFn('autostartRepoint')].join('\n'), ctx);
   return { ctx, calls, logs };
 }
 
@@ -360,7 +346,7 @@ test('L1: two IPC calls and two bridge methods, nothing else', () => {
   assert.match(PRELOAD, /autostartCheck: \(\) => ipcRenderer\.invoke\('autostart:check'\),/);
   assert.match(PRELOAD, /autostartRepoint: \(\) => ipcRenderer\.invoke\('autostart:repoint'\),/);
   // the launch path itself is untouched: no check runs in the ready handler, only when the window asks
-  const ready = slice(MAIN, 'app.whenReady().then(() => {', '\n});');
+  const ready = sliceBetween('main', 'app.whenReady().then(() => {', '\n});');
   assert.doesNotMatch(ready, /autostartCheck|autostartRepoint|setAutostart/);
 });
 
@@ -379,13 +365,7 @@ function i18nT(lang) {
   return ctx.window.i18n.t;
 }
 /** The body of a `window.api.onX((d) => { … });` handler, as a named function. */
-function handlerSource(name) {
-  const head = `window.api.${name}((d) => {`;
-  const start = APP.indexOf(head);
-  assert.ok(start > -1, `app.js has no ${name} handler`);
-  const end = APP.indexOf('\n});', start);
-  return `var ${name} = (d) => {${APP.slice(start + head.length, end)}\n};`;
-}
+const handlerSource = (name) => rendererSource.handler(name);
 /** A DOM node that keeps its children and its text. */
 class El {
   constructor(id) { this.id = id; this.own = ''; this.children = []; this.hidden = true; this.className = ''; this.title = ''; this.classList = { add() {}, remove() {}, toggle() {} }; }
@@ -417,7 +397,7 @@ function windowHarness({ lang = 'en', platform = 'win32', flavor = null, api = {
     window: { api }
   });
   vm.runInContext(['connIssuesFrom', 'noticeText', 'renderConnIssues', 'connectToasts', 'toastSeries', 'cancelToastSeries',
-    'checkAutostart', 'renderAutostartBanner', 'repointAutostart', 'giveInternetBack'].map((n) => fnOf(APP, n)).join('\n') + '\n' + handlerSource('onStatus'), ctx);
+    'checkAutostart', 'renderAutostartBanner', 'repointAutostart', 'giveInternetBack'].map((n) => rendererSource.fn(n)).join('\n') + '\n' + handlerSource('onStatus'), ctx);
   const toasts = () => calls.filter((c) => c[0] === 'toast');
   return { ctx, calls, el, toasts };
 }
@@ -604,7 +584,7 @@ test('a series still running when its connection goes (a disconnect, a switch, a
     assert.deepEqual(warns().slice(2), [notices.noticeLine(NOTES[3])]);
   }
   // a core that stopped with nothing to rebuild it is a disconnect too
-  const xrayStopped = slice(APP, 'window.api.onXrayStatus((d) => {', '\n});');
+  const xrayStopped = rendererSource.sliceBetween('window.api.onXrayStatus((d) => {', '\n});');
   assert.match(xrayStopped, /state\.connected = false;\n\s*cancelToastSeries\(\);/);
 });
 
@@ -721,11 +701,11 @@ test('L1: the button points the task at this copy; a refusal is said and the ban
 /* ------------------------------ the window: markup, strings, wiring ------------------------------ */
 
 test('the markup: the issue lines sit under the connection state, the banner beside the others — both hidden until needed', () => {
-  const panel = slice(HTML, '<div class="connect-panel">', '\n            </div>');
+  const panel = sliceBetween(HTML, '<div class="connect-panel">', '\n            </div>');
   assert.ok(panel.indexOf('id="connMeta"') > -1 && panel.indexOf('id="connMeta"') < panel.indexOf('id="connIssues"'), 'under the state and its meta line');
   assert.match(panel, /<div class="conn-issues" id="connIssues" role="status" hidden><\/div>/);
   assert.match(HTML, /<div class="pending-banner" id="autostartBanner" hidden>/);
-  const banner = slice(HTML, 'id="autostartBanner"', '\n  </div>');
+  const banner = sliceBetween(HTML, 'id="autostartBanner"', '\n  </div>');
   assert.match(banner, /id="autostartBannerText"/);
   assert.match(banner, /<button class="btn" id="autostartFix" data-i18n="notice\.autostartFix">/);
   assert.match(banner, /<button class="btn ghost" id="autostartDismiss" data-i18n="apply\.dismiss">/);
@@ -756,8 +736,8 @@ test('every notice main can send, and every line the window shows, is a string i
 });
 
 test('the wiring: setConnUI repaints the lines, a language switch the banner, and init asks about the task without waiting on it', () => {
-  assert.match(fnOf(APP, 'setConnUI'), /renderConnIssues\(stateStr\);\n\s*refreshConnectControls\(\);\n\}$/);
-  const init = fnOf(APP, 'init');
+  assert.match(rendererSource.fn('setConnUI'), /renderConnIssues\(stateStr\);\n\s*refreshConnectControls\(\);\n\}$/);
+  const init = rendererSource.fn('init');
   assert.match(init, /\n {2}checkAutostart\(\);\n/);
   assert.doesNotMatch(init, /await checkAutostart/);
   assert.ok(init.indexOf('applyConnSnapshot(data.conn)') < init.indexOf('checkAutostart()'));
@@ -772,7 +752,7 @@ test('the wiring: setConnUI repaints the lines, a language switch the banner, an
   assert.match(APP, /noticesOnce: new Set\(\),/);
   assert.match(APP, /autostartStale: null,/);
   // a disconnect forgets this connection's notices, never the run's
-  const down = slice(APP, "} else if (d.state === 'disconnected') {", 'setPending([]);');
+  const down = rendererSource.sliceBetween("} else if (d.state === 'disconnected') {", 'setPending([]);');
   assert.match(down, /state\.noticesToasted = new Set\(\);/);
   assert.doesNotMatch(down, /noticesOnce/);
 });
@@ -790,7 +770,7 @@ function failedConnectHarness({ active = false, running = false, others = 0 } = 
     connectOnce: async () => { throw new Error('Config rejected by xray'); },
     send: (ch, p) => { if (ch === 'log') logs.push(p); }
   });
-  vm.runInContext([fnOf(MAIN, 'guardInUse'), fnOf(MAIN, 'releaseGuardAfterFailedConnect'), fnOf(MAIN, 'doConnect')].join('\n'), ctx);
+  vm.runInContext([mainFn('guardInUse'), mainFn('releaseGuardAfterFailedConnect'), mainFn('doConnect')].join('\n'), ctx);
   return { ctx, released, logs };
 }
 const settle = () => new Promise((r) => setTimeout(r, 20));

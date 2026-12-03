@@ -6,8 +6,87 @@ on:
   push:
     branches: ['**']
   pull_request:
+  # release.yml runs this whole workflow on a tag and publishes nothing unless
+  # it passed (since v1.48.0; before, a tag never ran the tests: KI-065).
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request makes the older run moot:
+# cancel it, except on main, where every merge keeps its own result.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    # Which parts a push or a pull request touched, so the long jobs run only
+    # where they can be affected (plan 07 of the 2026-12-03 audit, B8): a
+    # docs-only commit used to run all thirteen. The unit tests always run. A
+    # tag (the release runs this workflow), a new branch, a manual run, a list
+    # of 300 files or more and any error here all mean "everything": a skipped
+    # job must never be how a regression reaches a release. A push to a branch
+    # other than main is compared with main, not with the push before it: a
+    # newer push cancels the older run, and the older push's changes must still
+    # be tested by the newer one.
+    name: what changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      android: ${{ steps.paths.outputs.android }}
+      cores: ${{ steps.paths.outputs.cores }}
+      openwrt: ${{ steps.paths.outputs.openwrt }}
+    steps:
+      - name: Changed paths
+        id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          everything() {
+            for k in android cores openwrt; do echo "$k=true" >> "$GITHUB_OUTPUT"; done
+            echo "every job runs: $1"
+            exit 0
+          }
+          DEFAULT="${DEFAULT:-main}"
+          case "$REF" in refs/tags/*) everything "a tag" ;; esac
+          if [ "$EVENT" = pull_request ] && [ -n "$PR" ]; then
+            files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')" || everything "the pull request's files could not be read"
+          elif [ "$EVENT" = push ] && [ "$REF" = "refs/heads/$DEFAULT" ]; then
+            # on main no run is cancelled: this push's own commits are what is new
+            { [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; } || everything "a push to $DEFAULT with no earlier commit"
+            files="$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq '.files[].filename')" || everything "the push's files could not be read"
+          elif [ "$EVENT" = push ]; then
+            # a branch: everything it changed since it left main
+            files="$(gh api "repos/$REPO/compare/$DEFAULT...$SHA" --jq '.files[].filename')" || everything "the branch's files could not be read"
+          else
+            everything "$EVENT"
+          fi
+          n="$(printf '%s\n' "$files" | grep -c . || true)"
+          [ "$n" -gt 0 ] || everything "no changed file listed"
+          [ "$n" -lt 300 ] || everything "$n files (the compare API lists at most 300)"
+          printf '%s\n' "$files"
+          pick() { if printf '%s\n' "$files" | grep -Eq "$1"; then echo true; else echo false; fi; }
+          # this workflow and package.json (the version, the test script) count for every job
+          shared='^(\.github/workflows/test\.yml|package\.json)$'
+          {
+            # the Kotlin tests also read the shared fixtures (../../tests/fixtures)
+            echo "android=$(pick "^android/|^tests/fixtures/|$shared")"
+            # the probes run the app's own builders and scripts against real cores
+            echo "cores=$(pick "^src/|^scripts/|^tests/fixtures/|$shared")"
+            echo "openwrt=$(pick "^src/|^openwrt/|^assets/|$shared")"
+          } | tee -a "$GITHUB_OUTPUT"
+
   test:
     name: node --test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -38,6 +117,10 @@ jobs:
     # The versions come from src/main/coreVersions.js, so a bump is checked here.
     name: cores accept the configs (suggested versions)
     runs-on: ubuntu-latest
+    # sixteen minutes on the green runs of 2026-11; a hang must not run for six hours
+    timeout-minutes: 40
+    needs: changes
+    if: needs.changes.outputs.cores == 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -237,6 +320,10 @@ jobs:
     # the bug, or the probe could not see it.
     name: real TUN DNS (sing-box ${{ matrix.singbox }})
     runs-on: ubuntu-latest
+    # under a minute on the green runs of 2026-11
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.cores == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -278,6 +365,8 @@ jobs:
     # The suggested sing-box (1.14+, coreVersions.js) alone: an older one has no spoof.
     name: SNI spoof on the wire (sing-box, network namespaces)
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.cores == 'true'
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
@@ -315,6 +404,8 @@ jobs:
     # The suggested Xray, then the suggested Xray-PattN; both always run.
     name: two internets at once (real links, network namespaces)
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.cores == 'true'
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -362,6 +453,8 @@ jobs:
     # suggested Xray-PattN; both always run.
     name: LAN users on the router (sing-box ${{ matrix.singbox }}, network namespaces)
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.cores == 'true'
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -406,14 +499,107 @@ jobs:
         timeout-minutes: 8
         run: sudo IRNF_LP_PROBE=1 IRNF_XRAY_EXE="$RUNNER_TEMP/p/xray" IRNF_SINGBOX_EXE="$RUNNER_TEMP/s/sing-box" IRNF_PROBE_PORT=23900 "$(command -v node)" scripts/probe-lan-portal.js
 
+  android-unit:
+    # The Kotlin compile and the JVM unit tests, without the native libraries:
+    # the tests need none of them (the Xray core is reached by reflection, and
+    # build.gradle.kts adds libv2ray.aar only when it is there), so they no
+    # longer wait for the ~100 MB fetch and two APK builds before they report
+    # (plan 07 of the 2026-12-03 audit, B7). Nobody working on the app can
+    # compile Kotlin locally, so this is the Android compile gate.
+    name: android unit tests
+    runs-on: ubuntu-latest
+    # about six minutes for the whole old job on the runs of 2026-11 and 12
+    timeout-minutes: 25
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          # An explicit package list, because the action's default is
+          # `tools platform-tools` and Google removed the deprecated `tools`
+          # package from the SDK repository (android-actions/setup-android
+          # #537, #538, filed 2026-09-15/16). Every Android job started
+          # failing at SDK setup on 2026-09-16 with no change of ours; the
+          # Gradle build downloads the platform and build-tools it needs by
+          # itself, so platform-tools is all this step has to install.
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Unit tests (the pure core against the desktop's pins)
+        run: |
+          set -o pipefail
+          gradle --no-daemon testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+      - name: Name what failed (public annotations)
+        # A job's log can only be read signed in to GitHub; annotations can be
+        # read by anyone, the API included. The v1.47.5 tests failed here for
+        # ten days with nobody able to say which test without the log. Up to
+        # nine failures by name, then one line with the rest; a compile error
+        # leaves no JUnit file, so the compiler's `e:` lines are named instead.
+        if: failure()
+        run: |
+          python3 - "$RUNNER_TEMP/unit-tests.log" <<'EOF'
+          import glob, sys, xml.etree.ElementTree as ET
+          def esc(s):
+              return s.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+          def prop(s):  # a title is a property: its ':' and ',' must be escaped too
+              return esc(s).replace(':', '%3A').replace(',', '%2C')
+          bad = []
+          for f in sorted(glob.glob('app/build/test-results/testDebugUnitTest/*.xml')):
+              for tc in ET.parse(f).getroot().iter('testcase'):
+                  for x in tc.findall('failure') + tc.findall('error'):
+                      msg = (x.get('message') or x.text or '').strip()
+                      bad.append((f"{tc.get('classname')}.{tc.get('name')}", msg))
+          if not bad:
+              try:
+                  log = open(sys.argv[1], encoding='utf-8', errors='replace').read().splitlines()
+              except OSError:
+                  log = []
+              bad = [('compile', l) for l in log if l.startswith('e: ') or 'FAILED' in l][:20]
+          for name, msg in bad[:9]:
+              print(f"::error title={prop(name)}::{esc(msg[:1800])}")
+          if len(bad) > 9:
+              print('::error title=more failures::' + esc('\n'.join(n for n, _ in bad[9:60])))
+          print(f"{len(bad)} failure(s) named")
+          EOF
+      - name: Unit test results (fail when nothing ran)
+        # Gradle exits 0 for an empty test source set, and the console shows
+        # no per-test lines on success — so a misplaced test directory would
+        # pass this job silently. Count the testcases in the JUnit XML instead.
+        run: |
+          set -e
+          files=$(ls app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null || true)
+          test -n "$files" || { echo "no JUnit result files"; exit 1; }
+          total=0
+          for f in $files; do
+            n=$(grep -o '<testcase ' "$f" | wc -l)
+            bad=$(grep -o '<failure' "$f" | wc -l)
+            echo "$(basename "$f" .xml): $n tests, $bad failures"
+            total=$((total + n))
+          done
+          echo "total: $total"
+          test "$total" -gt 0
+
   android:
     # The Android app is a hand-written port of src/main/parser.js and
     # configBuilder.js, and nobody working on it can compile Kotlin locally
     # (no JDK, no Gradle, and the wrapper is not committed). Without this job a
     # broken port only surfaces when someone pushes a release tag. Build only —
     # no release key, no APK upload; release.yml still owns the shipped build.
+    # The unit tests run in android-unit, beside this job.
     name: compile android
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     defaults:
       run:
         working-directory: android
@@ -439,14 +625,15 @@ jobs:
       - name: Fetch native libs (libv2ray)
         run: bash scripts/fetch-libs.sh
       - name: Compile
-        # Both variants. assembleDebug answers "does the Kotlin compile and
-        # link against libv2ray". assembleRelease is here for the steps only a
-        # release build runs — the baseline profile (src/main/baseline-prof.txt)
-        # is compiled into the APK there and nowhere else — because release.yml
-        # builds with `--continue || true` and then refuses to publish a debug
-        # APK: a release-only failure would otherwise first show on a tag.
+        # The release variant, for the steps only a release build runs — the
+        # baseline profile (src/main/baseline-prof.txt) is compiled into the APK
+        # there and nowhere else — because release.yml builds with
+        # `--continue || true` and then refuses to publish a debug APK: a
+        # release-only failure would otherwise first show on a tag. It also
+        # answers "does the Kotlin compile and link against libv2ray". The
+        # debug variant (release.yml's fallback only) is no longer built here.
         # No keystore here, so the release variant is signed with the debug key.
-        run: gradle --no-daemon assembleDebug assembleRelease
+        run: gradle --no-daemon assembleRelease
       - name: The APK's versionCode is the one made of the version
         # Gradle runs nowhere but here, so this is the first place a wrong versionCode
         # can show: Android refuses an APK whose code is lower than the installed one,
@@ -454,25 +641,6 @@ jobs:
         # to phones that held up to 155. The APK must say package.json's version and
         # carry the code made of it (1.47.3 -> 1047003).
         run: bash scripts/check-version-code.sh "$(ls app/build/outputs/apk/release/*.apk | head -n1)" "$(node -p "require('../package.json').version")"
-      - name: Unit tests (the pure core against the desktop's pins)
-        run: gradle --no-daemon testDebugUnitTest
-      - name: Unit test results (fail when nothing ran)
-        # Gradle exits 0 for an empty test source set, and the console shows
-        # no per-test lines on success — so a misplaced test directory would
-        # pass this job silently. Count the testcases in the JUnit XML instead.
-        run: |
-          set -e
-          files=$(ls app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null || true)
-          test -n "$files" || { echo "no JUnit result files"; exit 1; }
-          total=0
-          for f in $files; do
-            n=$(grep -o '<testcase ' "$f" | wc -l)
-            bad=$(grep -o '<failure' "$f" | wc -l)
-            echo "$(basename "$f" .xml): $n tests, $bad failures"
-            total=$((total + n))
-          done
-          echo "total: $total"
-          test "$total" -gt 0
 
   openwrt:
     # The OpenWrt package runs nowhere but a router, and nobody working on it
@@ -487,6 +655,8 @@ jobs:
     # uses nothing newer than Node 18, and this is where that stays true.
     name: openwrt (qemu armsr-armv7, ${{ matrix.release }})
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.openwrt == 'true'
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -509,6 +679,39 @@ jobs:
           path: dist/irnetfree_*_all.ipk
           if-no-files-found: error
       - name: Fetch the OpenWrt image
-        run: curl -fsSL -o /tmp/openwrt-kernel.bin "https://downloads.openwrt.org/releases/${{ matrix.release }}/targets/armsr/armv7/openwrt-${{ matrix.release }}-armsr-armv7-generic-initramfs-kernel.bin"
+        # On 2026-12-03 this fetch failed twice: once the host name did not
+        # resolve (curl's exit 6), once the host answered HTTP errors for over
+        # a minute (exit 22). A release waits for this job (D-033), so a blip
+        # at downloads.openwrt.org must not be one: retries over about two
+        # minutes, then OpenWrt's archive host, which serves the same files.
+        run: |
+          f="openwrt-${{ matrix.release }}-armsr-armv7-generic-initramfs-kernel.bin"
+          for host in downloads.openwrt.org archive.openwrt.org; do
+            if curl -fsSL --retry 6 --retry-delay 20 --retry-all-errors -o /tmp/openwrt-kernel.bin "https://$host/releases/${{ matrix.release }}/targets/armsr/armv7/$f"; then
+              echo "fetched $f from $host"
+              exit 0
+            fi
+            echo "::warning::$host did not give $f"
+          done
+          exit 1
       - name: Boot, install, connect, assert
-        run: node openwrt/ci/qemu-smoke.js --kernel /tmp/openwrt-kernel.bin --ipk "$(ls dist/irnetfree_*_all.ipk)"
+        run: |
+          set -o pipefail
+          node openwrt/ci/qemu-smoke.js --kernel /tmp/openwrt-kernel.bin --ipk "$(ls dist/irnetfree_*_all.ipk)" 2>&1 | tee "$RUNNER_TEMP/qemu-smoke.log"
+      - name: Name what failed (public annotations)
+        # The log needs a sign-in to read; annotations do not. The last lines
+        # of the smoke run, in a few annotations, say which check failed.
+        if: failure()
+        run: |
+          python3 - "$RUNNER_TEMP/qemu-smoke.log" <<'EOF'
+          import sys
+          def esc(s):
+              return s.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+          try:
+              lines = open(sys.argv[1], encoding='utf-8', errors='replace').read().splitlines()
+          except OSError:
+              lines = ['(no smoke log: the run failed before it started)']
+          tail = lines[-120:]
+          for i in range(0, len(tail), 30):
+              print(f"::error title=qemu-smoke from line {len(lines) - len(tail) + i + 1}::{esc(chr(10).join(tail[i:i + 30]))[:3800]}")
+          EOF

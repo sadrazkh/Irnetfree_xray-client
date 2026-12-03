@@ -285,38 +285,31 @@ test('tun2socks: a rebuild whose prompt was cancelled keeps the handed-over orig
 
 /* ------------------------------ main.js wiring ------------------------------ */
 
-// main.js requires Electron at load, so the wiring is read as text.
-// A Windows checkout with core.autocrlf hands it back with CRLF.
-const MAIN = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+// main.js requires Electron at load, so the wiring is read as text (tests/hostSource.js:
+// LF, which a Windows checkout with core.autocrlf would not give).
+const { text, sliceBetween } = require('./hostSource');
+const MAIN = text('main');
 
-function body(source, head) {
-  const start = source.indexOf(head);
-  assert.notEqual(start, -1, `${head} is gone`);
-  const end = source.indexOf('\n}\n', start);
-  return source.slice(start, end);
-}
+/** From `head` up to the brace that closes its function (`end`: column 0 in main.js), that brace left out. */
+const body = (file, head, end = '\n}\n') => sliceBetween(file, head, end, { exclusive: true });
 
 test('main.js: a reconnect stops the tunnel with keepDns exactly when the guard is holding DNS', () => {
-  const reapply = body(MAIN, 'async function reapplyConnection(');
+  const reapply = body('main', 'async function reapplyConnection(');
   assert.match(reapply, /\bhold = await leakGuard\.holdForReconnect\(/, 'the hold result is kept');
   assert.match(reapply, /await stopAllTuns\(\{ keepDns: !!\(hold && hold\.held\) \}\);/);
-  const stopAll = body(MAIN, 'async function stopAllTuns(');
+  const stopAll = body('main', 'async function stopAllTuns(');
   assert.match(stopAll, /stopTrackedTunnels\(startedTuns, tun, process\.platform, opts\)/);
   // A server switch under TUN rebuilds the tunnel in doConnect with the guard held too.
-  const connect = body(MAIN, 'async function connectOnce(');   // doConnect became a thin wrapper around connectOnce (the drop budget)
+  const connect = body('main', 'async function connectOnce(');   // doConnect became a thin wrapper around connectOnce (the drop budget)
   assert.match(connect, /await myTun\.stop\(\{ keepDns: !!\(hold && hold\.held\) \}\)/);
   // A disconnect restores: every other stopAllTuns() call passes nothing.
   assert.equal([...MAIN.matchAll(/stopAllTuns\(\{ keepDns/g)].length, 1);
 });
 
 test('service.js mirrors it: the headless reconnect keeps the held DNS on the main service too', () => {
-  const SERVICE = fs.readFileSync(path.join(__dirname, '..', 'src', 'server', 'service.js'), 'utf8').replace(/\r\n/g, '\n');
+  const SERVICE = text('service');
   // service.js's functions sit one level deeper (inside createService)
-  const inner = (head) => {
-    const start = SERVICE.indexOf(head);
-    assert.notEqual(start, -1, `${head} is gone`);
-    return SERVICE.slice(start, SERVICE.indexOf('\n  }\n', start));
-  };
+  const inner = (head) => body('service', head, '\n  }\n');
   const reapply = inner('async function reapplyConnection(');
   assert.match(reapply, /\bhold = await leakGuard\.holdForReconnect\(/, 'the hold result is kept');
   assert.match(reapply, /await stopAllTuns\(\{ keepDns: !!\(hold && hold\.held\) \}\);/);
@@ -324,8 +317,7 @@ test('service.js mirrors it: the headless reconnect keeps the held DNS on the ma
   assert.equal([...SERVICE.matchAll(/stopAllTuns\(\{ keepDns/g)].length, 1, 'a disconnect and a shutdown restore');
   // …and a server switch under TUN (headless macOS), which rebuilds the tunnel inside doConnect with the guard held
   // (to its own end: a block inside it sits at the function's indentation)
-  const from = SERVICE.indexOf('async function connectOnce(');
-  const connect = SERVICE.slice(from, SERVICE.indexOf('\n    return { ok: true, tunError };\n  }', from));
+  const connect = body('service', 'async function connectOnce(', '\n    return { ok: true, tunError };\n  }');
   assert.match(connect, /\bhold = await leakGuard\.holdForReconnect\(/, 'the switch keeps the hold result too');
   assert.match(connect, /if \(process\.platform === 'darwin'\) await myTun\.stop\(\{ keepDns: !!\(hold && hold\.held\) \}\);/);
 });

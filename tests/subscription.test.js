@@ -844,15 +844,11 @@ test('an automatic refresh that fails is handed to onError, not swallowed; one t
 
 test('the desktop and the headless service both say a failed automatic refresh: a log line and the subs-updated event with the error', () => {
   // main.js needs Electron and service.js builds a live service: read as text, the two mirrors compared
-  const R = (...p) => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
-  const wiring = (src) => {
-    const at = src.indexOf('new SubscriptionManager({');
-    assert.notEqual(at, -1);
-    return src.slice(at, src.indexOf('\n  });', at)).split('\n').map(l => l.trim()).join('\n');
-  };
-  const main = wiring(R('src', 'main', 'main.js'));
+  const { sliceBetween } = require('./hostSource');
+  const wiring = (file) => sliceBetween(file, 'new SubscriptionManager({', '\n  });', { exclusive: true }).split('\n').map(l => l.trim()).join('\n');
+  const main = wiring('main');
   assert.match(main, /onError: \(sub, e\) => \{\n\s*send\('log', \{ line: `Subscription "\$\{sub\.name\}" could not be updated automatically: \$\{e\.message\}`, level: 'warn' \}\);\n\s*send\('subs-updated', \{ sub, info: \{ error: e\.message \}, servers: store\.get\('servers', \[\]\), subs: store\.get\('subscriptions', \[\]\) \}\);/);
-  assert.equal(main, wiring(R('src', 'server', 'service.js')), 'service.js mirrors main.js');
+  assert.equal(main, wiring('service'), 'service.js mirrors main.js');
 });
 
 test('a redirect chain is followed, and the body arrives whole', async () => {

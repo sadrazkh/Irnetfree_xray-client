@@ -1155,7 +1155,7 @@ curl -fsSL https://raw.githubusercontent.com/sadrazkh/Irnetfree_xray-client/main
 ```
 این اسکریپت به‌ترتیب:
 1. اگر **Node.js 18+** نبود، یک Node **portable** مناسب معماری‌ات دانلود و کنار برنامه می‌گذارد (بدون دست‌زدن به سیستم).
-2. سورس برنامه را از شاخه‌ی `main` می‌گیرد و در `~/.irnetfree/app` باز می‌کند.
+2. سورسِ **آخرین نسخه‌ی منتشرشده** (release) را می‌گیرد و در `~/.irnetfree/app` باز می‌کند. پیش‌انتشارها (beta) و کارهای در جریانِ شاخه‌ی `main` نصب نمی‌شوند، مگر با `--ref` بخواهی.
 3. **xray-core** را در `bin/` دانلود می‌کند.
 4. یک لانچر آماده در `~/.irnetfree/run.sh` می‌سازد و دستور اجرا + راهنمای فوروارد پورت را چاپ می‌کند.
 
@@ -1168,6 +1168,7 @@ curl -fsSL https://raw.githubusercontent.com/sadrazkh/Irnetfree_xray-client/main
 | `--port <n>` | پورت وب UI (پیش‌فرض `6969`) |
 | `--host <addr>` | آدرس bind (پیش‌فرض `127.0.0.1`؛ برای expose روی شبکه: `0.0.0.0`) |
 | `--dir <path>` | مسیر نصب (پیش‌فرض `~/.irnetfree`) |
+| `--ref <name>` | به‌جای آخرین نسخه، این شاخه یا تگ را نصب کن (مثلاً `--ref main` برای نسخه‌ی در حال توسعه، یا `--ref v1.48.0-beta.1` برای یک پیش‌انتشار) |
 
 نمونه‌ها:
 ```bash
