@@ -1198,9 +1198,14 @@ object Warp {
         return Hop(members, name)
     }
 
-    /** A new chain id, of the app's own form (newId): `chain-<base36 time><4 hex>`. */
-    private fun chainId(now: () -> Long): String =
-        "chain-" + now().toString(36) + hex(ByteArray(2).also { b: ByteArray -> rng.nextBytes(b) })
+    /**
+     * A new chain id: newId itself, `chain-<base36 time><8 hex><counter>`. It
+     * copied newId's old form — 16 random bits a millisecond, no counter — and
+     * kept it after KI-049(h) replaced that form for every other record. [now]
+     * is no longer read (newId takes its own clock); the callers still pass it.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun chainId(now: () -> Long): String = newId("chain")
 
     /* ------------------------------ an account in words ------------------------------ */
 

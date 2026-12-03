@@ -2,7 +2,6 @@ package com.irnetfree.vpn.core
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.SecureRandom
 
 /**
  * Groups (v1.27.0, the desktop's src/main/groups.js): several saved servers
@@ -42,17 +41,16 @@ object Groups {
     const val PROTOCOL = "group"
 
     private val ID = Regex("^grp-[\\w-]+$")
-    private val rng = SecureRandom()
 
     /** [o]'s [key] as trimmed text, "" when absent or a JSON null (Android's org.json hands back "null" for one). */
     private fun str(o: JSONObject, key: String): String = if (o.isNull(key)) "" else o.opt(key).toString().trim()
 
-    /** A new group id: `grp-<base36 time><4 hex>`. */
-    fun newGroupId(now: () -> Long = { System.currentTimeMillis() }): String {
-        val b = ByteArray(2)
-        rng.nextBytes(b)
-        return "grp-" + now().toString(36) + b.joinToString("") { x: Byte -> "%02x".format(x.toInt() and 0xFF) }
-    }
+    /**
+     * A new group id, of the app's own form (newId): `grp-<base36 time><8 hex><counter>`.
+     * It had 16 random bits a millisecond and no counter — the scheme KI-049(h)
+     * replaced for every other record, because ids made in a burst collided.
+     */
+    fun newGroupId(): String = newId("grp")
 
     /** Is this id a group's? */
     fun isGroupId(id: String?): Boolean = id != null && ID.matches(id)
@@ -77,7 +75,9 @@ object Groups {
      * A group with only its own fields, each of its type; an id that is not `grp-…` a new one; not an object → null.
      * Its fallback: a server's id, kept — "" when it is none, a group's, or (with [known], the saved servers' ids)
      * a server that is not there. Without [known] an id is kept as it is: [groupRecord] leaves out one that is gone.
+     * [now] is no longer read — a new id is newId's, which takes its own clock — and stays for the callers that pass it.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun normalizeGroup(g: Any?, now: () -> Long = { System.currentTimeMillis() }, known: Set<String>? = null): GroupConfig? {
         val src: JSONObject = when (g) {
             is GroupConfig -> g.toJson()
@@ -87,7 +87,7 @@ object Groups {
         val st = src.opt("strategy")
         val strategy = if (st is String && st in STRATEGIES) st else DEFAULT_STRATEGY
         val rawId = src.opt("id")
-        val id = if (rawId is String && isGroupId(rawId)) rawId else newGroupId(now)
+        val id = if (rawId is String && isGroupId(rawId)) rawId else newGroupId()
         val list = src.optJSONArray("members")
         val members = ArrayList<GroupMember>()
         if (list != null) for (i in 0 until list.length()) normalizeMember(list.opt(i))?.let { x: GroupMember -> members.add(x) }
