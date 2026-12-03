@@ -138,6 +138,27 @@ test('the main outbound: the catch-all rule, else the one tagged proxy, else the
   assert.equal(J.serversFromXray({ outbounds: [vless('proxy', 'p.example')] })[0].name, 'p.example:443');
 });
 
+/*
+ * The catch-all rule, one case per file: tests/fixtures/json/main-outbound-*.json
+ * (`config`, the `main` tag it must pick, the `address` the server it imports
+ * as dials). Android's JsonImportTest reads the same files: its rule took
+ * eight matchers of these fourteen, called a `network: "tcp,udp"` rule a
+ * catch-all whatever else it named, and counted `port: 0-65535` as a matcher —
+ * the same config imported as another server on the phone (KI-075).
+ */
+test('the main outbound by the same catch-all rule on both sides: the shared main-outbound fixtures', () => {
+  const files = fs.readdirSync(path.join(__dirname, 'fixtures/json')).filter((f) => /^main-outbound-.*\.json$/.test(f)).sort();
+  assert.ok(files.length >= 4, 'the shared fixtures: ' + files.join(', '));
+  for (const f of files) {
+    const fx = JSON.parse(fixture(f));
+    assert.equal(typeof fx.main, 'string', f + ': main is one tag');
+    assert.equal(J.mainOutboundTag(fx.config), fx.main, f + ': ' + fx.about);
+    const r = J.importJson(JSON.stringify(fx.config));
+    assert.deepEqual(r.errors, [], f);
+    assert.deepEqual(r.servers.map((s) => s.address), [fx.address], f);
+  }
+});
+
 test('helperClosure follows dialerProxy and proxySettings.tag recursively, each helper once, never the main outbound itself', () => {
   const cfg = { outbounds: [
     { tag: 'proxy', protocol: 'vless', settings: {}, streamSettings: { sockopt: { dialerProxy: 'a' } } },

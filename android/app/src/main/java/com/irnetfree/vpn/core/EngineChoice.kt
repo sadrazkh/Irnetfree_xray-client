@@ -1,5 +1,7 @@
 package com.irnetfree.vpn.core
 
+import org.json.JSONObject
+
 /**
  * Port of src/main/engineChoice.js — which core runs a connection plan.
  *
@@ -15,11 +17,19 @@ package com.irnetfree.vpn.core
  *  - TUIC and AnyTLS are the other way round: sing-box or nothing
  *    ([isSingboxOnly]) — a single such server always runs on it, and one
  *    anywhere else is refused by the config path ([singboxOnlyInside]).
- *  - a server that names no core of its own and carries what only Xray-PattN
- *    runs — dialMode's OOB bytes, the `merge` mask ([needsPattn]) — runs on
- *    PattN, alone or anywhere in a plan (after the rules above: a group, MASQUE,
- *    TUIC / AnyTLS keep theirs). The desktop decides it at connect time
- *    (xrayManager.validateWithFallback), the phone here.
+ *  - a plan the rules above put on an Xray-format core moves to PattN when
+ *    one of its servers carries what only Xray-PattN runs — dialMode's OOB
+ *    bytes, the `merge` mask ([needsPattn]) — or what the official core
+ *    refuses at load, a plaintext VLESS / Trojan to a public address
+ *    ([needsPlaintextCore]): whatever core the record names, as the desktop
+ *    does. The desktop decides both at connect time, from the built config
+ *    (xrayManager.validateWithFallback: pattnOobNeeds first, then the
+ *    official core's own refusal, PLAINTEXT_REJECT); the phone decides here,
+ *    from the records, because the in-process core's refusal comes too late
+ *    to retry on another (tests/fixtures/engine/cases.json says which cases
+ *    the two decide at different moments).
+ *  - a literal "proxy" target (Android's own: a rule or a default that names
+ *    no server) is the first server, as ConfigBuilder builds it.
  *
  * This is the app's decision, not the device's: whether the chosen core is
  * actually bundled for this ABI is a separate question, asked at connect time
@@ -54,10 +64,24 @@ object EngineChoice {
         for (tg in targets) {
             if (tg.isNullOrEmpty() || tg == "direct" || tg == "block") continue
             if (tg.startsWith("chain:")) { chainsById[tg.substring(6)]?.let { out.addAll(it) }; continue }
+            // A literal "proxy" is the first server with an outbound — the one
+            // ConfigBuilder dials for it (Registry.proxyFallback); none: nothing,
+            // as the builder then sends it direct. Skipping it here put a TUIC
+            // server or a PattN one behind "proxy" past the checks that read this
+            // list (owner's decision OQ-29, 2026-12-03: "proxy" stays, and means
+            // the same everywhere).
+            if (tg == PROXY_TARGET) { firstServer(serversById)?.let { out.add(it) }; continue }
             serversById[tg]?.let { out.add(it) }
         }
         return out
     }
+
+    /** Android's literal target "proxy": the first server (ConfigBuilder.Registry.proxyFallback). */
+    private const val PROXY_TARGET = "proxy"
+
+    /** What a "proxy" target dials: the first server that has an outbound, as ConfigBuilder picks it. */
+    private fun firstServer(serversById: Map<String, ServerConfig>): ServerConfig? =
+        serversById.values.firstOrNull { s: ServerConfig -> s.outbound.length() > 0 }
 
     /**
      * A Hysteria2 server that asked for "allow insecure" and names no certificate
@@ -151,34 +175,195 @@ object EngineChoice {
     const val ENGINE = "engine"
 
     /**
-     * What only Xray-PattN 26.10.27 and newer runs, by the server's outbound
-     * (the desktop's xrayManager.pattnOobNeeds, at connect time there): a
+     * Every outbound [server] brings into an Xray config: its own and, for a
+     * JSON server, the helpers it dials through (ConfigBuilder.withHelpers) —
+     * the desktop's checks read every outbound of the built config.
+     */
+    private fun outboundsOf(server: ServerConfig): List<JSONObject> =
+        if (server.isJson) listOf(server.outbound) + server.extraOutbounds else listOf(server.outbound)
+
+    /**
+     * What only Xray-PattN 26.10.27 and newer runs, in any outbound the server
+     * brings — a JSON server's helpers too (the desktop's
+     * xrayManager.pattnOobNeeds, at connect time there): a non-empty
      * `streamSettings.sockopt.dialMode` (its OOB bytes, "oob.0" — the official
      * core has no such key and dials without it, an older PattN refuses it at
      * dial time) or a finalmask with the fork's `merge` TCP mask. The bundled
      * PattN (26.11.1) runs both.
      */
-    fun needsPattn(server: ServerConfig?): Boolean {
-        val st = server?.outbound?.optJSONObject("streamSettings") ?: return false
-        if (st.optJSONObject("sockopt")?.optString("dialMode", "").orEmpty().isNotBlank()) return true
+    fun needsPattn(server: ServerConfig?): Boolean =
+        server != null && outboundsOf(server).any { o: JSONObject -> carriesPattnDial(o) }
+
+    private fun carriesPattnDial(o: JSONObject): Boolean {
+        val st = o.optJSONObject("streamSettings") ?: return false
+        // a string, as pattnOobNeeds asks: `typeof dialMode === 'string'`
+        val mode = st.optJSONObject("sockopt")?.opt("dialMode")
+        if (mode is String && mode.isNotBlank()) return true
         val tcp = st.optJSONObject("finalmask")?.optJSONArray("tcp") ?: return false
         return (0 until tcp.length()).any { i: Int -> tcp.optJSONObject(i)?.optString("type") == "merge" }
     }
 
-    /** The core for this plan. `defaultEngine` is the app-wide setting. */
+    /**
+     * A plaintext VLESS or Trojan outbound the official core refuses at load,
+     * in any outbound the server brings (a JSON server's helpers too). The
+     * desktop finds out by asking that core and, on its "… without TLS …
+     * prohibited …" (xrayManager.PLAINTEXT_REJECT), runs the config on PattN
+     * — the fork's one change is that it does not refuse it. The phone's
+     * in-process core cannot be asked first, so this is upstream's rule itself
+     * (infra/conf/xray.go validateOutboundTransportSecurity, read at v26.11.9,
+     * the bundled libv2ray's version), and nothing wider:
+     *  - VLESS or Trojan only;
+     *  - no transport security: `streamSettings.security` is neither tls nor
+     *    reality (none, empty or absent);
+     *  - a VLESS with its own encryption (anything but "" / "none") is not
+     *    plaintext — Trojan has none to offer;
+     *  - and the address is public ([needsTransportSecurity]). The address is
+     *    the outbound's own (`settings.address`, else the first vnext /
+     *    servers entry), the one the core reads; an outbound naming none is
+     *    refused by the core for that before this rule, so it is not counted.
+     */
+    fun needsPlaintextCore(server: ServerConfig?): Boolean =
+        server != null && outboundsOf(server).any { o: JSONObject -> plaintextToPublic(o) }
+
+    private fun plaintextToPublic(o: JSONObject): Boolean {
+        val proto = o.optString("protocol").lowercase()
+        if (proto != "vless" && proto != "trojan") return false
+        val security = o.optJSONObject("streamSettings")?.optString("security").orEmpty().lowercase()
+        if (security == "tls" || security == "reality") return false
+        val settings = o.optJSONObject("settings") ?: return false
+        // the flat form (settings.address) wins, as the core's Build() reads it; else the first vnext / servers entry
+        val flat = settings.optString("address").isNotEmpty()
+        val entry: JSONObject? = if (flat) settings else settings.optJSONArray(if (proto == "vless") "vnext" else "servers")?.optJSONObject(0)
+        if (entry == null) return false
+        if (proto == "vless") {
+            val enc = if (flat) settings.optString("encryption") else entry.optJSONArray("users")?.optJSONObject(0)?.optString("encryption").orEmpty()
+            if (enc.isNotEmpty() && enc != "none") return false
+        }
+        val address = entry.optString("address").trim()
+        return address.isNotEmpty() && needsTransportSecurity(address)
+    }
+
+    /**
+     * Upstream's requiresTransportSecurity: an IP that is not private,
+     * loopback or link-local (Go's net.IP rules: 10/8, 172.16/12,
+     * 192.168/16, fc00::/7; 127/8, ::1; 169.254/16, fe80::/10 — CGNAT
+     * 100.64/10 is public to it), or a name that is none of the private ones
+     * (geodata's private-domain list: these suffixes, and any single label).
+     */
+    fun needsTransportSecurity(address: String): Boolean {
+        val a = address.trim().removePrefix("[").removeSuffix("]")
+        val v4 = v4Octets(a)
+        if (v4 != null) return !privateV4(v4)
+        val v6 = v6Groups(a)
+        if (v6 != null) {
+            // an IPv4-mapped address (::ffff:a.b.c.d) is judged as that IPv4, as Go's To4 does
+            if ((0 until 5).all { i: Int -> v6[i] == 0 } && v6[5] == 0xffff) {
+                return !privateV4(intArrayOf(v6[6] shr 8, v6[6] and 0xff, v6[7] shr 8, v6[7] and 0xff))
+            }
+            val loopback = (0 until 7).all { i: Int -> v6[i] == 0 } && v6[7] == 1
+            return !(loopback || (v6[0] and 0xfe00) == 0xfc00 || (v6[0] and 0xffc0) == 0xfe80)
+        }
+        val name = a.lowercase().removeSuffix(".")
+        if (SINGLE_LABEL.matches(name)) return false
+        return PRIVATE_SUFFIXES.none { suffix: String -> name == suffix || name.endsWith(".$suffix") }
+    }
+
+    /** Xray's private domains (common/geodata privateDomainMatcher, v26.11.9), each matching itself and every name under it. */
+    private val PRIVATE_SUFFIXES = listOf("lan", "localdomain", "example", "invalid", "localhost", "test", "local", "home.arpa", "internal")
+    /** …and its dotless names (`regexp:^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`). */
+    private val SINGLE_LABEL = Regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
+    private val HEX_GROUP = Regex("^[0-9a-fA-F]{1,4}$")
+
+    private fun privateV4(p: IntArray): Boolean {
+        val a = p[0]; val b = p[1]
+        return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || a == 127 || (a == 169 && b == 254)
+    }
+
+    /** The four octets of a dotted IPv4 literal as Go parses one (no leading zeros), else null. */
+    private fun v4Octets(s: String): IntArray? {
+        val parts = s.split(".")
+        if (parts.size != 4) return null
+        val out = IntArray(4)
+        for (i in 0 until 4) {
+            val p = parts[i]
+            if (p.isEmpty() || p.length > 3 || !p.all { c: Char -> c in '0'..'9' }) return null
+            if (p.length > 1 && p[0] == '0') return null
+            val n = p.toInt()
+            if (n > 255) return null
+            out[i] = n
+        }
+        return out
+    }
+
+    /** The eight 16-bit groups of an IPv6 literal (a dotted IPv4 tail counts as two), else null. */
+    private fun v6Groups(s: String): IntArray? {
+        if (!s.contains(':')) return null
+        val halves = s.split("::")
+        if (halves.size > 2) return null
+        fun groups(part: String, lastHalf: Boolean): List<Int>? {
+            if (part.isEmpty()) return emptyList()
+            val items = part.split(":")
+            val out = ArrayList<Int>()
+            for (i in items.indices) {
+                val item = items[i]
+                if (lastHalf && i == items.size - 1 && item.contains('.')) {
+                    val v4 = v4Octets(item) ?: return null
+                    out.add((v4[0] shl 8) or v4[1]); out.add((v4[2] shl 8) or v4[3])
+                } else {
+                    if (!HEX_GROUP.matches(item)) return null
+                    out.add(item.toInt(16))
+                }
+            }
+            return out
+        }
+        val head = groups(halves[0], halves.size == 1) ?: return null
+        if (halves.size == 1) return if (head.size == 8) head.toIntArray() else null
+        val tail = groups(halves[1], true) ?: return null
+        val zeros = 8 - head.size - tail.size
+        if (zeros < 1) return null
+        return (head + List(zeros) { 0 } + tail).toIntArray()
+    }
+
+    /**
+     * The core for this plan. `defaultEngine` is the app-wide setting.
+     *
+     * sing-box keeps what it is given (a record that names it, a Hysteria2
+     * that needs it): the desktop's PattN moves only ever leave an Xray-format
+     * core. Everything else that lands on an Xray-format core goes to PattN
+     * when a server in it needs PattN ([needsPattn]) or is refused by the
+     * official core ([needsPlaintextCore]) — whatever core its record names
+     * ("Xray-PattN runs them, whatever core was asked", xrayManager.js).
+     */
     fun chooseEngine(plan: ConnectionPlan?, defaultEngine: String = XRAY): String {
         val def = if (defaultEngine == PATTN) PATTN else XRAY
         // a group (Groups.kt) runs on an Xray core whatever its members ask: sing-box has no balancer
         val single: ServerConfig? = (plan as? ConnectionPlan.Single)?.server?.takeIf { s: ServerConfig -> !Groups.isGroupRecord(s) }
-        if (single != null && isMasque(single)) return if (single.engine == PATTN) PATTN else def
-        if (single != null && isSingboxOnly(single)) return SINGBOX
-        // a server that names no core of its own and carries the fork's dialMode / merge mask: on PattN
-        if (single != null) return single.engine?.takeIf { it.isNotBlank() }
-            ?: if (needsPattn(single)) PATTN else if (needsInsecureCore(single)) SINGBOX else def
-        // …and so does any plan with one such server in it (a chain, a group's member, a pool, a profile)
+        val chosen: String = if (single == null) {
+            if (planServers(plan).any { s: ServerConfig -> s.engine == PATTN }) PATTN else def
+        } else if (isMasque(single)) {
+            if (single.engine == PATTN) PATTN else def
+        } else if (isSingboxOnly(single)) {
+            SINGBOX
+        } else {
+            // a Hysteria2 that needs sing-box keeps it, as on the desktop (its
+            // chooseEngine decides it before any PattN move is looked at)
+            single.engine?.takeIf { e: String -> e.isNotBlank() } ?: if (needsInsecureCore(single)) SINGBOX else def
+        }
+        if (chosen == SINGBOX || chosen == PATTN) return chosen
+        val servers: List<ServerConfig> = if (single != null) listOf(single) else configServers(plan)
+        return if (servers.any { s: ServerConfig -> needsPattn(s) || needsPlaintextCore(s) }) PATTN else chosen
+    }
+
+    /**
+     * The servers whose outbounds a plan's config carries, for the checks the
+     * desktop runs on the config itself: [planServers], and a pool's primary
+     * exit beside its entries (the standard ports' target, built into the same
+     * config — the desktop's planServers leaves it out, its config does not).
+     */
+    private fun configServers(plan: ConnectionPlan?): List<ServerConfig> {
         val servers = planServers(plan)
-        val pattn = servers.any { s: ServerConfig -> s.engine == PATTN || (s.engine.isNullOrBlank() && needsPattn(s)) }
-        return if (pattn) PATTN else def
+        if (plan !is ConnectionPlan.Pool) return servers
+        return servers + targetsServers(listOf(plan.primary), plan.serversById, plan.chainsById).flatMap { s: ServerConfig -> Groups.serversOf(s) }
     }
 
     /** Throwaway latency tests use an Xray-format core (buildTestConfig is Xray JSON). */

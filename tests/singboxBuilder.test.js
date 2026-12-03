@@ -16,6 +16,36 @@ test('a plain IP stays udp; the legacy dns list still works; nothing → 1.1.1.1
   assert.equal(buildSingboxConfig(VLESS_WS_TLS, {}).dns.servers[0].server, '1.1.1.1');
 });
 
+/*
+ * Shared fixtures (tests/fixtures/singbox/*.json, read by Android's
+ * SingboxConfigTest.kt too): a record and its settings, and what this builder
+ * makes of them — the dns block, the outbound's transport (null: none) and a
+ * few outbound keys (null: not written). Made from this builder's own output;
+ * a change here that moves one fails both sides until the files say so.
+ */
+test('shared fixtures: the dns block, the transport and the outbound keys the desktop writes — the phone is held to the same files', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = path.join(__dirname, 'fixtures', 'singbox');
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+  assert.ok(files.length >= 5, 'the fixtures are there');
+  for (const file of files) {
+    const f = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    assert.equal(f.name + '.json', file, 'a fixture is named after its file');
+    const c = buildSingboxConfig(JSON.parse(JSON.stringify(f.server)), f.settings);
+    const ob = c.outbounds[0];
+    assert.deepEqual(c.dns, f.expect.dns, `${file}: dns`);
+    assert.deepEqual(ob.transport === undefined ? null : ob.transport, f.expect.transport, `${file}: transport`);
+    for (const [k, v] of Object.entries(f.expect.outbound || {})) {
+      assert.deepEqual(ob[k] === undefined ? null : ob[k], v, `${file}: outbound.${k}`);
+    }
+    // placeholders only (a public repository): example names and the documentation ranges, or the app's default resolvers
+    const text = JSON.stringify(f);
+    for (const host of text.match(/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org)\b/gi) || []) assert.match(host, /(^|\.)example\.(com|net|org)$/i, `${file}: ${host}`);
+    for (const ip of text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) || []) assert.match(ip, /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|1\.1\.1\.1$|8\.8\.8\.8$)/, `${file}: ${ip}`);
+  }
+});
+
 /* ---------------- newer link features in sing-box's terms (each config passed `sing-box check`, 1.13.14) ---------------- */
 
 const { parseLink } = require('../src/main/parser');

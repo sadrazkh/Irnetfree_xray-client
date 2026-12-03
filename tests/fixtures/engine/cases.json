@@ -1,0 +1,167 @@
+{
+  "about": "Which core runs a plan (fixture F3). Read by tests/engineChoice.test.js (the desktop's engineChoice.chooseEngine) and android EngineChoiceTest.kt (EngineChoice.chooseEngine). `cases`: both sides choose `expect`. `decidedAtValidation`: the desktop's chooseEngine says `desktopChooses` and its connect moves the config to Xray-PattN when it validates it (xrayManager.validateWithFallback: pattnOobNeeds on the built config, or the official core's own refusal, PLAINTEXT_REJECT); the phone decides the same move up front, from the records, and chooses `android`. Plans name servers by id: single {server}, chain {chain}, pool {entries (targets), primary}, advanced {rules (targets), def}. Whether the chosen core is bundled on the device is not decided here.",
+  "servers": {
+    "a": {
+      "id": "a", "name": "a", "protocol": "vless", "address": "a.example.com", "port": 443,
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "a.example.com", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "ws", "security": "tls", "tlsSettings": { "serverName": "a.example.com" }, "wsSettings": { "path": "/" } } }
+    },
+    "b": {
+      "id": "b", "name": "b", "protocol": "trojan", "address": "b.example.com", "port": 443,
+      "outbound": { "protocol": "trojan",
+        "settings": { "servers": [{ "address": "b.example.com", "port": 443, "password": "pw" }] },
+        "streamSettings": { "network": "tcp", "security": "tls", "tlsSettings": { "serverName": "b.example.com" } } }
+    },
+    "p": {
+      "id": "p", "name": "p", "protocol": "vless", "address": "p.example.com", "port": 443, "engine": "xray-pattn",
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "p.example.com", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "tcp", "security": "tls", "tlsSettings": { "serverName": "p.example.com" } } }
+    },
+    "sb": {
+      "id": "sb", "name": "sb", "protocol": "vless", "address": "s.example.com", "port": 443, "engine": "sing-box",
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "s.example.com", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "tcp", "security": "tls", "tlsSettings": { "serverName": "s.example.com" } } }
+    },
+    "x": {
+      "id": "x", "name": "x", "protocol": "vless", "address": "x.example.com", "port": 443, "engine": "xray",
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "x.example.com", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "tcp", "security": "tls", "tlsSettings": { "serverName": "x.example.com" } } }
+    },
+    "m": {
+      "id": "m", "name": "m", "protocol": "masque", "address": "m.example.com", "port": 443,
+      "outbound": { "protocol": "masque", "settings": { "address": "m.example.com", "port": 443 } }
+    },
+    "mp": {
+      "id": "mp", "name": "mp", "protocol": "masque", "address": "m.example.com", "port": 443, "engine": "xray-pattn",
+      "outbound": { "protocol": "masque", "settings": { "address": "m.example.com", "port": 443 } }
+    },
+    "t": {
+      "id": "t", "name": "t", "protocol": "tuic", "address": "q.example.com", "port": 443, "engine": "xray-pattn",
+      "outbound": { "protocol": "tuic",
+        "settings": { "servers": [{ "address": "q.example.com", "port": 443, "uuid": "00000000-0000-4000-8000-0000000000f3", "password": "pw" }] },
+        "streamSettings": { "network": "udp", "security": "tls", "tlsSettings": { "serverName": "q.example.com" } } }
+    },
+    "hy": {
+      "id": "hy", "name": "hy", "protocol": "hysteria2", "address": "h.example.com", "port": 443,
+      "outbound": { "protocol": "hysteria", "settings": { "version": 2, "address": "h.example.com", "port": 443 },
+        "streamSettings": { "network": "hysteria", "security": "tls", "tlsSettings": { "serverName": "h.example.com", "allowInsecure": true }, "hysteriaSettings": { "version": 2, "auth": "pw" } } }
+    },
+    "hyp": {
+      "id": "hyp", "name": "hyp", "protocol": "hysteria2", "address": "h.example.com", "port": 443, "engine": "xray-pattn",
+      "outbound": { "protocol": "hysteria", "settings": { "version": 2, "address": "h.example.com", "port": 443 },
+        "streamSettings": { "network": "hysteria", "security": "tls", "tlsSettings": { "serverName": "h.example.com", "allowInsecure": true }, "hysteriaSettings": { "version": 2, "auth": "pw" } } }
+    },
+    "lan": {
+      "id": "lan", "name": "lan", "protocol": "vless", "address": "192.168.1.10", "port": 8080,
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "192.168.1.10", "port": 8080, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "tcp", "security": "none" } }
+    },
+    "loc": {
+      "id": "loc", "name": "loc", "protocol": "trojan", "address": "vpn.lan", "port": 8080,
+      "outbound": { "protocol": "trojan",
+        "settings": { "servers": [{ "address": "vpn.lan", "port": 8080, "password": "pw" }] },
+        "streamSettings": { "network": "tcp", "security": "none" } }
+    },
+    "enc": {
+      "id": "enc", "name": "enc", "protocol": "vless", "address": "203.0.113.11", "port": 443,
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "203.0.113.11", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "mlkem768x25519plus.native.0rtt.placeholder" }] }] },
+        "streamSettings": { "network": "tcp", "security": "none" } }
+    },
+    "oobsb": {
+      "id": "oobsb", "name": "oobsb", "protocol": "vless", "address": "o.example.com", "port": 443, "engine": "sing-box",
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "o.example.com", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "tcp", "security": "tls", "tlsSettings": { "serverName": "o.example.com" }, "sockopt": { "dialMode": "oob.0" } } }
+    },
+    "pub": {
+      "id": "pub", "name": "pub", "protocol": "vless", "address": "203.0.113.10", "port": 8080,
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "203.0.113.10", "port": 8080, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "tcp", "security": "none" } }
+    },
+    "pubt": {
+      "id": "pubt", "name": "pubt", "protocol": "trojan", "address": "t.example.com", "port": 8080,
+      "outbound": { "protocol": "trojan",
+        "settings": { "servers": [{ "address": "t.example.com", "port": 8080, "password": "pw" }] },
+        "streamSettings": { "network": "ws", "wsSettings": { "path": "/" } } }
+    },
+    "oob": {
+      "id": "oob", "name": "oob", "protocol": "vless", "address": "o.example.com", "port": 443,
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "o.example.com", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "tcp", "security": "tls", "tlsSettings": { "serverName": "o.example.com" }, "sockopt": { "dialMode": "oob.0" } } }
+    },
+    "oobx": {
+      "id": "oobx", "name": "oobx", "protocol": "vless", "address": "o.example.com", "port": 443, "engine": "xray",
+      "outbound": { "protocol": "vless",
+        "settings": { "vnext": [{ "address": "o.example.com", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "tcp", "security": "tls", "tlsSettings": { "serverName": "o.example.com" }, "sockopt": { "dialMode": "oob.0" } } }
+    },
+    "jmerge": {
+      "id": "jmerge", "name": "jmerge", "protocol": "vless", "address": "j.example.com", "port": 443, "source": "json",
+      "outbound": { "tag": "proxy", "protocol": "vless",
+        "settings": { "vnext": [{ "address": "j.example.com", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+        "streamSettings": { "network": "tcp", "security": "tls", "tlsSettings": { "serverName": "j.example.com" }, "sockopt": { "dialerProxy": "frag" } } },
+      "json": { "outbounds": [
+        { "tag": "proxy", "protocol": "vless",
+          "settings": { "vnext": [{ "address": "j.example.com", "port": 443, "users": [{ "id": "00000000-0000-4000-8000-0000000000f3", "encryption": "none" }] }] },
+          "streamSettings": { "network": "tcp", "security": "tls", "tlsSettings": { "serverName": "j.example.com" }, "sockopt": { "dialerProxy": "frag" } } },
+        { "tag": "frag", "protocol": "freedom", "settings": {}, "streamSettings": { "finalmask": { "tcp": [{ "type": "merge" }] } } }
+      ] },
+      "extraOutbounds": [
+        { "tag": "frag", "protocol": "freedom", "settings": {}, "streamSettings": { "finalmask": { "tcp": [{ "type": "merge" }] } } }
+      ]
+    }
+  },
+  "chains": { "c1": ["a", "p"], "c2": ["a", "b"] },
+  "cases": [
+    { "name": "a single server, no core of its own: the default", "plan": { "mode": "single", "server": "a" }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "…and with PattN as the default", "plan": { "mode": "single", "server": "a" }, "defaultEngine": "xray-pattn", "expect": "xray-pattn" },
+    { "name": "a record that names PattN", "plan": { "mode": "single", "server": "p" }, "defaultEngine": "xray", "expect": "xray-pattn" },
+    { "name": "a record that names sing-box beats the default", "plan": { "mode": "single", "server": "sb" }, "defaultEngine": "xray-pattn", "expect": "sing-box" },
+    { "name": "a record that names the official core beats the default", "plan": { "mode": "single", "server": "x" }, "defaultEngine": "xray-pattn", "expect": "xray" },
+    { "name": "a chain: the default", "plan": { "mode": "chain", "chain": ["a", "b"] }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "a chain with a hop that asks for PattN", "plan": { "mode": "chain", "chain": ["a", "p"] }, "defaultEngine": "xray", "expect": "xray-pattn" },
+    { "name": "a chain never runs on sing-box", "plan": { "mode": "chain", "chain": ["a", "sb"] }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "a chain with PattN as the default", "plan": { "mode": "chain", "chain": ["a", "b"] }, "defaultEngine": "xray-pattn", "expect": "xray-pattn" },
+    { "name": "a pool looks through its entries and chains", "plan": { "mode": "pool", "entries": ["a", "chain:c2"], "primary": "a" }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "a pool entry's chain with a PattN hop", "plan": { "mode": "pool", "entries": ["chain:c1"], "primary": "chain:c1" }, "defaultEngine": "xray", "expect": "xray-pattn" },
+    { "name": "a routing profile's default asks for PattN", "plan": { "mode": "advanced", "rules": ["direct", "a"], "def": "p" }, "defaultEngine": "xray", "expect": "xray-pattn" },
+    { "name": "a routing profile with no server at all", "plan": { "mode": "advanced", "rules": ["block"], "def": "direct" }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "MASQUE: an Xray core, never sing-box", "plan": { "mode": "single", "server": "m" }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "MASQUE with PattN as the default", "plan": { "mode": "single", "server": "m" }, "defaultEngine": "xray-pattn", "expect": "xray-pattn" },
+    { "name": "MASQUE whose record names PattN", "plan": { "mode": "single", "server": "mp" }, "defaultEngine": "xray", "expect": "xray-pattn" },
+    { "name": "TUIC: sing-box, whatever its record names", "plan": { "mode": "single", "server": "t" }, "defaultEngine": "xray-pattn", "expect": "sing-box" },
+    { "name": "a Hysteria2 that asked for insecure, no pin: sing-box", "plan": { "mode": "single", "server": "hy" }, "defaultEngine": "xray", "expect": "sing-box" },
+    { "name": "…unless its record names a core", "plan": { "mode": "single", "server": "hyp" }, "defaultEngine": "xray", "expect": "xray-pattn" },
+    { "name": "plaintext VLESS to a private address: the official core takes it", "plan": { "mode": "single", "server": "lan" }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "plaintext Trojan to a private name (.lan): the official core takes it", "plan": { "mode": "single", "server": "loc" }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "VLESS with its own encryption is not plaintext", "plan": { "mode": "single", "server": "enc" }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "a chain with a plaintext hop to a private address", "plan": { "mode": "chain", "chain": ["a", "lan"] }, "defaultEngine": "xray", "expect": "xray" },
+    { "name": "dialMode on a record that names sing-box: sing-box (the PattN move only leaves an Xray-format core)", "plan": { "mode": "single", "server": "oobsb" }, "defaultEngine": "xray", "expect": "sing-box" }
+  ],
+  "decidedAtValidation": [
+    { "name": "plaintext VLESS to a public address", "plan": { "mode": "single", "server": "pub" }, "defaultEngine": "xray", "android": "xray-pattn", "desktopChooses": "xray",
+      "desktopMoves": "plaintext", "coreSays": "vless without TLS or other encryption is prohibited unless the server address is a private IP or domain" },
+    { "name": "plaintext Trojan to a public name", "plan": { "mode": "single", "server": "pubt" }, "defaultEngine": "xray", "android": "xray-pattn", "desktopChooses": "xray",
+      "desktopMoves": "plaintext", "coreSays": "trojan without TLS is prohibited unless the server address is a private IP or domain" },
+    { "name": "a chain with one plaintext hop to a public address", "plan": { "mode": "chain", "chain": ["a", "pub"] }, "defaultEngine": "xray", "android": "xray-pattn", "desktopChooses": "xray",
+      "desktopMoves": "plaintext", "coreSays": "vless without TLS or other encryption is prohibited unless the server address is a private IP or domain" },
+    { "name": "dialMode, no core of its own", "plan": { "mode": "single", "server": "oob" }, "defaultEngine": "xray", "android": "xray-pattn", "desktopChooses": "xray",
+      "desktopMoves": "pattnOobNeeds", "needs": ["dialMode"] },
+    { "name": "dialMode on a record that names the official core: PattN all the same", "plan": { "mode": "single", "server": "oobx" }, "defaultEngine": "xray", "android": "xray-pattn", "desktopChooses": "xray",
+      "desktopMoves": "pattnOobNeeds", "needs": ["dialMode"] },
+    { "name": "dialMode on a chain hop that names sing-box (a chain is an Xray config)", "plan": { "mode": "chain", "chain": ["a", "oobsb"] }, "defaultEngine": "xray", "android": "xray-pattn", "desktopChooses": "xray",
+      "desktopMoves": "pattnOobNeeds", "needs": ["dialMode"] },
+    { "name": "a JSON server whose helper carries the merge mask", "plan": { "mode": "single", "server": "jmerge" }, "defaultEngine": "xray", "android": "xray-pattn", "desktopChooses": "xray",
+      "desktopMoves": "pattnOobNeeds", "needs": ["merge"] },
+    { "name": "a routing profile's rule to a dialMode server", "plan": { "mode": "advanced", "rules": ["oob"], "def": "a" }, "defaultEngine": "xray", "android": "xray-pattn", "desktopChooses": "xray",
+      "desktopMoves": "pattnOobNeeds", "needs": ["dialMode"] }
+  ]
+}

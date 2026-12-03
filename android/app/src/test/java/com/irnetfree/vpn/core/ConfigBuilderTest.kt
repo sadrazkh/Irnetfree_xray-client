@@ -210,6 +210,52 @@ class ConfigBuilderTest {
             .getJSONObject("routing").getString("domainStrategy"))
     }
 
+    @Test fun pool_aCorporateWireGuardEntryBringsNoResolver() {
+        // tests/configBuilder.test.js "pool: a corporate WireGuard entry brings no resolver": the pool's
+        // one DNS serves every entry, so the company's resolver would be every name's fallback
+        val plan = ConnectionPlan.Pool(listOf(PoolEntry("e1", "E", "wgcorp", 60001, 0, true)), "wgcorp", mapOf("a" to a, "wgcorp" to corpWg), emptyMap())
+        val c = ConfigBuilder.build(plan, settings { it.copy(dnsRemote = listOf("https://1.1.1.1/dns-query")) }, geoAssets = true)
+        val servers = c.getJSONObject("dns").getJSONArray("servers")
+        assertEquals(listOf("https://1.1.1.1/dns-query"), (0 until servers.length()).map { i: Int -> servers.get(i).toString() })
+        assertFalse(c.getJSONObject("routing").getJSONArray("rules").toString().contains("192.168.160.1"))
+        // the same WireGuard as an advanced rule's target still brings it, through its own outbound
+        val adv = ConfigBuilder.build(advanced(listOf(RouteRule("ip", "10.0.0.0/8", "wgcorp")), "a"), settings(), geoAssets = true)
+        assertTrue(adv.getJSONObject("dns").getJSONArray("servers").toString().contains("192.168.160.1"))
+    }
+
+    /** A routing profile whose targets may ride on [base] (ConnectionPlan.Advanced's via fields). */
+    private fun viaPlan(rules: List<RouteRule>, def: String, defVia: String = RoutingProfiles.VIA_INHERIT, base: String? = null) =
+        ConnectionPlan.Advanced(rules, def, mapOf("a" to a, "wgcorp" to corpWg), emptyMap(), defVia = defVia, base = base)
+    private fun dialerOf(c: JSONObject, tag: String): String =
+        tagged(c, tag).optJSONObject("streamSettings")?.optJSONObject("sockopt")?.optString("dialerProxy").orEmpty()
+    private fun corpResolverRule(c: JSONObject): JSONObject? =
+        rules(c).firstOrNull { r: JSONObject -> r.has("inboundTag") && ips(r).contains("192.168.160.1") }
+
+    @Test fun via_aCorporateWireGuardThroughABaseCarriesItsResolverThroughThatOutbound() {
+        // tests/configBuilder.test.js "via: a corporate WireGuard through a base carries its resolver through that outbound"
+        val c = ConfigBuilder.build(viaPlan(listOf(RouteRule("ip", "192.168.0.0/16", "wgcorp")), "a", defVia = RoutingProfiles.VIA_NONE, base = "a"),
+            settings { it.copy(dnsRemote = listOf("https://1.1.1.1/dns-query"), dnsDirect = emptyList()) }, geoAssets = true)
+        assertEquals("base-a", dialerOf(c, "out-wgcorp@a"))
+        val corp = corpResolverRule(c) ?: throw AssertionError("the corporate resolver is not routed")
+        assertEquals("out-wgcorp@a", corp.getString("outboundTag"))
+    }
+
+    @Test fun via_theWireGuardThroughABaseBeatsItsOwnDirectDialForItsResolver() {
+        // one WireGuard a target twice — dialled by itself for one rule, through the base for another:
+        // its resolver is asked through the base, the path the base exists for (configBuilder.js
+        // targetResolversFor: a tag with `@` counts as a chain's). It used to keep the direct dial.
+        val s = settings { it.copy(dnsRemote = listOf("https://1.1.1.1/dns-query"), dnsDirect = emptyList()) }
+        val c = ConfigBuilder.build(viaPlan(listOf(RouteRule("ip", "10.0.0.0/8", "wgcorp"), RouteRule("ip", "192.168.0.0/16", "wgcorp", via = "a")), "a"), s, geoAssets = true)
+        assertTrue(outs(c).any { o: JSONObject -> o.optString("tag") == "out-wgcorp" })
+        assertEquals("base-a", dialerOf(c, "out-wgcorp@a"))
+        assertEquals("out-wgcorp@a", (corpResolverRule(c) ?: throw AssertionError("not routed")).getString("outboundTag"))
+        // the other order: the base's dial came first and stays
+        val d = ConfigBuilder.build(viaPlan(listOf(RouteRule("ip", "192.168.0.0/16", "wgcorp", via = "a"), RouteRule("ip", "10.0.0.0/8", "wgcorp")), "a"), s, geoAssets = true)
+        assertEquals("out-wgcorp@a", (corpResolverRule(d) ?: throw AssertionError("not routed")).getString("outboundTag"))
+        // one resolver rule, not two
+        assertEquals(1, rules(c).count { r: JSONObject -> r.has("inboundTag") && ips(r).contains("192.168.160.1") })
+    }
+
     @Test fun testConfigCarriesTheResolvedWireGuardEndpoint() {
         // A throwaway core that has to resolve a WireGuard endpoint itself can
         // panic (`close of closed channel`) and take the live tunnel's process

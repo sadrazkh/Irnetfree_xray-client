@@ -1,0 +1,66 @@
+{
+  "name": "udp-ip-ws-lowercase-host",
+  "what": "a plain address is a udp server (trimmed); a ws Host written in lower case (headers.host) is read too (PAR-OUT-16)",
+  "server": {
+    "id": "f2-ws-host",
+    "name": "ws-host",
+    "protocol": "vless",
+    "address": "w.example.com",
+    "port": 443,
+    "outbound": {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "w.example.com",
+            "port": 443,
+            "users": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000f2",
+                "encryption": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "ws",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "w.example.com",
+          "fingerprint": "chrome"
+        },
+        "wsSettings": {
+          "path": "/",
+          "headers": {
+            "host": "cdn.example.com"
+          }
+        }
+      }
+    }
+  },
+  "settings": {
+    "dnsRemote": [
+      "  192.0.2.53  "
+    ]
+  },
+  "expect": {
+    "dns": {
+      "servers": [
+        {
+          "type": "udp",
+          "tag": "dns-direct",
+          "server": "192.0.2.53"
+        }
+      ],
+      "final": "dns-direct"
+    },
+    "transport": {
+      "type": "ws",
+      "path": "/",
+      "headers": {
+        "Host": "cdn.example.com"
+      }
+    }
+  }
+}

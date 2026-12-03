@@ -270,7 +270,6 @@ object ConfigBuilder {
         val used = HashSet<Int>()
         used.add(s.apiPort)
         val perInbound = JSONArray()
-        val targets = ArrayList<Pair<Any?, String>>()
 
         fun addInbound(tag: String, port: Int, http: Boolean, a: LocalAuth? = null): Boolean {
             if (port <= 0 || port > 65535 || !used.add(port)) return false
@@ -279,7 +278,6 @@ object ConfigBuilder {
         }
 
         val primaryTag = reg.tagFor(plan.primary)
-        targets.add(targetServer(plan.primary, plan) to primaryTag)
         val stdTags = ArrayList<String>()
         if (addInbound("socks-in", s.socksPort, false, auth)) stdTags.add("socks-in")
         if (addInbound("http-in", s.httpPort, true, auth)) stdTags.add("http-in")
@@ -293,7 +291,6 @@ object ConfigBuilder {
 
         for (e in plan.entries) {
             val tag = reg.tagFor(e.target)
-            targets.add(targetServer(e.target, plan) to tag)
             val inTags = ArrayList<String>()
             if (addInbound("ps-" + e.id, e.socksPort, false)) inTags.add("ps-" + e.id)
             if (e.httpPort > 0 && addInbound("ph-" + e.id, e.httpPort, true)) inTags.add("ph-" + e.id)
@@ -315,7 +312,12 @@ object ConfigBuilder {
         // has no user ip rule (only the private bypass), and on demand every
         // entry's hostname connections would wait on the PRIMARY's DoH — a dead
         // primary costing the other entries ~8 s per new name.
-        return assemble(s, inbounds, JSONArray(reg.outs), rules, geo, primaryTag, dnsSettings, targetResolversFor(targets), wgEndpointIps, lanTags,
+        // No target resolvers, as the desktop's buildPoolConfig passes none: the
+        // pool's one DNS serves every entry, so a corporate WireGuard among them
+        // would make the company's resolver the fallback for every name any
+        // entry looks up (tests/configBuilder.test.js "pool: a corporate
+        // WireGuard entry brings no resolver").
+        return assemble(s, inbounds, JSONArray(reg.outs), rules, geo, primaryTag, dnsSettings, emptyList(), wgEndpointIps, lanTags,
             domainStrategy = "IPIfNonMatch", groupSkip = groupSkip, metricsPort = metricsPort, relayPort = relayPort, relayPass = auth?.pass, cutHello = cutHello)
     }
 
@@ -644,12 +646,14 @@ object ConfigBuilder {
      * The target resolvers for `targets` = [(server or member list, tag)]: every
      * outbound the plan routes to, with the tag its outbound already got.
      * Deduplicated by resolver address: first entry wins, except that a chain to
-     * the resolver beats a direct dial (configBuilder.targetResolversFor).
+     * the resolver beats a direct dial — and so does the WireGuard through a
+     * base (`…@<base>`): its UDP endpoint dialled from here is what the chain or
+     * the base exists to avoid (configBuilder.targetResolversFor).
      */
     private fun targetResolversFor(targets: List<Pair<Any?, String>>): List<DnsPlan.TargetResolver> {
         val out = ArrayList<DnsPlan.TargetResolver>()
         val at = HashMap<String, Int>()
-        fun viaChain(tag: String) = tag.startsWith("out-chain")
+        fun viaChain(tag: String) = tag.startsWith("out-chain") || tag.contains('@')
         for ((who, tag) in targets) {
             val server: ServerConfig? = when (who) {
                 is ServerConfig -> who

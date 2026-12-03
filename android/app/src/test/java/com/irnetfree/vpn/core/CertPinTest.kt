@@ -85,6 +85,21 @@ class CertPinTest {
         assertEquals("w · 12 GB left", list[2].name)              // the record there now, not the copy the connect started from
     }
 
+    /*
+     * A rule's literal target "proxy" is the first server, the one ConfigBuilder
+     * dials for it. This pass skipped it until v1.48.0, so that server was dialled
+     * without its pin ever being learnt (OQ-29, D-035).
+     */
+    @Test fun aRuleToProxyLearnsTheFirstServersPin() {
+        val w = tls("w"); val x = tls("x")
+        val plan = ConnectionPlan.Advanced(listOf(RouteRule("domain", "example.com", "proxy")), "direct",
+            mapOf("w" to w, "x" to x), emptyMap())
+        val asked = ArrayList<String>()
+        val ups = CertPin.learn(plan, now, fetch = { s -> asked.add(s.id); pinA })
+        assertEquals(listOf("w"), asked)
+        assertEquals(listOf("w"), ups.map { it.id })
+    }
+
     @Test fun aRecordThatDialsSomewhereElseByNowDoesNotTakeThePin() {
         val w = tls("w")
         val ups = CertPin.learn(ConnectionPlan.Single(w), now, fetch = { pinA })

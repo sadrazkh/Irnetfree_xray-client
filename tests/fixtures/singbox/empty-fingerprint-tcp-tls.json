@@ -1,0 +1,67 @@
+{
+  "name": "empty-fingerprint-tcp-tls",
+  "what": "an empty fingerprint is chrome, as a missing one is (PAR-OUT-16)",
+  "server": {
+    "id": "f2-fp",
+    "name": "fp",
+    "protocol": "vless",
+    "address": "t.example.com",
+    "port": 443,
+    "outbound": {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "t.example.com",
+            "port": 443,
+            "users": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000f2",
+                "encryption": "none"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "t.example.com",
+          "fingerprint": "",
+          "allowInsecure": false
+        }
+      }
+    }
+  },
+  "settings": {
+    "dnsRemote": [
+      "https://192.0.2.10/dns-query"
+    ]
+  },
+  "expect": {
+    "dns": {
+      "servers": [
+        {
+          "type": "https",
+          "tag": "dns-direct",
+          "server": "192.0.2.10",
+          "path": "/dns-query"
+        }
+      ],
+      "final": "dns-direct"
+    },
+    "transport": null,
+    "outbound": {
+      "type": "vless",
+      "tls": {
+        "enabled": true,
+        "server_name": "t.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      }
+    }
+  }
+}

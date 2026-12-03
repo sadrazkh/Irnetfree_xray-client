@@ -253,6 +253,22 @@ Status values follow the rules: **Verified in code** means the current code does
 - **Do not change without reconsidering:** The code may never go down. Any other rule has to start above the highest code already on phones (1047003 and rising with each release), not above 155.
 - **Status:** Verified in code (`tests/releaseWorkflow.test.js`: the rule's text, and the checker run over a stand-in for aapt2). [A] That Gradle makes the number as written: Gradle runs only in CI. That v1.47.3 installs over an app from the old repository is owed.
 
+## D-035: Android's "proxy" target stays, and means the first server everywhere  (2026-12-03)
+- **Context:** Android's stored rules and advanced default use the literal target `proxy` (`Models.kt`, `routeDefault = "proxy"`); the desktop has no such target. ConfigBuilder, Mux and the self-check resolved it to the first server with an outbound, while engine choice and pin learning skipped it (KI-061).
+- **Decision:** the owner kept it (OQ-29): `proxy` is the first server with an outbound, in ConfigBuilder, Mux, TunnelSetup, CertPin and EngineChoice alike.
+- **Alternatives considered:** migrate stored rules from `proxy` to an explicit server id (rejected by the owner: it changes users' profiles).
+- **Consequences / limitations:** a routing profile shared from the phone to the PC with `proxy` in it does not mean the same there (the desktop drops a rule to an unknown target). The eight places that walk a plan's targets remain until plan 04 C7 makes them one.
+- **Do not change without reconsidering:** every new walker of a plan's targets resolves `proxy` the same way.
+- **Status:** Verified in code (`CertPinTest`, `EngineChoiceTest`).
+
+## D-034: A chain never loses a hop silently  (2026-12-03)
+- **Context:** on Android, deleting a server or a group by hand removed its id from every chain, so A → B → C with B deleted connected as A → C, leaving at an exit the user never chose; the same B dropped by a subscription refresh made the chain refuse by name (KI-049g, KI-062). The desktop never pruned.
+- **Decision:** the owner chose refusal (OQ-22): every path leaves the id; the chain does not connect, names the hop to fix, and the editor shows it in red.
+- **Alternatives considered:** keep pruning on a delete by hand (rejected: a different exit without a word); prune with a notice (rejected: a chain is a route the user built on purpose).
+- **Consequences / limitations:** a chain with a deleted hop stays broken until edited.
+- **Do not change without reconsidering:** no code path removes a chain's member without the user doing it in the chain editor.
+- **Status:** Verified in code (`StoreTest`).
+
 ## D-033: A release is published once, after the tests and every build  (2026-12-03)
 - **Context:** A tag never ran `test.yml` (it triggers on branches only), and each job of `release.yml` published its own files as it finished. v1.47.5 went out on 2026-11-23 while the Android unit tests were failing on `main`, and stayed so for ten days; one failed build leg would have left a public "latest" release missing a platform (KI-065). The job logs that said why could only be read signed in to GitHub.
 - **Decision:** `release.yml` calls the whole of `test.yml` (`workflow_call`) and builds in parallel; one `publish` job, which `needs` the tests and every build, downloads the build artifacts by name and attaches them all in one step with `fail_on_unmatched_files: true`. It is the only job with `contents: write`; every other job reads only, no checkout keeps the token, and the third-party actions of the job that holds the release key are pinned to commits. The APK is read for its native pieces before it leaves its job (`android/scripts/check-apk-contents.sh`, KI-020). Test failures are written as public annotations (Android unit tests, the OpenWrt smoke run), so anyone, and an agent without a login, can read which check failed.

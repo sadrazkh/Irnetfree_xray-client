@@ -1,0 +1,73 @@
+{
+  "name": "doh-port-h2-host-list",
+  "what": "a DoH URL with a port: server_port; h2 keeps its Host list (PAR-OUT-6)",
+  "from": "vless://00000000-0000-4000-8000-0000000000f2@h.example.com:443?type=h2&security=tls&sni=h.example.com&host=a.example.com,b.example.com&path=%2Fh2&encryption=none#h2",
+  "server": {
+    "id": "f2-doh-port-h2-host-list",
+    "name": "h2",
+    "protocol": "vless",
+    "address": "h.example.com",
+    "port": 443,
+    "outbound": {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "h.example.com",
+            "port": 443,
+            "users": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000f2",
+                "encryption": "none",
+                "flow": ""
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "h2",
+        "security": "tls",
+        "httpSettings": {
+          "path": "/h2",
+          "host": [
+            "a.example.com",
+            "b.example.com"
+          ]
+        },
+        "tlsSettings": {
+          "serverName": "h.example.com",
+          "allowInsecure": false,
+          "fingerprint": "chrome"
+        }
+      }
+    }
+  },
+  "settings": {
+    "dnsRemote": [
+      "https://192.0.2.10:8443/dns-query"
+    ]
+  },
+  "expect": {
+    "dns": {
+      "servers": [
+        {
+          "type": "https",
+          "tag": "dns-direct",
+          "server": "192.0.2.10",
+          "server_port": 8443,
+          "path": "/dns-query"
+        }
+      ],
+      "final": "dns-direct"
+    },
+    "transport": {
+      "type": "http",
+      "path": "/h2",
+      "host": [
+        "a.example.com",
+        "b.example.com"
+      ]
+    }
+  }
+}

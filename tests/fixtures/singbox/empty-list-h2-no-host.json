@@ -1,0 +1,63 @@
+{
+  "name": "empty-list-h2-no-host",
+  "what": "no remote resolver at all: udp 1.1.1.1; an h2 link without a host keeps its empty Host list, as the desktop writes it",
+  "from": "vless://00000000-0000-4000-8000-0000000000f2@n.example.com:443?type=h2&security=tls&sni=n.example.com&encryption=none#h2-bare",
+  "server": {
+    "id": "f2-empty-list-h2-no-host",
+    "name": "h2-bare",
+    "protocol": "vless",
+    "address": "n.example.com",
+    "port": 443,
+    "outbound": {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "n.example.com",
+            "port": 443,
+            "users": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000f2",
+                "encryption": "none",
+                "flow": ""
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "h2",
+        "security": "tls",
+        "httpSettings": {
+          "path": "/",
+          "host": []
+        },
+        "tlsSettings": {
+          "serverName": "n.example.com",
+          "allowInsecure": false,
+          "fingerprint": "chrome"
+        }
+      }
+    }
+  },
+  "settings": {
+    "dnsRemote": []
+  },
+  "expect": {
+    "dns": {
+      "servers": [
+        {
+          "type": "udp",
+          "tag": "dns-direct",
+          "server": "1.1.1.1"
+        }
+      ],
+      "final": "dns-direct"
+    },
+    "transport": {
+      "type": "http",
+      "path": "/",
+      "host": []
+    }
+  }
+}

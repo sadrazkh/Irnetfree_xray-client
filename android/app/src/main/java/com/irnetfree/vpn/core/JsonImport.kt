@@ -56,8 +56,16 @@ object JsonImport {
     /** The outbounds a one-server config may hold beside its proxy. */
     private val PLAIN_OUTBOUNDS = setOf("freedom", "blackhole", "dns")
 
-    /** A routing rule holding none of these catches whatever the rules before it left. */
-    private val RULE_KEYS = listOf("domain", "ip", "port", "sourcePort", "protocol", "inboundTag", "user", "attrs")
+    /**
+     * What a routing rule can match on (jsonImport.js MATCHERS) — a rule with
+     * none of them catches everything left over. `network` is not one: a rule
+     * for TCP only still catches the rest of TCP ([catchAllRule] prefers one
+     * for both). Eight of these once, and `network: "tcp,udp"` made any rule a
+     * catch-all — a domain rule with it chose the main outbound on the phone
+     * alone, so the same config imported as another server than on the desktop.
+     */
+    private val MATCHERS = listOf("domain", "ip", "port", "sourcePort", "source", "sourceIP", "localIP", "localPort",
+        "protocol", "inboundTag", "user", "attrs", "process", "vlessRoute")
     private val SINGBOX_SKIPPED = setOf("selector", "urltest", "direct", "block", "dns")
     private val SINGBOX_SUPPORTED = setOf("vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "wireguard", "socks", "http")
     private val CLASH = Regex("^(proxies|proxy-providers|proxy-groups)\\s*:", RegexOption.MULTILINE)
@@ -243,19 +251,20 @@ object JsonImport {
     private fun outboundByTag(config: JSONObject, tag: String): JSONObject? =
         objects(config.optJSONArray("outbounds")).firstOrNull { o: JSONObject -> o.optString("tag") == tag && proxyProtocol(o) }
 
-    private fun networkIsAll(v: Any?): Boolean {
-        val s = when (v) {
-            is String -> v
-            is JSONArray -> strings(v).joinToString(",")
-            else -> ""
-        }
-        val parts = s.split(",").map { p: String -> p.trim().lowercase() }.filter { p: String -> p.isNotEmpty() }.toSet()
-        return parts == setOf("tcp", "udp")
-    }
-
-    /** The rule that catches everything left over: it matches on nothing, or on all of `network: "tcp,udp"`. */
+    /** A rule that matches on nothing — `port: 0-65535` is every port, so nothing (jsonImport.js isCatchAll). */
     private fun isCatchAll(r: JSONObject): Boolean =
-        networkIsAll(r.opt("network")) || RULE_KEYS.none { k: String -> truthy(r.opt(k)) }
+        MATCHERS.all { k: String -> !present(r.opt(k)) || (k == "port" && anyPort(r.opt(k))) }
+
+    /**
+     * The rule that catches everything left over (jsonImport.js catchAllRule):
+     * the last one with no matcher that is for TCP and UDP both, else the last
+     * one with no matcher at all; null when no rule is one. Whether it names an
+     * outbound is [mainOutboundTag]'s question, not this one's.
+     */
+    private fun catchAllRule(config: JSONObject): JSONObject? {
+        val all = objects(config.optJSONObject("routing")?.optJSONArray("rules")).filter { r: JSONObject -> isCatchAll(r) }
+        return all.lastOrNull { r: JSONObject -> coversBoth(r.opt("network")) } ?: all.lastOrNull()
+    }
 
     /**
      * The main outbound, in order: the catch-all rule's outbound (or the members
@@ -267,14 +276,12 @@ object JsonImport {
         val outs = objects(config.optJSONArray("outbounds"))
         fun isProxy(tag: String): Boolean = outs.any { o: JSONObject -> o.optString("tag") == tag && proxyProtocol(o) }
         val routing = config.optJSONObject("routing")
-        val catchAll = objects(routing?.optJSONArray("rules")).lastOrNull { r: JSONObject ->
-            isCatchAll(r) && (truthy(r.opt("outboundTag")) || truthy(r.opt("balancerTag")))
-        }
+        val catchAll = catchAllRule(config)
         if (catchAll != null) {
             if (truthy(catchAll.opt("outboundTag"))) {
                 val to = catchAll.optString("outboundTag")
                 if (isProxy(to)) return MainChoice(listOf(to))
-            } else {
+            } else if (truthy(catchAll.opt("balancerTag"))) {
                 val bt = catchAll.optString("balancerTag")
                 val bal = objects(routing?.optJSONArray("balancers")).firstOrNull { b: JSONObject -> b.optString("tag") == bt }
                 if (bal != null) {

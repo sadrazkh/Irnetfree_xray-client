@@ -1,9 +1,13 @@
 package com.irnetfree.vpn.core
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.io.File
 import java.io.StringReader
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -110,5 +114,86 @@ class SubscriptionsTest {
             Subscriptions.TrustedResolver.lastSeen["93.184.216.34"]
         }
         assertTrue("records what it handed out: $seen", seen != null && seen.contains("93.184.216.34"))
+    }
+
+    /*
+     * Redirects, as the desktop decides them (subscription.js redirectTarget),
+     * from the fixture its test reads too. OkHttp followed every one itself,
+     * an https subscription sent to plain http included: whoever answered with
+     * that 302 — a captive portal, anyone on the path — got the next request,
+     * the panel's secret URL, in the clear (KI-077).
+     */
+    @Test fun redirects_theDesktopsDecisions_sharedFixture() {
+        val f = File("../../tests/fixtures/subscription/redirects.json")
+        if (!f.isFile) fail("missing shared fixture ../../tests/fixtures/subscription/redirects.json (looked at ${f.absolutePath}) — the JVM tests run in android/app")
+        val fx = JSONObject(f.readText(Charsets.UTF_8))
+        assertEquals(fx.getInt("maxRedirects"), Subscriptions.MAX_REDIRECTS)
+        val follow = fx.getJSONArray("follow")
+        assertTrue(follow.length() > 0)
+        for (i in 0 until follow.length()) {
+            val c = follow.getJSONObject(i)
+            val from = c.getString("from"); val location = c.getString("location")
+            assertEquals("$from → $location", c.getString("to"), Subscriptions.redirectTarget(from, location))
+        }
+        val refuse = fx.getJSONArray("refuse")
+        assertTrue(refuse.length() > 0)
+        for (i in 0 until refuse.length()) {
+            val c = refuse.getJSONObject(i)
+            val from = c.getString("from"); val location = c.getString("location")
+            val e = assertThrows(RuntimeException::class.java) { Subscriptions.redirectTarget(from, location) }
+            val msg = e.message ?: ""
+            assertTrue("$from → $location: $msg", msg.contains(c.getString("error")))
+        }
+    }
+
+    @Test fun aRefusedRedirectNamesNoUrl_andReachesTheUserAsItIs() {
+        for (to in listOf("http://portal.example/login?t=0123456789abcdef", " http://portal.example/login ")) {
+            val e = assertThrows(RuntimeException::class.java) { Subscriptions.redirectTarget("https://a.example/sub/0123456789abcdef", to) }
+            val msg = e.message ?: ""
+            assertTrue("$to: $msg", msg.contains("refused redirect from https to http"))
+            assertFalse("the refusal names no URL: $msg", msg.contains("portal.example") || msg.contains("0123"))
+            assertEquals(msg, Subscriptions.explain(e, null))
+        }
+    }
+
+    @Test fun okHttpFollowsNoRedirectItself_theFetchAsksRedirectTargetAtEachHop() {
+        // Left on, OkHttp would have followed the hop to http before anything here was asked.
+        for (c in listOf(Subscriptions.clientFor(null), Subscriptions.clientFor(null, fragment = true), Subscriptions.clientFor(10808))) {
+            assertFalse(c.followRedirects)
+            assertFalse(c.followSslRedirects)
+        }
+    }
+
+    /*
+     * A subscription added without a name (a pasted link never asks for one)
+     * was named after its URL's first 24 or 30 characters — with a short host,
+     * the start of the token path — and the name goes into the log people
+     * share. The desktop names it after its host.
+     */
+    @Test fun aNamelessSubscriptionIsNamedAfterItsHost_neverItsUrl() {
+        assertEquals("sub.example", Subscriptions.defaultName("https://sub.example/s/0123456789abcdef"))
+        assertEquals("sub.example", Subscriptions.defaultName("  https://user@SUB.example:8443/s/0123456789abcdef?x=1  "))
+        assertEquals("[2001:db8::1]", Subscriptions.defaultName("https://[2001:db8::1]:2096/s/abc"))
+        // no host to name it after: a fixed word, never the text itself
+        I18n.setLang("en")
+        try {
+            assertEquals("Subscription", Subscriptions.defaultName("not a url/0123456789abcdef"))
+        } finally {
+            I18n.setLang("fa")
+        }
+        assertFalse(Subscriptions.defaultName("not a url/0123456789abcdef").contains("0123"))
+    }
+
+    @Test fun theLogNamesASubscriptionByItsNameAndHost_aNameThatIsTheUrlsStartByItsHostAlone() {
+        val url = "https://s.example/sub/0123456789abcdef0123456789"
+        assertEquals("\"My panel\" (s.example)", Subscriptions.forLog("My panel", url))
+        // what the two add sheets named a nameless one before defaultName — still in stores saved then
+        assertEquals("s.example", Subscriptions.forLog(url.take(30), url))
+        assertEquals("s.example", Subscriptions.forLog(url.take(24), url))
+        assertFalse(Subscriptions.forLog(url.take(30), url).contains("0123"))
+        // the new default name reads as it is
+        assertEquals("\"s.example\" (s.example)", Subscriptions.forLog(Subscriptions.defaultName(url), url))
+        assertEquals("s.example", Subscriptions.forLog("", url))
+        assertEquals("\"x\" (?)", Subscriptions.forLog("x", "not a url"))
     }
 }

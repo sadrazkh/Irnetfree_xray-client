@@ -1,0 +1,88 @@
+{
+  "about": "network is no matcher: a rule naming a domain is no catch-all, whatever network it names (network tcp,udp beside a domain made it one on the phone alone)",
+  "main": "b",
+  "address": "b.example.com",
+  "config": {
+    "remarks": "main outbound: network",
+    "outbounds": [
+      {
+        "tag": "a",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "a.example.com",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-4000-8000-0000000000e1",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "a.example.com"
+          }
+        }
+      },
+      {
+        "tag": "b",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "b.example.com",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-4000-8000-0000000000e2",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "b.example.com"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom"
+      }
+    ],
+    "routing": {
+      "rules": [
+        {
+          "type": "field",
+          "ip": [
+            "geoip:private"
+          ],
+          "outboundTag": "direct"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "outboundTag": "b"
+        },
+        {
+          "type": "field",
+          "network": "tcp,udp",
+          "domain": [
+            "domain:example.org"
+          ],
+          "outboundTag": "a"
+        }
+      ]
+    }
+  }
+}

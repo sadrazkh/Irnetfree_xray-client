@@ -1,0 +1,66 @@
+{
+  "name": "doh-ip-httpupgrade",
+  "what": "httpupgrade with its host and path",
+  "from": "vless://00000000-0000-4000-8000-0000000000f2@u.example.com:443?type=httpupgrade&security=tls&sni=u.example.com&path=%2Fup&host=u.example.com&encryption=none#hu",
+  "server": {
+    "id": "f2-doh-ip-httpupgrade",
+    "name": "hu",
+    "protocol": "vless",
+    "address": "u.example.com",
+    "port": 443,
+    "outbound": {
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "u.example.com",
+            "port": 443,
+            "users": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000f2",
+                "encryption": "none",
+                "flow": ""
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "httpupgrade",
+        "security": "tls",
+        "httpupgradeSettings": {
+          "path": "/up",
+          "host": "u.example.com"
+        },
+        "tlsSettings": {
+          "serverName": "u.example.com",
+          "allowInsecure": false,
+          "fingerprint": "chrome"
+        }
+      }
+    }
+  },
+  "settings": {
+    "dnsRemote": [
+      "https://1.1.1.1/dns-query"
+    ]
+  },
+  "expect": {
+    "dns": {
+      "servers": [
+        {
+          "type": "https",
+          "tag": "dns-direct",
+          "server": "1.1.1.1",
+          "path": "/dns-query"
+        }
+      ],
+      "final": "dns-direct"
+    },
+    "transport": {
+      "type": "httpupgrade",
+      "host": "u.example.com",
+      "path": "/up"
+    }
+  }
+}

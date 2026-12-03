@@ -426,15 +426,20 @@ class Store(private val prefs: Prefs) {
     }
 
     /**
-     * Delete a server and prune it from chains/pool; a selection that named it
-     * falls back (repairSelection). Groups keep its id — their record skips a
-     * member that is gone, and the editor shows it as missing (groups.js).
+     * Delete a server; a selection that named it falls back (repairSelection).
+     * Chains and groups keep its id. A group's record skips a member that is
+     * gone, and the editor shows it as missing (groups.js). A chain with a hop
+     * gone does not connect and says which chain to fix ([chainMembers]), as
+     * after a subscription refresh or [deleteSubscription].
+     *
+     * Until v1.48.0 this removed the id from every chain, so A → B → C with B
+     * deleted by hand connected as A → C without a word, leaving at an exit the
+     * user never chose, while the same B dropped by a refresh made the chain
+     * refuse. The owner chose refusal for both (2026-12-03, OQ-22; D-034). The
+     * desktop's servers:delete never pruned chains either.
      */
     fun deleteServer(id: String) {
         servers.removeAll { it.id == id }; saveServers()
-        var changed = false
-        for (i in chains.indices) if (chains[i].members.contains(id)) { chains[i] = chains[i].copy(members = chains[i].members.filter { it != id }); changed = true }
-        if (changed) saveChains()
         repairSelection()
     }
 
@@ -451,12 +456,13 @@ class Store(private val prefs: Prefs) {
         repairSelection()
     }
 
-    /** Delete a group and prune it from the chains, as a server is; a selection that named it falls back. */
+    /**
+     * Delete a group; a selection that named it falls back. Chains keep its id
+     * and refuse until the hop is replaced or removed, as for a server
+     * ([deleteServer]; D-034).
+     */
     fun deleteGroup(id: String) {
         groups.removeAll { g: GroupConfig -> g.id == id }; saveGroups()
-        var changed = false
-        for (i in chains.indices) if (chains[i].members.contains(id)) { chains[i] = chains[i].copy(members = chains[i].members.filter { m: String -> m != id }); changed = true }
-        if (changed) saveChains()
         repairSelection()
     }
 
