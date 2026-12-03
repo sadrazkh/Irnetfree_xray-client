@@ -33,7 +33,7 @@ function service(answers) {
     throw new Error('no ' + cmd + ' here');
   };
   const probeTunnel = async () => answers[Math.min(s.probes++, answers.length - 1)];
-  const timing = Object.assign({}, H.fakes.deps(H.fakes.makeState()).timing, { wanIntervalMs: 20, wanSettleMs: 40, wanProbeGapMs: 10 });
+  const timing = Object.assign({}, H.fakes.deps(H.fakes.makeState()).timing, { wanIntervalMs: 20, wanSettleMs: 40, wanProbeGapMs: 10, verifyGapMs: 5 });
   s = Object.assign(H.start({}, { lanRun, probeTunnel, timing }), { dump: { interface: [lan, wan(), wan6()] }, probes: 0, asked: [] });
   return s;
 }
@@ -53,7 +53,8 @@ test('S3: a WAN address change the tunnel survives is kept — logged with the d
 });
 
 test('S3: a WAN change the tunnel does not survive is rebuilt through the recovery (reason wan-changed, cause netwatch)', async (t) => {
-  const s = service([false, false]);
+  // (phase 3R, R-H2: the rebuild is verified with the same probe — the third answer is the rebuilt tunnel's)
+  const s = service([false, false, true]);
   t.after(() => s.service.shutdown());
   await s.service.invoke('connect', SERVER.id);
   await until(() => s.asked.filter(l => /network\.interface dump/.test(l)).length >= 2, 'the watcher polling');
@@ -64,7 +65,8 @@ test('S3: a WAN change the tunnel does not survive is rebuilt through the recove
   assert.equal(rec.reason, 'wan-changed');
   assert.equal(rec.cause, 'netwatch');
   assert.equal(s.service.connSnapshot().cause, 'netwatch');
-  assert.equal(s.probes, 2);
+  await until(() => s.logs.some(l => l.line === 'Connection restored after the network change'), 'the rebuild verified');
+  assert.equal(s.probes, 3, 'the judge’s two asks, then the verify of the rebuild');
 });
 
 test('S3: an IPv6 prefix rotation is nothing; the device xray binds to vanishing is a rebuild without asking', async (t) => {
@@ -79,7 +81,9 @@ test('S3: an IPv6 prefix rotation is nothing; the device xray binds to vanishing
   // the WAN device the live connection's direct dials are bound to (eth0, from the fake physicalInterface) is gone
   s.dump = { interface: [lan, wan({ up: false }), { interface: 'wan6', up: false, proto: 'dhcpv6', device: 'eth0' }] };
   await until(() => connectedCount(s) === 2, 'the rebuild', 8000);
-  assert.equal(s.probes, 0, 'not asked');
+  // (phase 3R, R-H2: the judge asks nothing — the one ask is the verify of the rebuild)
+  await until(() => s.logs.some(l => l.line === 'Connection restored after the network change'), 'the rebuild verified');
+  assert.equal(s.probes, 1, 'not asked by the judge; the rebuilt tunnel is asked once');
   assert.ok(s.logs.some(l => /Network changed \(wan: default v4 route gone; wan6: default v6 route gone\) — the WAN device the tunnel is bound to \(eth0\) is gone, rebuilding/.test(l.line)), JSON.stringify(s.logs.map(l => l.line)));
 });
 

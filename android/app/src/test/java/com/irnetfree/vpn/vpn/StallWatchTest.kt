@@ -1,6 +1,15 @@
 package com.irnetfree.vpn.vpn
 
+import com.irnetfree.vpn.core.ConnectionPlan
+import com.irnetfree.vpn.core.PoolEntry
+import com.irnetfree.vpn.core.RouteRule
+import com.irnetfree.vpn.core.RoutingProfiles
+import com.irnetfree.vpn.core.ServerConfig
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -214,5 +223,81 @@ class StallWatchTest {
         assertEquals("512 B", StallWatch.size(512L))
         assertEquals("20 KB", StallWatch.size(20 * kb))
         assertEquals("3.4 MB", StallWatch.size(3 * 1024 * kb + 410 * kb))
+    }
+
+    @Test fun nothingBackIsAskedOnceAndAnAnswerStandsForAMinute() {
+        // The reconnect plan's A-H3: DEAD was a rebuild without asking, and an idle
+        // phone whose apps knock over UDP a server drops fits it every 45 s.
+        val j = based(); val c = Counters()
+        assertEquals(StallWatch.Verdict.SUSPECT, j.next(c, 20, 0, 1))
+        assertEquals(StallWatch.Verdict.ASK, j.next(c, 20, 0, 2))
+        assertEquals("an ask is two asks, as the network watcher's", 2, j.asksFor(StallWatch.Verdict.ASK, t0 + 2 * tick))
+        val dead = j.next(c, 20, 0, 3)
+        assertEquals(StallWatch.Verdict.DEAD, dead)
+        assertEquals("nothing at all back: asked once before a rebuild", 1, j.asksFor(dead, t0 + 3 * tick))
+        j.answered(t0 + 3 * tick + 500L)
+        assertEquals("answered less than a minute ago: that answer stands", 0, j.asksFor(StallWatch.Verdict.DEAD, t0 + 6 * tick))
+        assertEquals("a minute on, asked again", 1, j.asksFor(StallWatch.Verdict.DEAD, t0 + 3 * tick + 500L + StallWatch.PROBE_EVERY_MS))
+        for (v in listOf(StallWatch.Verdict.QUIET, StallWatch.Verdict.FINE, StallWatch.Verdict.SUSPECT))
+            assertEquals("$v asks nothing", 0, j.asksFor(v, t0 + 9 * tick))
+    }
+
+    private fun vless(id: String): ServerConfig = ServerConfig(id, "srv-$id", "vless", "$id.example", 443, JSONObject().put("protocol", "vless"))
+    private fun wg(id: String, allowed: List<String>): ServerConfig {
+        val ob = JSONObject().put("protocol", "wireguard").put("settings", JSONObject()
+            .put("peers", JSONArray().put(JSONObject().put("publicKey", "p").put("endpoint", "wg.example:51820").put("allowedIPs", JSONArray(allowed)))))
+        return ServerConfig(id, "wg-$id", "wireguard", "wg.example", 51820, ob)
+    }
+
+    @Test fun onlyAPlanWithOneWayOutIsJudged_asTheDesktopsDeadRouteNotice() {
+        // routeWatch.js deadRouteNotice, case for case: the ask goes to a site no
+        // rule names, which some plans can never answer — and such a session was
+        // rebuilt in a loop for it.
+        val a = vless("a"); val b = vless("b")
+        val split = wg("w", listOf("10.0.0.0/8", "192.168.0.0/16"))
+        val full = wg("f", listOf("0.0.0.0/0", "::/0"))
+        assertNull(StallWatch.wayOut(null, "global"))
+
+        // Single: judged, unless a WireGuard that carries only its own ranges
+        assertEquals("srv-a", StallWatch.wayOut(ConnectionPlan.Single(a), "global"))
+        assertTrue(StallWatch.watches(ConnectionPlan.Single(a), "bypass-ir"))
+        assertTrue("a full-tunnel WireGuard answers", StallWatch.watches(ConnectionPlan.Single(full), "global"))
+        assertFalse("a split tunnel never answers the ask", StallWatch.watches(ConnectionPlan.Single(split), "global"))
+        assertFalse("Direct mode: nothing goes through a server", StallWatch.watches(ConnectionPlan.Single(a), "direct"))
+
+        // Chain: by its last hop with an outbound, named as the chain
+        assertEquals("Work", StallWatch.wayOut(ConnectionPlan.Chain("Work", listOf(a, b), "c1"), "global"))
+        assertEquals("unnamed: its last hop", "srv-b", StallWatch.wayOut(ConnectionPlan.Chain("", listOf(a, b)), "global"))
+        assertFalse(StallWatch.watches(ConnectionPlan.Chain("c", listOf(a, split)), "global"))
+        assertFalse("no hop to leave by", StallWatch.watches(ConnectionPlan.Chain("c", emptyList()), "global"))
+        assertFalse(StallWatch.watches(ConnectionPlan.Chain("Work", listOf(a, b)), "direct"))
+
+        // Pool: every entry is its own inbound, none is "the" way out
+        val byId = mapOf("a" to a, "b" to b, "w" to split)
+        val chains = mapOf("c1" to listOf(a, b), "c2" to listOf(a, split))
+        assertFalse(StallWatch.watches(ConnectionPlan.Pool(listOf(PoolEntry("p1", "P", "a", 60001, 60002, true)), "a", byId, chains), "global"))
+
+        // Advanced, without a base: its default
+        fun adv(def: String, base: String? = null) = ConnectionPlan.Advanced(listOf(RouteRule("domain", "x.example", "a")), def, byId, chains,
+            defVia = RoutingProfiles.VIA_INHERIT, base = base)
+        assertEquals("srv-b", StallWatch.wayOut(adv("b"), "global"))
+        assertFalse("a direct default", StallWatch.watches(adv("direct"), "global"))
+        assertFalse("a blocked default", StallWatch.watches(adv("block"), "global"))
+        assertFalse("no default", StallWatch.watches(adv(""), "global"))
+        assertFalse("a split-tunnel WireGuard default", StallWatch.watches(adv("w"), "global"))
+        assertEquals("a chain default, by its id", "c1", StallWatch.wayOut(adv("chain:c1"), "global"))
+        assertFalse("a chain that ends at a split tunnel", StallWatch.watches(adv("chain:c2"), "global"))
+        assertTrue("the routing mode is the profile's business, as on the desktop", StallWatch.watches(adv("b"), "direct"))
+        assertEquals("a target nothing names: judged, by its id", "gone", StallWatch.wayOut(adv("gone"), "global"))
+        assertEquals("\"proxy\": the first server with an outbound (D-035)", "srv-a", StallWatch.wayOut(adv("proxy"), "global"))
+
+        // Advanced, with a base: the default through it is still that default; direct and block ride on nothing
+        assertEquals("srv-b", StallWatch.wayOut(adv("b", base = "a"), "global"))
+        assertEquals("c1", StallWatch.wayOut(adv("chain:c1", base = "a"), "global"))
+        assertFalse(StallWatch.watches(adv("direct", base = "a"), "global"))
+        assertFalse(StallWatch.watches(adv("block", base = "a"), "global"))
+        assertFalse(StallWatch.watches(adv("w", base = "a"), "global"))
+        // "exit at the base" reaches here resolved to the base (Store.buildPlan → RoutingProfiles.planRoutes)
+        assertEquals("srv-a", StallWatch.wayOut(adv("a", base = "a"), "global"))
     }
 }

@@ -1,5 +1,9 @@
 package com.irnetfree.vpn.vpn
 
+import com.irnetfree.vpn.core.ConfigBuilder
+import com.irnetfree.vpn.core.ConnectionPlan
+import com.irnetfree.vpn.core.ServerConfig
+
 /**
  * The stall watchdog's judgement — the pure part of XrayVpnService.watchStall,
  * kept here so the JVM tests reach it.
@@ -37,12 +41,23 @@ package com.irnetfree.vpn.vpn
  *    holds: after an upload ends, the ticks of ordinary light use that follow
  *    were each counted as suspect, and a healthy tunnel was probed for it;
  *  - NOTHING came back for [DEAD_TICKS] ticks in a row of at least
- *    [MIN_TX_BYTES] in: rebuilt without asking. TCP cannot send for that long
- *    without a byte back, so this is hev no longer writing to the TUN at all
- *    — the core would still answer a probe, which never crosses the TUN.
+ *    [MIN_TX_BYTES] in: asked ONCE, and rebuilt when that ask goes
+ *    unanswered ([Judge.asksFor]). It was rebuilt without asking — for hev no
+ *    longer writing to the TUN, where the core still answers. But an idle
+ *    phone whose apps keep knocking over UDP (QUIC) on a server that drops
+ *    UDP fits the same counters, and such a tunnel was rebuilt every few
+ *    minutes all night [A: not seen on a phone]. The reconnect plan's A-H3
+ *    chose the ask: a hev that reads and never writes, under a core that
+ *    answers, is now left to a Reconnect by hand.
  * A window with less than [MIN_TX_BYTES] in is quiet, and so is a tick with
  * nothing in at all: the phone is not using the tunnel, there is nothing to
  * judge, and no probe wakes the radio.
+ *
+ * Only a plan with one way out to judge is asked about or rebuilt at all
+ * ([watches], the desktop's routeWatch.js deadRouteNotice): an advanced
+ * routing whose default goes direct or is blocked, a pool, a WireGuard that
+ * carries only its own ranges never answer the ask (it goes to a site no rule
+ * names), and such a session was rebuilt in a loop for it.
  *
  * A rebuild is the network watcher's (a connect onto the live tunnel, as a
  * switch) and shares its budget — at most one a minute
@@ -168,6 +183,73 @@ object StallWatch {
 
         /** The ask got an answer at [now]: no ask for [PROBE_EVERY_MS]. */
         fun answered(now: Long) { answeredAt = now }
+
+        /**
+         * How many asks through the SOCKS port [v] takes before a rebuild (0:
+         * none, nothing is done): an ASK twice, as the network watcher asks; a
+         * DEAD once — and not within [PROBE_EVERY_MS] of an answer, which
+         * stands for that long as it does for an ASK (a tunnel whose apps knock
+         * over UDP that never answers is DEAD every 45 s, and was asked as
+         * often). Everything else: none.
+         */
+        fun asksFor(v: Verdict, now: Long): Int = when (v) {
+            Verdict.ASK -> 2
+            Verdict.DEAD -> if (answeredAt != 0L && now - answeredAt < PROBE_EVERY_MS) 0 else 1
+            else -> 0
+        }
+    }
+
+    /**
+     * Does the stall watchdog judge this plan at all — ask about it, and
+     * rebuild it when it does not answer? Exactly when the desktop's
+     * routeWatch.js deadRouteNotice gives a notice ([wayOut] not null).
+     */
+    fun watches(plan: ConnectionPlan?, routingMode: String): Boolean = wayOut(plan, routingMode) != null
+
+    /**
+     * The way out an ask through the SOCKS inbound measures — what a site no
+     * rule names leaves by — named for the log; null when this plan has none
+     * to judge. The desktop's routeWatch.js deadRouteNotice, case for case:
+     *  - advanced routing: its default; none when it goes direct, is blocked
+     *    or is empty, or ends at a WireGuard that carries only its own ranges
+     *    (ConfigBuilder.isSplitTunnelWg) — the ask would never be answered. A
+     *    default through a base is still that default's way out; a default
+     *    "exit at the base" reaches here as the base itself (Store.buildPlan);
+     *  - otherwise, nothing in Direct mode;
+     *  - a server alone, unless a split-tunnel WireGuard; a chain by its last
+     *    hop with an outbound, the same way;
+     *  - a pool: none — each entry is its own inbound, and none is "the" way out.
+     * A literal "proxy" default is the first server with an outbound, as
+     * everywhere on the phone (D-035) — the desktop has no such target.
+     */
+    fun wayOut(plan: ConnectionPlan?, routingMode: String): String? {
+        if (plan == null) return null
+        if (plan is ConnectionPlan.Advanced) {
+            val target = plan.def
+            if (target.isEmpty() || target == "direct" || target == "block") return null
+            val server: ServerConfig? = advancedTarget(target, plan)
+            if (ConfigBuilder.isSplitTunnelWg(server)) return null
+            if (target.startsWith(CHAIN_PREFIX)) return target.substring(CHAIN_PREFIX.length)
+            return server?.name?.takeIf { n: String -> n.isNotEmpty() } ?: target
+        }
+        if (routingMode == "direct") return null
+        return when (plan) {
+            is ConnectionPlan.Single -> if (ConfigBuilder.isSplitTunnelWg(plan.server)) null else plan.server.name
+            is ConnectionPlan.Chain -> {
+                val hops = plan.members.filter { s: ServerConfig -> s.outbound.length() > 0 }
+                if (hops.isEmpty() || ConfigBuilder.isSplitTunnelWg(hops.last())) null else plan.name.ifEmpty { hops.last().name }
+            }
+            else -> null
+        }
+    }
+
+    private const val CHAIN_PREFIX = "chain:"
+
+    /** The server an advanced target ends at (configBuilder.js targetServer): a chain's last hop with an outbound, "proxy" the first server with one, else the server by id. */
+    private fun advancedTarget(target: String, plan: ConnectionPlan.Advanced): ServerConfig? = when {
+        target.startsWith(CHAIN_PREFIX) -> plan.chainsById[target.substring(CHAIN_PREFIX.length)]?.lastOrNull { s: ServerConfig -> s.outbound.length() > 0 }
+        target == "proxy" -> plan.serversById.values.firstOrNull { s: ServerConfig -> s.outbound.length() > 0 }
+        else -> plan.serversById[target]
     }
 
     /**

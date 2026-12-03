@@ -385,9 +385,11 @@ object StickyRestart {
  *    on every 120 s — Android wants this VPN up, and under "Block connections
  *    without VPN" a service that stopped left the phone with no internet until
  *    somebody opened the app;
- *  - otherwise the session ends with its error on screen and in a
+ *  - otherwise the retries stop, with the error on screen and in a
  *    notification. Retrying for good, with nothing said, was a phone off the
- *    VPN for hours behind a line nobody reads.
+ *    VPN for hours behind a line nobody reads. The TUN then stays held until
+ *    the user connects again or stops ([FailHold], the owner's D3); the
+ *    session used to end there, and every app went out directly.
  */
 object RebuildRetry {
     /** Tries after the first, each with the TUN held through its wait. */
@@ -408,6 +410,53 @@ object RebuildRetry {
         alwaysOn -> Step.OPEN
         else -> Step.STOP
     }
+}
+
+/**
+ * A connect that could not come up, once nothing will try it again by itself
+ * (a rebuild's tries are [RebuildRetry]'s) — what becomes of the phone. The
+ * reconnect plan's A-H1, under the owner's D5 and D3 (2026-12-03): a Reconnect
+ * by hand that failed, a tap on another server whose connect failed, a
+ * rebuild out of tries, a core gone for good — each closed the TUN, and every
+ * app went out directly over the ISP, the leak the VPN was on for, behind an
+ * error. Now, where the phone was inside a tunnel of ours, it stays there:
+ * the TUN held, carrying nothing, the error on screen and in the
+ * notification with its Stop, until the user connects again or stops. A
+ * connect from nothing still ends as before: the phone was outside the VPN
+ * already, and nobody asked for it to be cut off.
+ */
+object FailHold {
+    enum class Step {
+        /** The TUN stays held — no internet — with the error and a Stop, until the user acts. */
+        HOLD,
+        /** The TUN closed, the error said, the service stops — as before. */
+        END
+    }
+
+    /**
+     * [inside]: the phone was inside a tunnel of ours when this connect began
+     * (a session up, or a TUN held by an earlier failure, and not let go since).
+     * [tunHeld]: a TUN of ours holds the phone now. [canHold]: holding means
+     * something — not once Android refused the VPN interface (the permission
+     * gone, another VPN app in) or the service was destroyed.
+     */
+    fun step(inside: Boolean, tunHeld: Boolean, canHold: Boolean): Step =
+        if (inside && tunHeld && canHold) Step.HOLD else Step.END
+}
+
+/**
+ * How far apart a group's reloads are on the phone (GroupEvict.Evictor's
+ * reloadGap; the reconnect plan's A-H5). The desktop takes a set-aside member
+ * out of its running core, or puts it back, live (groupLive.js), so a minute
+ * there costs nothing. Here each reload is the whole session rebuilt — every
+ * connection the apps held is cut — and a group whose members come and go
+ * cut them once a minute. Five minutes: whatever changed meanwhile goes in the
+ * one reload. The first after a connect still goes at once; a member left in
+ * the running config a few minutes more is only knocked on by the core's own
+ * check (GroupEvict has why that matters, and over hours, not minutes).
+ */
+object GroupReload {
+    const val GAP_MS = 5 * 60_000L
 }
 
 /**

@@ -646,6 +646,56 @@ else
 	nft list chain inet irnetfree_ks lanblock | grep -q 'meta mark 0x00001f1e accept' || { echo "no accept for excluded devices"; nft list chain inet irnetfree_ks lanblock; unhold; exit 1; }
 fi
 
+say "R-H3 probe (informational, never fails the run): with dnsmasq's upstream port 53 rejected during the gap, do the router's own lookups, opkg's feed and the NTP names still work?"
+# The reconnect plan's R-H3 (the owner's D4): the kill switch table rejects what
+# the router FORWARDS, but dnsmasq's upstream lookups for the LAN are the
+# router's own OUTPUT and go to the ISP while the tunnel is down. The candidate
+# fix is an output-hook rule for the forwarding dnsmasq's port 53. It is NOT in
+# the product: the owner wants to see first whether the router's own NTP and
+# opkg survive it, since both resolve through that same dnsmasq. This loads the
+# candidate rule in a table of its own, beside the armed kill switch (the table
+# a rebuild's own block loads too — R-H1) with the gateway held down, asks, and
+# prints what it found. Nothing here can fail the run; the table is removed.
+(
+	set +e
+	RH3_UID=
+	for p in $(pidof dnsmasq); do
+		u="$(awk '/^Uid:/{print $2}' "/proc/$p/status" 2>/dev/null)"
+		[ -n "$u" ] && [ "$u" != 0 ] && RH3_UID="$u"
+	done
+	if [ -z "$RH3_UID" ]; then echo "R-H3 probe: no dnsmasq running as its own user — the candidate rule cannot name it; not probed"; exit 0; fi
+	RH3_FEED="$(sed -n 's#^src/gz [^ ]* \(https\{0,1\}://[^ ]*\).*#\1#p' /etc/opkg/distfeeds.conf | head -n1)"
+	RH3_HOST="$(echo "$RH3_FEED" | sed -n 's#^https\{0,1\}://\([^/:]*\).*#\1#p')"
+	RH3_NTP="$(uci -q get system.ntp.server | awk '{print $1}')"
+	rh3_ask() {
+		# $1: a label. Prints one line per question: the router's own lookup through dnsmasq, the feed fetch, the NTP name.
+		if [ -n "$RH3_HOST" ] && nslookup "$RH3_HOST" 127.0.0.1 >/dev/null 2>&1; then echo "R-H3 probe [$1]: lookup of $RH3_HOST through dnsmasq: answers"; else echo "R-H3 probe [$1]: lookup of ${RH3_HOST:-?} through dnsmasq: NO ANSWER"; fi
+		if [ -n "$RH3_FEED" ] && wget -q -T 15 -O /dev/null "$RH3_FEED/Packages.gz" 2>/dev/null; then echo "R-H3 probe [$1]: opkg's feed ($RH3_FEED/Packages.gz): fetched"; else echo "R-H3 probe [$1]: opkg's feed (${RH3_FEED:-?}): NOT FETCHED"; fi
+		if [ -n "$RH3_NTP" ] && nslookup "$RH3_NTP" 127.0.0.1 >/dev/null 2>&1; then echo "R-H3 probe [$1]: the NTP server's name ($RH3_NTP): resolves"; else echo "R-H3 probe [$1]: the NTP server's name (${RH3_NTP:-?}): DOES NOT RESOLVE"; fi
+	}
+	rh3_ask "before the rule, tunnel down"
+	if nft -f - <<RH3EOF
+table inet irnf_rh3_probe
+delete table inet irnf_rh3_probe
+table inet irnf_rh3_probe {
+	chain out {
+		type filter hook output priority filter - 5; policy accept;
+		oifname "lo" accept
+		meta skuid $RH3_UID udp dport 53 counter reject
+		meta skuid $RH3_UID tcp dport 53 counter reject
+	}
+}
+RH3EOF
+	then
+		rh3_ask "with dnsmasq's upstream port 53 rejected"
+		echo "R-H3 probe: the candidate rule's counters:"; nft list table inet irnf_rh3_probe 2>/dev/null | grep counter
+	else
+		echo "R-H3 probe: nft refused the candidate rule — not probed"
+	fi
+	exit 0
+) || true
+nft delete table inet irnf_rh3_probe 2>/dev/null || true
+
 say "the binary back: the gateway recovers by itself, the block lifts, the table stays (the VPN is still meant to be on)"
 unhold
 wait_back "kill switch recovery" 300

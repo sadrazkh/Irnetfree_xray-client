@@ -1,9 +1,13 @@
 package com.irnetfree.vpn.vpn
 
 import com.irnetfree.vpn.core.AppSettings
+import com.irnetfree.vpn.core.Canon
 import com.irnetfree.vpn.core.ConnectionPlan
 import com.irnetfree.vpn.core.EngineChoice
 import com.irnetfree.vpn.core.LocalAuth
+import com.irnetfree.vpn.core.PoolEntry
+import com.irnetfree.vpn.core.RouteRule
+import com.irnetfree.vpn.core.RoutingProfiles
 import com.irnetfree.vpn.core.ServerConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -152,8 +156,9 @@ class TunnelSetupTest {
             assertEquals(RebuildRetry.Step.HOLD, RebuildRetry.step(failed, alwaysOn = false))
             assertEquals(RebuildRetry.Step.HOLD, RebuildRetry.step(failed, alwaysOn = true))
         }
-        // Out of tries, the session ends with its error said: retrying for good
-        // was a phone off the VPN for hours behind a line nobody reads…
+        // Out of tries, the retries stop with the error said: retrying for good
+        // was a phone off the VPN for hours behind a line nobody reads (what the
+        // service does then — hold the TUN until the user acts — is FailHold's)…
         assertEquals(RebuildRetry.Step.STOP, RebuildRetry.step(RebuildRetry.TRIES, alwaysOn = false))
         assertEquals(RebuildRetry.Step.STOP, RebuildRetry.step(40, alwaysOn = false))
         // …unless Android wants this VPN up: the TUN is let go and the retry goes on.
@@ -169,6 +174,59 @@ class TunnelSetupTest {
             streak = n.streak
         }
         assertEquals(210_000L, held)
+    }
+
+    @Test fun aFailedConnectKeepsThePhoneInsideTheVpnOnlyWhereItWasInside() {
+        // The owner's D5 and D3 (the reconnect plan's A-H1): a Reconnect, a switch, a
+        // rebuild out of tries, a core gone for good — the TUN stays held, no internet,
+        // until the user connects again or stops. Ending let every app out directly.
+        assertEquals(FailHold.Step.HOLD, FailHold.step(inside = true, tunHeld = true, canHold = true))
+        // a connect from nothing: the phone was outside the VPN already, nobody asked to cut it off
+        assertEquals(FailHold.Step.END, FailHold.step(inside = false, tunHeld = true, canHold = true))
+        assertEquals(FailHold.Step.END, FailHold.step(inside = false, tunHeld = false, canHold = true))
+        // nothing left to hold it in, or holding means nothing: Android refused the interface, the service is gone
+        assertEquals(FailHold.Step.END, FailHold.step(inside = true, tunHeld = false, canHold = true))
+        assertEquals(FailHold.Step.END, FailHold.step(inside = true, tunHeld = true, canHold = false))
+        // the rebuild's own tries are unchanged (D-030): held through three waits, then the hold above
+        assertEquals(RebuildRetry.Step.HOLD, RebuildRetry.step(0, alwaysOn = false))
+        assertEquals(RebuildRetry.Step.STOP, RebuildRetry.step(RebuildRetry.TRIES, alwaysOn = false))
+    }
+
+    @Test fun aReconnectHandsTheBuilderWhatAConnectDid_singleChainPoolAndAdvancedWithAndWithoutABase() {
+        // Android's hard reconnect is connect() again: the same prepare, the same
+        // coreConfig. What the reconnect phase adds only reads the plan (StallWatch,
+        // FailHold) and feeds nothing back: the config is the one a connect builds —
+        // advanced routing and its chains included (the owner's standing rule).
+        fun srv(id: String): ServerConfig {
+            val ob = JSONObject().put("protocol", "vless")
+                .put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject().put("address", "$id.example").put("port", 443)
+                    .put("users", JSONArray().put(JSONObject().put("id", "u-$id").put("encryption", "none"))))))
+                .put("streamSettings", JSONObject().put("network", "ws").put("security", "tls")
+                    .put("tlsSettings", JSONObject().put("serverName", "$id.example"))
+                    .put("wsSettings", JSONObject().put("path", "/ws").put("headers", JSONObject().put("Host", "$id.example"))))
+            return ServerConfig(id, id, "vless", "$id.example", 443, ob)
+        }
+        val a = srv("a"); val b = srv("b")
+        val byId = mapOf("a" to a, "b" to b)
+        val chains = mapOf("c1" to listOf(a, b))
+        val rules = listOf(RouteRule("domain", "x.example", "a"), RouteRule("domain", "y.example", "chain:c1"))
+        val plans: List<ConnectionPlan> = listOf(
+            ConnectionPlan.Single(a),
+            ConnectionPlan.Chain("c", listOf(a, b), "c1"),
+            ConnectionPlan.Pool(listOf(PoolEntry("p1", "P", "b", 60001, 60002, true)), "a", byId, chains),
+            ConnectionPlan.Advanced(rules, "b", byId, chains),
+            ConnectionPlan.Advanced(rules, "b", byId, chains, defVia = RoutingProfiles.VIA_INHERIT, base = "a")
+        )
+        for (s in listOf(AppSettings(blockAds = false), AppSettings(blockAds = false, routingMode = "bypass-ir"))) {
+            for (plan in plans) {
+                val connect = TunnelSetup.coreConfig(EngineChoice.XRAY, plan, s, true, emptyMap(), null, null) { _ -> }
+                StallWatch.watches(plan, s.routingMode)
+                FailHold.step(inside = true, tunHeld = true, canHold = true)
+                val reconnect = TunnelSetup.coreConfig(EngineChoice.XRAY, plan, s, true, emptyMap(), null, null) { _ -> }
+                assertEquals(plan.javaClass.simpleName, connect.engine, reconnect.engine)
+                assertEquals(plan.javaClass.simpleName, Canon.of(JSONObject(connect.json)), Canon.of(JSONObject(reconnect.json)))
+            }
+        }
     }
 
     @Test fun whatAMoveWroteBesideTheGenerationIsReadWhole() {

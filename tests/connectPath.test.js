@@ -172,8 +172,9 @@ test('a TUN connect whose tunnel is not up at its end gives back the guard its r
   // the recovery says so, on both of its paths, in both mirrors; a reapply passes it on
   const rec = (file, end) => sliceBetween(file, 'async function runRecovery(reason, attempt) {', end);
   const main = rec('main.js', '\n}\n');
-  assert.match(main, /res = await reapplyConnection\(\{ recovery: true \}\);/);
-  assert.match(main, /res = await doConnect\(serverId, \{ holdKillSwitch: held, recovery: true \}\);/);
+  // (phase 3R, H1: the desktop's recovery has one path — the hard reconnect — which hands `recovery` on to the reapply)
+  assert.match(main, /res = await hardReconnect\(reason, \{ recovery: true, attempt \}\);/);
+  assert.match(sliceBetween('main', 'async function hardReconnect(reason, opts = {}) {', '\n}\n'), /const recovery = !!opts\.recovery;[\s\S]*const res = await reapplyConnection\(\{ recovery, hard: \{ allow, onDials, beforeConnect \} \}\);/);
   assert.match(rec('service.js', '\n  }\n'), /res = \(xray && xray\.running\) \? await reapplyConnection\(\{ recovery: true \}\) : await doConnect\(serverId, \{ recovery: true \}\);/);
   assert.match(sliceBetween('service', 'async function reapplyConnection(opts = {}) {', '\n  }\n'), /r = await doConnect\(serverId, \{ recovery: !!opts\.recovery \}\);/);
   assert.match(sliceBetween('service', 'function doConnect(serverId, opts) {', '\n  }\n'), /const p = connectOnce\(serverId, opts\);/);
@@ -300,8 +301,9 @@ test('both mirrors decide mux after the names are resolved and before the config
     assert.match(body, /serverEditPending = false;\n\s*liveMux = mux\.ids\.length \? mux : null;/, `${label}: the connect records what it muxed`);
   }
   // `opts.recovery` is what every recovery's rebuild passes, in both mirrors (runRecovery → doConnect / reapplyConnection)
-  assert.match(MAIN, /res = await doConnect\(serverId, \{ holdKillSwitch: held, recovery: true \}\);/);
-  assert.match(MAIN, /r = await doConnect\(serverId, \{ holdKillSwitch: armed, recovery: !!opts\.recovery \}\);/);
+  // (phase 3R, H1: runRecovery → hardReconnect → reapplyConnection → doConnect; the hard reconnect adds only its onDials hook)
+  assert.match(MAIN, /res = await hardReconnect\(reason, \{ recovery: true, attempt \}\);/);
+  assert.match(MAIN, /r = await doConnect\(serverId, Object\.assign\(\{ holdKillSwitch: armed, recovery: !!opts\.recovery \}, opts\.hard \? \{ onDials: opts\.hard\.onDials \} : \{\}\)\);/);
   assert.match(SERVICE, /res = \(xray && xray\.running\) \? await reapplyConnection\(\{ recovery: true \}\) : await doConnect\(serverId, \{ recovery: true \}\);/);
   assert.match(MAIN, /^let liveMux = null;$/m);
   assert.match(SERVICE, /^ {2}let liveMux = null;$/m);

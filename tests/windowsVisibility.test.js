@@ -764,7 +764,7 @@ test('the wiring: setConnUI repaints the lines, a language switch the banner, an
 
 /* --------- a connect that fails before a tunnel: a guard stranded by a give-up is given back --------- */
 
-function failedConnectHarness({ active = false, running = false, others = 0 } = {}) {
+function failedConnectHarness({ active = false, running = false, others = 0, blockHeld = false } = {}) {
   const released = [];
   const logs = [];
   const ctx = vm.createContext({
@@ -777,7 +777,9 @@ function failedConnectHarness({ active = false, running = false, others = 0 } = 
     // doConnect's error status (plan 01 A4): no 'connecting' went out here, so none is said
     conn: { state: 'disconnected' }, connGen: 1, disconnectGen: 0
   });
-  vm.runInContext([mainFn('guardInUse'), mainFn('releaseGuardAfterFailedConnect'), mainFn('doConnect')].join('\n'), ctx);
+  // (phase 3R, H4: the release is skipped while a hard reconnect holds a block — `blockHeld`)
+  ctx.hardBlock = !!blockHeld; ctx.killEngaged = !!blockHeld;
+  vm.runInContext([mainFn('guardInUse'), mainFn('blockHeldForReconnect'), mainFn('releaseGuardAfterFailedConnect'), mainFn('doConnect')].join('\n'), ctx);
   return { ctx, released, logs };
 }
 const settle = () => new Promise((r) => setTimeout(r, 20));
@@ -789,7 +791,8 @@ test('a connect that fails before any tunnel gives a guard held by a given-up re
   assert.equal(h.released.length, 1, 'the adapters get their resolvers back');
   assert.equal(h.logs.at(-1).level, 'info');
   // a recovery keeps its hold (runRecovery retries the tunnel), a live tunnel or another connect owns the guard
-  for (const [opts, shape] of [[{ recovery: true }, {}], [undefined, { active: true, running: true }], [undefined, { others: 1 }]]) {
+  // …and (phase 3R, H4) a block a hard reconnect holds keeps the guard with it: its banner is the way out
+  for (const [opts, shape] of [[{ recovery: true }, {}], [undefined, { active: true, running: true }], [undefined, { others: 1 }], [undefined, { blockHeld: true }]]) {
     const k = failedConnectHarness(shape);
     await assert.rejects(k.ctx.doConnect('srv', opts));
     await settle();

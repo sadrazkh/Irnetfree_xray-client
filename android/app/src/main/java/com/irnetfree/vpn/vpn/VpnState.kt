@@ -57,7 +57,8 @@ object VpnState {
         if (error != null && error.isNotBlank()) { _lastError.value = error; addLog("⚠ $error") }
         if (s == ConnState.CONNECTED) { if (_connectedSince.value == 0L) _connectedSince.value = System.currentTimeMillis() }
         // ERROR is reached only once the tunnel is down (XrayVpnService.stopAll
-        // keeps it through the teardown), so it ends the session like DISCONNECTED.
+        // keeps it through the teardown) — or held, carrying nothing (held) —
+        // so it ends the session like DISCONNECTED.
         if (s == ConnState.DISCONNECTED || s == ConnState.ERROR) { _connectedSince.value = 0L; _traffic.value = Traffic(); _health.value = null }
         if (s == ConnState.CONNECTING) _health.value = null
         if (s != ConnState.CONNECTED) _lanShared.value = null
@@ -91,6 +92,16 @@ object VpnState {
     private val _lockdown = MutableStateFlow(false)
     val lockdown: StateFlow<Boolean> = _lockdown
     fun setLockdown(v: Boolean) { _lockdown.value = v }
+
+    /**
+     * A TUN of ours is held, carrying nothing (XrayVpnService.heldTun): the
+     * phone has no internet until a connect takes over or the user stops it —
+     * a failed rebuild's wait, a failed Reconnect (FailHold), a switch on its
+     * way. Under ERROR it is what the screen offers Reconnect and Stop for.
+     */
+    private val _held = MutableStateFlow(false)
+    val held: StateFlow<Boolean> = _held
+    fun setHeld(v: Boolean) { _held.value = v }
     /**
      * One line more, the oldest beyond 300 dropped, with the time of day in
      * front ("14:32:07 …": a report that it "dropped in the middle" can then be

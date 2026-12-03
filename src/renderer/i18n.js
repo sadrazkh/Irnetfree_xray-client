@@ -1291,6 +1291,7 @@ const I18N = {
     'kill.routerOff': 'VPN را خاموش کن',
     'kill.routerArmed': '✓ فعال — هر وقت تونل قطع شود، اینترنت شبکه بسته می‌شود',
     'kill.opened': 'اینترنت باز شد',
+    'kill.reconnectHold': '⛔ اتصال مجدد ناموفق بود — برای این‌که چیزی نشت نکند اینترنت بسته مانده است. دوباره تلاش کن، یا اینترنت را باز کن.',
 
     'netauto.title': 'اتصال مجدد خودکار هنگام تغییر شبکه',
     'netauto.sub': 'اگر اینترنت عوض شد (وای‌فای/کابل/بیدارشدن از خواب)، تونل خودکار بازسازی می‌شود',
@@ -1306,6 +1307,7 @@ const I18N = {
     'state.waiting': 'منتظر اینترنت… (تلاش {n})',
     'net.reconnected': 'اتصال بعد از تغییر شبکه برقرار شد',
     'net.failed': 'شبکه عوض شد و اتصال مجدد ناموفق بود',
+    'net.verifyFailed': 'اتصال دوباره ساخته شد ولی سرور جواب نمی‌دهد — دوباره تلاش کن یا کانفیگ دیگری را امتحان کن',
     'net.dropFailed': 'اتصال مدام قطع می‌شود و اتصال مجدد ناموفق بود — دوباره وصل شوید',
     'state.reconnectingDrop': 'اتصال قطع شد — اتصال مجدد…',
     'net.shutdownCancelled': 'خاموش‌شدن سیستم لغو شد ولی اتصال برای آن قطع شده بود — دوباره وصل شوید',
@@ -2995,6 +2997,7 @@ const I18N = {
     'kill.routerOff': 'Turn the VPN off',
     'kill.routerArmed': '✓ Armed — whenever the tunnel is down, LAN internet is blocked',
     'kill.opened': 'Internet unblocked',
+    'kill.reconnectHold': '⛔ The reconnect failed — the internet stays blocked so nothing leaks. Try again, or unblock it.',
 
     'netauto.title': 'Reconnect automatically when the network changes',
     'netauto.sub': 'If your internet changes (Wi-Fi/ethernet/wake from sleep) the tunnel is rebuilt automatically',
@@ -3010,6 +3013,7 @@ const I18N = {
     'state.waiting': 'Waiting for internet… (attempt {n})',
     'net.reconnected': 'Reconnected after the network change',
     'net.failed': 'The network changed and reconnecting failed',
+    'net.verifyFailed': 'The connection was rebuilt but the server does not answer — try again, or try another config',
     'net.dropFailed': 'The connection keeps dropping and reconnecting failed — connect again',
     'state.reconnectingDrop': 'Connection dropped — reconnecting…',
     'net.shutdownCancelled': 'The shutdown was cancelled, but the connection had already been taken down for it — connect again',

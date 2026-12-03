@@ -1,5 +1,6 @@
 package com.irnetfree.vpn.core
 
+import com.irnetfree.vpn.vpn.GroupReload
 import com.irnetfree.vpn.vpn.TunnelSetup
 import org.json.JSONArray
 import org.json.JSONObject
@@ -122,6 +123,33 @@ class GroupEvictTest {
         h.update(payload(behind, listOf(true, false, true)))
         now += 200_000
         assertEquals(emptyList<GroupEvict.Line>(), h.update(payload(behind, listOf(true, false, true))))
+    }
+
+    @Test fun onThePhoneReloadsAreFiveMinutesApart_andOneTakesWhatChangedMeanwhile() {
+        // The reconnect plan's A-H5: a reload here is the whole session rebuilt — every
+        // connection cut — not the desktop's live change, and it came once a minute.
+        assertTrue(GroupReload.GAP_MS > GroupEvict.RELOAD_GAP_MS)
+        var now = 9_000_000L
+        val e = GroupEvict.Evictor(now = { now }, reloadGap = GroupReload.GAP_MS)
+        e.reset(ConnectionPlan.Single(grp))
+        val cfg = built(ConnectionPlan.Single(grp))
+        e.update(payload(cfg, listOf(true, false, true)))
+        now += 91_000
+        assertEquals(1, e.update(payload(cfg, listOf(true, false, true))).size)
+        assertTrue("the first since the connect: at once", e.takeReload())
+        val reloadedAt = now
+        // c stops answering too, and is set aside 91 s later: wanted, but not yet
+        e.update(payload(cfg, listOf(true, false, false)))
+        now += 91_000
+        assertEquals(1, e.update(payload(cfg, listOf(true, false, false))).size)
+        assertTrue(e.wantsReload())
+        assertFalse("a minute and a half after the last reload", e.takeReload())
+        now = reloadedAt + 4 * 60_000L
+        assertFalse("four minutes", e.takeReload())
+        now = reloadedAt + GroupReload.GAP_MS
+        assertTrue(e.takeReload())
+        assertEquals("one reload leaves both out", listOf(kb, kc), e.skip())
+        assertFalse("taken once", e.takeReload())
     }
 
     @Test fun aSetAsideMember_testedAfter3min_doublingTo24min_backOnlyAfterTwoAnswers_reloads60sApart_aFailedOneAskedAgain() {

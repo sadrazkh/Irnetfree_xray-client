@@ -67,7 +67,9 @@ const { migrateSettings } = require('./settingsMigrate');
 const MODS = require('../renderer/modules');
 const { migrateProfiles, mirrorToSettings, mirrorFromSettings, isAdvancedSelection, profileIdOf, resolveBaseTargets, advancedTargets, resolveProcessRules, liveRoutingOf, routingPendingKeys } = require('./routingProfiles');
 const { NetWatcher, fingerprint } = require('./netWatcher');
-const { DropBudget } = require('./dropBudget');
+const { createRebuildPolicy, POLICIES, STALLED } = require('./host/rebuildPolicy');   // how often a connection is rebuilt by itself (both hosts)
+const { verifyTunnel, dohIpsOf, dialScope } = require('./host/reconnect');           // a hard reconnect's verify and its block's holes (both hosts)
+const { KILL_RULE, KILL_RULES, ALL_RULES, V6_ALL, scopedBlock, addArgs, deleteArgs, showArgs } = require('./killSwitchWin');
 const { isWebUrl, isAppPage } = require('./urlGuard');
 const { runElevatedRelaunch } = require('./relaunch');
 const { schtasksCreateArgs, schtasksDeleteArgs, schtasksQueryXmlArgs, taskExeFromXml, autostartStale, autostartExe, loginItemSettings, startsHidden } = require('./autostart');
@@ -145,10 +147,23 @@ let recovering = false;        // a network-change recovery is in flight
 let recoverQueued = null;      // reason of a trigger that arrived during that recovery
 let recoverGen = 0;            // bumped by doDisconnect(); an older recovery no longer owns `recovering`
 let recoveryRun = null;        // the runRecovery() in flight, for a drop to wait on
-const RECOVER_BACKOFF_MS = [2000, 5000, 15000];
-// Drops the connection may take on its own (core exit, TUN death, failed reload)
-// before the app stops rebuilding it — see onConnectionDrop / dropBudget.js.
-const drops = new DropBudget();
+// How often the connection is rebuilt by itself, and when that stops: the one
+// policy both hosts use (host/rebuildPolicy.js), with the desktop's numbers —
+// three drops in five minutes (core exit, TUN death, failed reload, a stall;
+// see onConnectionDrop / dropBudget.js), the 2/5/15 s backoff, and at most one
+// rebuild per ten minutes of a tunnel that is up and does not answer.
+const drops = createRebuildPolicy(POLICIES.desktop);
+const RECOVER_BACKOFF_MS = POLICIES.desktop.backoffMs;
+// Bumped by every hardReconnect() and by doDisconnect(): an older hard
+// reconnect that finds it moved no longer owns the block, the verify or the
+// last word (see hardReconnect).
+let hardGen = 0;
+// The firewall block in place is a hard reconnect's own: armed for its
+// rebuild, or kept after it failed (the owner's D3: it stays until the user
+// acts). While it stands a failed connect does not give the leak guard back
+// (releaseGuardAfterFailedConnect). Cleared by every disarm.
+let hardBlock = false;
+let hardBlockWarned = false;   // "could not be armed" said once while the kill-switch setting is off
 // Bumped by doDisconnect() and by every doConnect(). doConnect awaits half a
 // dozen times and the user can press the power button in any of those gaps: from
 // that moment the older call no longer speaks for the app, so it must not emit a
@@ -430,15 +445,19 @@ let pathCut = false;
 function cutHelloOnDeadRoute() {
   // nothing in the live config to cut (a WireGuard, a config with its own way to dial): no restart for it
   const live = liveDiagnostics && liveDiagnostics.config;
-  if (pathCut || !live || !wouldCut(live.outbounds)) return;
+  if (pathCut || !live || !wouldCut(live.outbounds)) return false;
   pathCut = true;
   queueReload('The way out stopped answering: TLS hellos are cut from here on, in case the path reads them').catch((e) => send('log', { line: 'The reload to cut TLS hellos failed: ' + ((e && e.message) || e), level: 'warn' }));
+  return true;   // a reload is on its way
 }
 
 // Whether the live connection's way out still answers (routeWatch.js)
+let stallSkip = false;   // the dead route's first answer was the hello-cut reload: that goes first, the rebuild waits for the next two misses
 const routeWatch = createRouteWatch({
   probe: async (port) => !!(await httpThroughProxy(port, { host: 'cp.cloudflare.com', port: 80, path: '/generate_204', timeout: 8000 })).ok,
-  onChange: (notice) => { send('route-health', { notice }); if (notice) cutHelloOnDeadRoute(); },
+  onChange: (notice) => { send('route-health', { notice }); stallSkip = !!notice && cutHelloOnDeadRoute(); },
+  // every second miss in a row: the tunnel is up and passes nothing — rebuilt, within the policy's limits (onRouteStalled)
+  onStall: () => { if (stallSkip) { stallSkip = false; return; } onRouteStalled(); },
   // conn.state, not the last status: proxy-only after a failed recovery says 'reconnect-failed' and is connected
   busy: () => conn.state !== 'connected' || connectsInFlight.size > 0 || recovering || !!recoverTimer || xrayReloading > 0
 });
@@ -632,8 +651,16 @@ function lanIp() {
 /* ----------------------------- kill switch ----------------------------- */
 // Blocks ALL outbound traffic (Windows firewall) if the VPN drops unexpectedly,
 // so nothing leaks. The user must disarm (or reconnect) to restore internet.
-const KILL_RULE = 'IRNetFree KillSwitch';
+// (the rule names and their netsh arguments: killSwitchWin.js)
 let killEngaged = false;
+// The shape of the block in place: null — the blanket rule (`remoteip=any`) —
+// or the scoped rules of a hard reconnect ({ slot, key }: which of the two
+// IPv4 rule names holds the list, and the list). See armScopedBlock.
+let killScope = null;
+// netsh refused a scoped list once: the blanket rule from then on (the owner's D2 fallback)
+let scopeRefused = false;
+// the scoped rule names are swept once per run (a crash can have left them), and after that only when they were added
+let scopedSwept = false;
 
 /**
  * `added` says whether THIS call put the rule in — a caller that lifts only
@@ -651,6 +678,7 @@ async function armKillSwitch() {
     await netsh(['advfirewall', 'firewall', 'delete', 'rule', `name=${KILL_RULE}`]).catch(() => {});
     await netsh(['advfirewall', 'firewall', 'add', 'rule', `name=${KILL_RULE}`,
       'dir=out', 'action=block', 'protocol=any', 'remoteip=any']);
+    killScope = null;   // a scoped rule believed in place was gone (killRulePresent): the blanket rule is the block now
     killEngaged = true;
     return { ok: true, added: true };
   } catch (e) {
@@ -658,15 +686,101 @@ async function armKillSwitch() {
   }
 }
 
-/** Whether the kill-switch rule exists (netsh fails "No rules match" when not). */
+/** Whether the kill-switch rule exists (netsh fails "No rules match" when not) — the blanket rule, or the scoped block's IPv4 rule. */
 function killRulePresent() {
-  return netsh(['advfirewall', 'firewall', 'show', 'rule', `name=${KILL_RULE}`]).then(() => true, () => false);
+  return netsh(showArgs(killScope ? KILL_RULES.v4[killScope.slot] : KILL_RULE)).then(() => true, () => false);
+}
+
+/**
+ * Put the block in one shape: `remoteip` null — the blanket rule — or a scoped
+ * IPv4 list (killSwitchWin.js scopedBlock). The new rule goes in BEFORE the
+ * old one is deleted: two block rules together block the union of what each
+ * blocks, so a change of scope — or from the blanket rule a drop armed to a
+ * rebuild's scoped one — has no moment without a block. Throws what netsh
+ * says when it refuses the add, with the block as it was.
+ */
+async function setKillRules(remoteip) {
+  const was = killScope;
+  if (remoteip == null) {
+    await netsh(deleteArgs(KILL_RULE)).catch(() => {});
+    await netsh(addArgs(KILL_RULE, 'any'));
+    killScope = null;
+    killEngaged = true;
+    if (was) for (const name of [...KILL_RULES.v4, KILL_RULES.v6]) await netsh(deleteArgs(name)).catch(() => {});
+    return;
+  }
+  const slot = was ? 1 - was.slot : 0;
+  scopedSwept = false;
+  await netsh(deleteArgs(KILL_RULES.v4[slot])).catch(() => {});   // a leftover in the slot about to be filled
+  try {
+    await netsh(addArgs(KILL_RULES.v4[slot], remoteip));
+    if (!was) {
+      await netsh(deleteArgs(KILL_RULES.v6)).catch(() => {});
+      await netsh(addArgs(KILL_RULES.v6, V6_ALL));
+    }
+  } catch (e) {
+    // half a scoped block is none: what this call added goes, what stood before it stays
+    await netsh(deleteArgs(KILL_RULES.v4[slot])).catch(() => {});
+    if (!was) await netsh(deleteArgs(KILL_RULES.v6)).catch(() => {});
+    throw e;
+  }
+  killScope = { slot, key: remoteip };
+  killEngaged = true;
+  // the rule this one replaces: the other slot's, or the blanket rule an unexpected drop armed
+  await netsh(deleteArgs(was ? KILL_RULES.v4[was.slot] : KILL_RULE)).catch(() => {});
+}
+
+/**
+ * A hard reconnect's block (hardReconnect; the owner's D1 and D2): everything
+ * but `allow` — the addresses the core dials by itself and the DoH resolvers
+ * its lookups ask — so the rebuild can look its servers up afresh, reach them
+ * and be verified while nothing else leaves. `allow` null, a hole that cannot
+ * be named (an IPv6 server, a name nobody resolved), the hidden setting
+ * `reconnectBlock: 'blanket'` or a list netsh refuses: the blanket rule
+ * instead, which the caller lifts once the tunnel is up and verifies after.
+ * → { ok, added, scoped, error }: `added` as armKillSwitch says it, `scoped`
+ * which shape is in place.
+ */
+async function armScopedBlock(allow) {
+  if (process.platform !== 'win32') return { ok: false, error: 'windows only' };
+  const want = (scopeRefused || getSettings().reconnectBlock === 'blanket') ? { ok: false, reason: 'off' } : scopedBlock(allow);
+  const key = want.ok ? want.remoteip : null;
+  const present = killEngaged && await killRulePresent();
+  if (present && (killScope ? killScope.key : null) === key) return { ok: true, added: false, scoped: key != null };
+  try {
+    if (key != null) {
+      try {
+        await setKillRules(key);
+        return { ok: true, added: !present, scoped: true };
+      } catch (e) {
+        // a blanket rule already in place (a drop's) stays as it is: still a block
+        if (present && !killScope) return { ok: true, added: false, scoped: false };
+        // the blanket rule tells a list netsh will not take from a firewall it may not change at all
+        await setKillRules(null);
+        scopeRefused = true;
+        send('log', { line: 'The firewall did not take the scoped block (' + ((e && e.message) || e) + ') — blocking everything during a rebuild instead, lifted once the tunnel is up', level: 'warn' });
+        return { ok: true, added: !present, scoped: false };
+      }
+    }
+    if (present && !killScope) return { ok: true, added: false, scoped: false };
+    await setKillRules(null);
+    return { ok: true, added: !present, scoped: false };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || String(e) };
+  }
 }
 
 async function disarmKillSwitch() {
   killEngaged = false;
+  hardBlock = false;
+  const scoped = killScope;
+  killScope = null;
   if (process.platform !== 'win32') return;
-  try { await netsh(['advfirewall', 'firewall', 'delete', 'rule', `name=${KILL_RULE}`]); } catch {}
+  // The scoped rules too: always the first time (a crash can have left them:
+  // the user is never permanently blocked), after that only when they went in.
+  const names = (scoped || !scopedSwept) ? ALL_RULES : [KILL_RULE];
+  scopedSwept = true;
+  for (const name of names) { try { await netsh(deleteArgs(name)); } catch {} }
 }
 
 /** The one page the window shows — and the only one it may navigate to (see urlGuard.js). */
@@ -1423,6 +1537,11 @@ function doConnect(serverId, opts) {
   return p;
 }
 
+/** A hard reconnect's block is in place — armed for its rebuild, or kept after it failed (hardReconnect; the owner's D3). */
+function blockHeldForReconnect() {
+  return hardBlock && killEngaged;
+}
+
 /**
  * A connect that failed before any tunnel came up (a refused config, the core
  * not starting): a guard still held for a reconnect that was given up points
@@ -1432,6 +1551,7 @@ function doConnect(serverId, opts) {
  * connect is being built (the guard is theirs). A recovery keeps its hold.
  */
 async function releaseGuardAfterFailedConnect() {
+  if (blockHeldForReconnect()) return null;   // a hard reconnect's block stands: the guard stays with it (its banner is the way out)
   if (guardInUse()) return null;
   const r = await releaseStrandedGuard(leakGuard);
   if (r && r.released) send('log', { line: 'The connect failed before a tunnel came up — the adapters’ DNS, held for the last connection, is theirs again', level: 'info' });
@@ -1440,7 +1560,9 @@ async function releaseGuardAfterFailedConnect() {
 
 /**
  * @param {string} serverId
- * @param {{ holdKillSwitch?: boolean, recovery?: boolean }} [opts] `holdKillSwitch`
+ * @param {{ holdKillSwitch?: boolean, recovery?: boolean, onDials?: Function }} [opts] `onDials`:
+ *   told, before the core starts, what this connect dials by itself — a hard
+ *   reconnect scopes its block to it (hardReconnect). `holdKillSwitch`
  *   keeps an already armed kill-switch block in place instead of clearing it up
  *   front — used by reapplyConnection() so the gap between the old and the new
  *   tunnel can't leak. `recovery`: runRecovery will retry a tunnel that fails
@@ -1604,6 +1726,17 @@ async function connectOnce(serverId, opts = {}) {
   const { plan, label, entryAddrs, config, geoWarn, engine } = buildActive(serverId, settings);
   // Every address the core will dial by itself, for the tunnel's bypass.
   const pinnedIps = pinnedEntryIps(config, entryAddrs, settings);
+  // A hard reconnect's block leaves exactly these reachable (hardReconnect):
+  // told here, before the core starts, with the list the tunnel's bypass gets
+  // below. It builds nothing and changes nothing in this connect.
+  if (opts.onDials) {
+    await opts.onDials({
+      addrs: [...entryAddrs, ...resolverBypassIpsOf(config), ...echResolverIpsOf(config), ...pinnedIps, ...(perApp ? perApp.bypass : [])],
+      pinned: [...Object.keys(settings.entryHostIps || {}), ...Object.keys(settings.wgEndpointIps || {})],
+      tun: !!settings.tunMode
+    });
+    if (stale()) return abandoned;
+  }
   // A JSON server set to run raw, said once per connect: run as written, or —
   // in a chain, advanced routing or the pool — used in its full form.
   for (const note of rawModeNotes(plan, settings, RAW_OPTS)) send('log', note);
@@ -2174,7 +2307,8 @@ function connectHints(plan, { tun = false } = {}) {
  */
 async function reapplyConnection(opts = {}) {
   const serverId = store.get('activeServerId', null);
-  if (!serverId || !xray || !xray.running) return { ok: false, error: 'not connected' };
+  // (a hard reconnect also rebuilds over a core that is gone: the teardown then finds little to stop)
+  if (!serverId || !xray || (!xray.running && !opts.hard)) return { ok: false, error: 'not connected' };
 
   // The teardown below is several awaits long and doConnect()'s own token cannot
   // cover it — that token is taken AFTER the teardown, so it is the newest
@@ -2189,9 +2323,12 @@ async function reapplyConnection(opts = {}) {
 
   const lang = getSettings().lang === 'en' ? 'en' : 'fa';
   let armed = false;
-  if (getSettings().killSwitch) {
-    const r = await armKillSwitch();
+  // A hard reconnect blocks whatever the kill-switch setting says (the owner's
+  // D1), with the block the core can work under (armScopedBlock; D2).
+  if (getSettings().killSwitch || opts.hard) {
+    const r = opts.hard ? await armScopedBlock(opts.hard.allow) : await armKillSwitch();
     armed = !!(r && r.ok);
+    if (armed && opts.hard) hardBlock = true;
     // A disconnect (Cancel) that landed during the arm has already said
     // 'disconnected': a 'connecting' after it put the window back on
     // "Connecting…" for good, over nothing. And its disarm may have run before
@@ -2202,9 +2339,13 @@ async function reapplyConnection(opts = {}) {
       if (armed && connGen === disconnectGen) { try { await disarmKillSwitch(); } catch {} send('killswitch', { engaged: false }); }
       return { ok: false, stale: true };
     }
-    send('killswitch', { engaged: armed, error: r && r.error });
-    if (armed) send('log', { line: 'Kill switch engaged for a settings reconnect — internet blocked until the tunnel is back', level: 'warn' });
-    else if (process.platform === 'win32') send('log', { line: 'Kill switch could not be armed for the reconnect (run as admin): ' + (r && r.error), level: 'warn' });
+    // `pending`: a rebuild's own block, a few seconds long — the window raises its banner only if it stays (a failure)
+    send('killswitch', Object.assign({ engaged: armed, error: r && r.error }, opts.hard ? { why: 'reconnect', pending: armed } : {}));
+    if (armed) send('log', { line: opts.hard ? `Internet blocked for the rebuild (${r.scoped ? 'only the VPN servers and the DoH resolvers stay reachable' : 'everything, until the tunnel is up'}) — lifted once the tunnel is back and answers` : 'Kill switch engaged for a settings reconnect — internet blocked until the tunnel is back', level: 'warn' });
+    else if (process.platform === 'win32' && (getSettings().killSwitch || !hardBlockWarned)) {
+      hardBlockWarned = true;   // with the setting off: said once, not at every rebuild of a session that is not elevated
+      send('log', { line: 'Kill switch could not be armed for the reconnect (run as admin): ' + (r && r.error), level: 'warn' });
+    }
   }
 
   send('status', { state: 'connecting', serverId });
@@ -2273,16 +2414,23 @@ async function reapplyConnection(opts = {}) {
   // releasing it here could unblock a machine that operation chose to keep shut.
   if (gen !== connGen) return { ok: false, stale: true };
 
+  // A hard reconnect's own step between the teardown and the connect (the hello cut, asked again by hand).
+  if (opts.hard && opts.hard.beforeConnect) {
+    await opts.hard.beforeConnect();
+    if (gen !== connGen) return { ok: false, stale: true };
+  }
+
   let r;
   try {
-    r = await doConnect(serverId, { holdKillSwitch: armed, recovery: !!opts.recovery });
+    r = await doConnect(serverId, Object.assign({ holdKillSwitch: armed, recovery: !!opts.recovery }, opts.hard ? { onDials: opts.hard.onDials } : {}));
   } catch (e) {
     appliedSettings = null;
     // the proxy kept above must not stay aimed at a core that did not come back
     try { await setSystemProxy(false, {}); } catch {}
     if (armed) {
       send('log', { line: 'Reconnect failed — the internet stays blocked by the kill switch: ' + e.message, level: 'error' });
-      send('killswitch', { engaged: true });
+      // (inside a recovery the banner waits for the give-up: the next attempt is seconds away)
+      send('killswitch', Object.assign({ engaged: true }, opts.hard ? { why: 'reconnect', pending: !!opts.recovery } : {}));
     }
     // Inside a recovery the attempt's failure is no "error" for the window:
     // runRecovery says "reconnecting" with the next wait at once (service.js
@@ -2301,14 +2449,211 @@ async function reapplyConnection(opts = {}) {
   // machine at a moment that operation chose to keep blocked.
   if (r && r.stale) return { ok: false, stale: true };
 
-  if (armed) {
+  // (a hard reconnect lifts its own block, once the tunnel it built answers: hardReconnect)
+  if (armed && !opts.hard) {
     await disarmKillSwitch();
     send('killswitch', { engaged: false });
     send('log', { line: 'Kill switch released — tunnel is back up', level: 'info' });
   }
   // Pass doConnect()'s one non-throwing failure through: the tunnel is up but
   // TUN is not, so this is not a complete reconnect for whoever asked for one.
-  return { ok: true, tunError: (r && r.tunError) || null };
+  return Object.assign({ ok: true, tunError: (r && r.tunError) || null }, opts.hard ? { armed } : {});
+}
+
+/**
+ * The hard reconnect (the reconnect plan, H1–H4): what Disconnect + Connect
+ * fixes, with the traffic held for the whole gap. One function for the
+ * Reconnect button, a settings apply and every automatic recovery:
+ *
+ *   by hand: end the recovery in flight — its pending retry, its queued
+ *     trigger and its lock, which has no timeout (a stuck PowerShell held it
+ *     for good and every later trigger only queued) — and start the network
+ *     watcher afresh (its busy flag has none either);
+ *   block: the firewall, whatever the kill-switch setting says (D1). Under TUN
+ *     the scoped block — only what the core dials by itself and the DoH
+ *     resolvers stay reachable — so the lookups below are fresh and the verify
+ *     runs under it; otherwise the blanket rule (armScopedBlock; D2);
+ *   the existing teardown and the existing connect, unchanged
+ *     (reapplyConnection → doConnect): the guard held, the tunnel, the core,
+ *     the bypass and the bindings rebuilt. The entry servers' names are asked
+ *     afresh there (withEntryHostIps): the DoH holes are what lets them answer
+ *     under the held guard, where they used to fall back to the last addresses;
+ *   the hello cut asked again (by hand, with no tunnel of ours up);
+ *   verify: the question the route watch asks, of the tunnel just built —
+ *     only for a plan it would watch (deadRouteNotice: never an advanced plan
+ *     with a direct or block default, a pool, a split-tunnel WireGuard, a
+ *     config run as written);
+ *   lift. The scoped block after the verify; the blanket one before it (the
+ *     core cannot reach its server under it) and put back on a miss.
+ *
+ * A failure keeps the block and the guard and says so (H4; D3): the banner's
+ * Retry comes back here, its Unblock is a disconnect. Inside a recovery a miss
+ * is a failed attempt for runRecovery's backoff — except the rebuild of a
+ * stall, which is kept as built (rebuildPolicy.js retryVerifyMiss).
+ *
+ * Staleness: reapplyConnection's and connectOnce's own gates (connGen), then
+ * `moved()` after every await here — a newer hard reconnect (hardGen), a
+ * connect or a disconnect (connGen) owns the block and the last word.
+ *
+ * @param {string} reason  'user' | 'settings' | a recovery's reason
+ * @param {{ byHand?: boolean, recovery?: boolean, needCore?: boolean, attempt?: number }} [opts]
+ *   `needCore`: answer "not connected" over a core that is gone (a settings
+ *   apply: the pending retry is what brings that one back).
+ * @returns {Promise<{ ok: boolean, tunError?: string|null, stale?: boolean, error?: string, verifyFailed?: boolean, blockHeld?: boolean }>}
+ */
+async function hardReconnect(reason, opts = {}) {
+  const serverId = store.get('activeServerId', null);
+  if (!serverId || !xray || (opts.needCore && !xray.running)) return { ok: false, error: 'not connected' };
+  const byHand = !!opts.byHand;
+  const recovery = !!opts.recovery;
+  const hg = ++hardGen;
+  if (byHand) {
+    drops.reset();            // the user asked: a full budget again, and the next stall may be rebuilt at once
+    endPendingRecovery();     // this rebuild is the one a pending retry would make
+    recoverGen++;             // a recovery that hung no longer owns the lock…
+    recovering = false;       // …and no later trigger queues behind it
+    if (netWatcher) startNetWatcher();
+    connGen++;                // whatever connect or rebuild is in flight gives way at its next gate
+  }
+  const s = getSettings();
+  const isV4 = (a) => /^\d{1,3}(\.\d{1,3}){3}$/.test(String(a == null ? '' : a));
+  // (IPv6 is blocked whole under the scoped block: a DoH resolver there is simply not asked meanwhile)
+  const doh = dohIpsOf(s.dnsRemote).filter(isV4);
+  // The first scope, before this connect has resolved anything: what the live
+  // tunnel's bypass holds and the addresses the last connect pinned, so the
+  // lookups can reach DoH and a cert pin or a mux test its server. connectOnce
+  // names the exact list before the core starts (onDials). Proxy mode: null —
+  // the core asks the system resolver for its server, which no list covers.
+  let allow = null;
+  if (s.tunMode) {
+    let names = [];
+    try {
+      const built = buildPlan(serverId, s);
+      names = [...(built.entryAddrs || []), ...wgEndpointHosts(built.plan)];
+    } catch { /* the connect reports a plan that cannot be built */ }
+    allow = [...doh, ...((tun && tun.excludeIps) || []), ...names.flatMap((a) => lastEntryHostIps.get(a) || lastWgEndpointIps.get(a) || [a])].flat().filter(isV4);
+  }
+  const onDials = async ({ addrs, pinned, tun: underTun }) => {
+    if (hg !== hardGen || !blockHeldForReconnect() || !underTun) return;
+    const scope = dialScope(addrs, pinned);
+    const wasScoped = !!killScope;
+    const r = await armScopedBlock(scope.unresolved.length ? null : [...doh, ...scope.ips]);
+    if (hg !== hardGen) return;
+    if (!(r && r.ok)) send('log', { line: 'The rebuild’s block could not be set to this connection’s servers — it stays as it was: ' + (r && r.error), level: 'warn' });
+    else if (wasScoped && !r.scoped && !scopeRefused) send('log', { line: 'This connection dials a server the scoped block cannot name (an IPv6 address, or a name that did not resolve) — everything is blocked until the tunnel is up', level: 'info' });
+  };
+  const beforeConnect = async () => {
+    // Asked by hand, with no tunnel of ours up, and only under the scoped
+    // block: its DoH holes are where the samples live; under the blanket rule
+    // nothing answers and the last answer stands. With no block at all the
+    // connect asks by itself.
+    if (!byHand || hg !== hardGen || !blockHeldForReconnect() || !killScope || (tun && tun.active)) return;
+    const reads = await pathReadsHello();
+    if (hg !== hardGen) return;
+    if (reads !== null && reads !== pathCut) {
+      pathCut = reads;
+      send('log', { line: reads ? 'This network reads the names in TLS hellos on the way out, so a config could reach the real site instead of its own server: hellos are cut from here on' : 'This network no longer reads names on the way out: TLS hellos go whole again', level: 'info' });
+    }
+  };
+
+  const res = await reapplyConnection({ recovery, hard: { allow, onDials, beforeConnect } });
+  if (res && res.stale) return res;
+  if (hg !== hardGen) return { ok: false, stale: true };
+  // Failed: the block and the guard stay (H4). By hand reapplyConnection has
+  // said the error and raised the banner; a recovery's backoff decides the rest.
+  if (!res || !res.ok) return Object.assign({ ok: false }, res, { blockHeld: blockHeldForReconnect() });
+
+  // The connection this verdict is about: connectOnce moved connGen to its own.
+  const built = connGen;
+  const moved = () => hg !== hardGen || built !== connGen || userDisconnecting || isQuitting;
+  const lift = async (line) => {
+    if (!blockHeldForReconnect()) return;
+    await disarmKillSwitch();
+    send('killswitch', { engaged: false });
+    send('log', { line, level: 'info' });
+  };
+  // A TUN that did not come up over a live proxy is doConnect's one soft
+  // failure: nothing to verify. A recovery that will retry it (the question
+  // runRecovery's tunRetryable asks) keeps the block for that; anything else
+  // is the connection the user gets — proxy only, as before.
+  if (res.tunError) {
+    if (!(recovery && tun.isAvailable() && tun.isElevated())) await lift('Kill switch released — the proxy is back up (no tunnel)');
+    return { ok: true, tunError: res.tunError };
+  }
+  const live = liveDiagnostics;
+  const eff = Object.assign({}, s, appliedSettings || {});
+  const watched = live && live.plan && !rawServerOf(live.plan, eff, RAW_OPTS) ? deadRouteNotice(live.plan, eff, getChains()) : null;
+  if (!watched) {
+    await lift('Kill switch released — tunnel is back up');
+    return { ok: true, tunError: null };
+  }
+  // The blanket rule: the core cannot reach its server under it, so it is
+  // lifted now that the tunnel is up, and the verify runs after (D2's fallback).
+  let liftedFirst = false;
+  if (blockHeldForReconnect() && !killScope) {
+    liftedFirst = true;
+    await lift('Kill switch released — tunnel is up, checking that it answers');
+    if (moved()) return { ok: false, stale: true };
+  }
+  const verdict = await verifyTunnel({ probe: () => probeRoute(live.socksPort), stale: moved });
+  if (verdict === 'stale') return { ok: false, stale: true };
+  if (verdict === 'ok') {
+    await lift('Kill switch released — tunnel is back up and answers');
+    return { ok: true, tunError: null };
+  }
+  // A miss. The rebuild of a stall is no worse than what it replaced: kept, and
+  // the stall gap decides when the next one may run (no third policy).
+  if (recovery && !drops.retryVerifyMiss(reason, opts.attempt || 0)) {
+    send('log', { line: `The rebuilt connection does not answer either (${watched.name || 'the way out'}) — kept as built; not rebuilt again for a while`, level: 'warn' });
+    await lift('Kill switch released — the tunnel is up (it carries the traffic, answering or not)');
+    return { ok: true, tunError: null, unverified: true };
+  }
+  if (liftedFirst) {
+    const r = await armKillSwitch();
+    if (moved()) {
+      // a disconnect that landed during the add has lifted, or is about to lift, a rule it never saw
+      if (r && r.ok && r.added && connGen === disconnectGen) { try { await disarmKillSwitch(); } catch {} send('killswitch', { engaged: false }); }
+      return { ok: false, stale: true };
+    }
+    if (r && r.ok) hardBlock = true;
+  }
+  const held = blockHeldForReconnect();
+  const en = s.lang === 'en';
+  send('log', { line: `The connection was rebuilt but ${watched.name || 'its way out'} does not answer${held ? ' — the internet stays blocked so nothing leaks: Retry, or Unblock internet' : ''}`, level: 'error' });
+  if (held) send('killswitch', { engaged: true, why: 'reconnect', pending: recovery });
+  // by hand this is the last word; a recovery says "reconnecting" with its next wait, or gives up, by itself
+  if (!recovery) reportReconnectFailed('verify-failed', { ok: false });
+  return {
+    ok: false, verifyFailed: true, blockHeld: held, killSwitchEngaged: held,
+    error: en ? 'Reconnected, but the server does not answer' : 'اتصال دوباره ساخته شد ولی سرور جواب نمی‌دهد'
+  };
+}
+
+/** The verify's question (hardReconnect): the route watch's request, with less patience per ask. */
+async function probeRoute(port) {
+  return !!(await httpThroughProxy(port, { host: 'cp.cloudflare.com', port: 80, path: '/generate_204', timeout: 6000 })).ok;
+}
+
+/**
+ * The tunnel is up and passes nothing (the route watch's second miss in a
+ * row, and every second one after it): rebuilt by the recovery as
+ * 'tunnel-stalled' — the stall watch the router always had (H3; D6). Within
+ * the one policy (rebuildPolicy.js): at most one such rebuild per ten
+ * minutes, counted in the drops' budget, and only where a drop is rebuilt at
+ * all (automatic reconnect on). Refused, nothing changes: the notice stands,
+ * the tunnel stays as it is — up, so nothing leaves around it.
+ */
+function onRouteStalled() {
+  if (!canReload() || conn.state !== 'connected' || !store.get('activeServerId', null)) return;
+  if (!getSettings().autoReconnectOnNetworkChange) return;
+  const gap = drops.takeStall();
+  if (!gap.ok) return;   // rebuilt for this lately: the notice is what the window has
+  if (!drops.take()) {
+    send('log', { line: 'The connection does not answer and has been rebuilt too often lately — not rebuilt again until you reconnect', level: 'warn' });
+    return;
+  }
+  send('log', { line: 'The tunnel is up but nothing passes through it — rebuilding the connection', level: 'warn' });
+  recoverFromNetworkChange(STALLED).catch((e) => send('log', { line: 'Recovery of the stalled tunnel failed: ' + ((e && e.message) || e), level: 'error' }));
 }
 
 /**
@@ -2602,27 +2947,15 @@ async function runRecovery(reason, attempt) {
   // in the same { ok, tunError, error } shape.
   let res;
   try {
-    if (xray && xray.running) {
-      res = await reapplyConnection({ recovery: true });
-    } else {
-      // A previous attempt already stopped the core, so there is nothing to tear
-      // down. Keep any kill-switch block that attempt deliberately left engaged —
-      // doConnect() clears it up front otherwise, which would open the machine up
-      // during exactly the gap the block exists to cover.
-      const held = killEngaged;
-      res = await doConnect(serverId, { holdKillSwitch: held, recovery: true });
-      // Only release the block for a tunnel that actually came back. When the
-      // connect abandoned itself the newer operation owns the kill switch —
-      // doDisconnect() disarms it itself — and announcing "tunnel is back up"
-      // here would be a restoration that never happened.
-      if (held && !(res && res.stale) && xray && xray.running) {
-        await disarmKillSwitch();
-        send('killswitch', { engaged: false });
-        send('log', { line: 'Kill switch released — tunnel is back up', level: 'info' });
-      }
-    }
+    // The hard reconnect, whatever the core is doing (hardReconnect): over a
+    // live core the teardown first; over one a previous attempt already
+    // stopped there is little to tear down. Either way the block that attempt
+    // left engaged is kept, and lifted only for a tunnel that came back and
+    // answers — never for a connect that abandoned itself (the newer
+    // operation owns the kill switch then).
+    res = await hardReconnect(reason, { recovery: true, attempt });
   } catch (e) {
-    // doConnect() throws where reapplyConnection() returns { ok: false }.
+    // a teardown that threw: a failed attempt like any other
     res = { ok: false, error: (e && e.message) || String(e) };
   }
 
@@ -2649,6 +2982,10 @@ async function runRecovery(reason, attempt) {
   // question "could this ever have worked", so it belongs in the same judgement.
   const tunRetryable = !!(res && res.tunError) && tun.isAvailable() && tun.isElevated();
 
+  // Kept as built — a stall's rebuild that does not answer either (hardReconnect
+  // said so): the tunnel is up, and there is nothing to call restored.
+  if (res && res.ok && res.unverified) return;
+
   if (res && res.ok && !tunRetryable) {
     send('log', {
       line: res.tunError
@@ -2672,6 +3009,9 @@ async function runRecovery(reason, attempt) {
         : 'Could not reconnect after the network change — giving up',
       level: 'error'
     });
+    // The block the attempts were made under stays (the owner's D3): its banner
+    // — Retry, Unblock — is raised now that nothing automatic follows.
+    if (blockHeldForReconnect()) send('killswitch', { engaged: true, why: 'reconnect' });
     reportReconnectFailed(reason, res);
     return;
   }
@@ -2772,7 +3112,7 @@ async function releaseGuardOnRequest() {
 }
 
 /** The recovery reasons that are a drop of the connection, not the network moving. */
-const DROP_REASONS = new Set(['core-exited', 'tunnel-exited', 'reload-failed']);
+const DROP_REASONS = new Set(['core-exited', 'tunnel-exited', 'reload-failed', 'tunnel-stalled']);
 
 /**
  * The connection dropped under us: the core exited on its own ('core-exited'),
@@ -2963,6 +3303,7 @@ async function doDisconnect() {
     disconnectGen = connGen;
     recoverGen++;
     recovering = false;
+    hardGen++;                       // a hard reconnect in flight no longer owns the block or the last word
     drops.reset();                   // the next connection starts with a full budget
     stopProcWatcher();
     stopNetWatcher();                // nothing live to recover any more
@@ -3615,13 +3956,11 @@ function registerIpc() {
     return checkGeoTokens(tokens, (cfg) => xray.validate(cfg));
   });
   ipcMain.handle('settings:pending', () => pendingKeys());
-  // A rebuild by hand ends a drop's pending retry (endPendingRecovery) — unless
-  // there is no core to rebuild: reapplyConnection() then answers "not
-  // connected" and builds nothing, and that retry is what brings it back.
-  ipcMain.handle('settings:apply', () => {
-    if (xray && xray.running) endPendingRecovery();
-    return reapplyConnection();
-  });
+  // A rebuild by hand — the hard reconnect — ends a drop's pending retry
+  // (hardReconnect, by hand) — unless there is no core to rebuild: it then
+  // answers "not connected" and builds nothing (needCore), and that retry is
+  // what brings it back.
+  ipcMain.handle('settings:apply', () => hardReconnect('settings', { byHand: true, needCore: true }));
 
   /* ------------------------- extensions (src/renderer/modules.js) ------------------------- */
   // The Extensions page. The router's service answers the same two channels
@@ -4113,21 +4452,17 @@ function registerIpc() {
   });
 
   // Reconnect on demand: the same leak-free path the network-change recovery
-  // uses, so the guard is held across the gap rather than released.
+  // uses, so the guard is held across the gap rather than released — and the
+  // traffic blocked for it, whatever the kill-switch setting says.
   ipcMain.handle('vpn:reconnect', async () => {
     const id = store.get('activeServerId', null);
     if (!id) return { ok: false, error: 'not connected' };
-    drops.reset();   // the user asked: a full budget again
-    endPendingRecovery();   // …and this rebuild is the one a pending retry would make
     try {
-      if (xray && xray.running) return await reapplyConnection();
-      // A recovery that gave up (the banner's Retry) has no core left to
-      // rebuild around — reapplyConnection() would answer "not connected".
-      // Build it again, holding any kill-switch block until it is up.
-      const held = killEngaged;
-      const r = await doConnect(id, { holdKillSwitch: held });
-      if (held && r && r.ok && xray && xray.running) { await disarmKillSwitch(); send('killswitch', { engaged: false }); }
-      return r;
+      // The hard reconnect (hardReconnect): the user asked, so a full budget
+      // again and the pending retry ended; over a live core the teardown
+      // first, and after a give-up (the banner's Retry) the core that is gone
+      // is built again — the block held until the tunnel is up and answers.
+      return await hardReconnect('user', { byHand: true });
     } catch (e) {
       // 'connecting' already went out: without a terminal status the window
       // stays on "Connecting…" and the power button does nothing
@@ -4629,6 +4964,12 @@ function teardownSync(reason) {
   if (process.platform === 'win32') {
     try { require('child_process').execFileSync('netsh',
       ['advfirewall', 'firewall', 'delete', 'rule', `name=${KILL_RULE}`], { windowsHide: true, timeout: 5000 }); } catch {}
+    // …and a hard reconnect's scoped rules, when they are in (killSwitchWin.js)
+    if (killScope) {
+      for (const name of [...KILL_RULES.v4, KILL_RULES.v6]) {
+        try { require('child_process').execFileSync('netsh', deleteArgs(name), { windowsHide: true, timeout: 5000 }); } catch {}
+      }
+    }
   }
   try { if (store) store.flush(); } catch {}   // a coalesced write must not die with the process
   // The DNS override outlives the app if nobody puts it back, so it goes before
