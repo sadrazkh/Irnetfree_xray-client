@@ -227,10 +227,10 @@ test('a connect or a disconnect by hand in the launch connect’s second is not 
   }
   // the flag is set by every connect and disconnect by hand, before it starts
   const handler = (name) => slice(`ipcMain.handle('${name}', `, '\n');
-  assert.match(handler('connect'), /\{ bootCancelled = true; drops\.reset\(\); return doConnect\(id\); \}/);
+  assert.match(handler('connect'), /\{ bootCancelled = true; drops\.reset\(\); endPendingRecovery\(\); return doConnect\(id\); \}/);
   assert.match(handler('disconnect'), /\{ bootCancelled = true; return doDisconnect\(\); \}/);
   const tray = slice('function trayMenuTemplate() {', '\n}');
-  assert.match(tray, /click: \(\) => \{ bootCancelled = true; drops\.reset\(\); doConnect\(it\.id\)/);
+  assert.match(tray, /click: \(\) => \{ bootCancelled = true; drops\.reset\(\); endPendingRecovery\(\); doConnect\(it\.id\)/);
   assert.match(tray, /click: \(\) => \{ bootCancelled = true; doDisconnect\(\); \}/);
   assert.match(MAIN, /^let bootCancelled = false;/m);
 });
@@ -288,7 +288,7 @@ test('a connection that keeps dropping is given up on through the same reconnect
     'the network-change recovery gives up through the same function');
   // the user's own connect / disconnect starts the count over
   assert.match(slice('async function doDisconnect() {', '\n}'), /drops\.reset\(\);/);
-  assert.match(MAIN, /ipcMain\.handle\('connect', \(e, id\) => \{ bootCancelled = true; drops\.reset\(\); return doConnect\(id\); \}\);/);
+  assert.match(MAIN, /ipcMain\.handle\('connect', \(e, id\) => \{ bootCancelled = true; drops\.reset\(\); endPendingRecovery\(\); return doConnect\(id\); \}\);/);
 });
 
 test('giving up on a connection that keeps dropping leaves no tunnel or proxy aimed at the dead core', () => {
@@ -1015,4 +1015,188 @@ test('killSwitch ON: a drop that joins a recovery which did NOT bring it back ke
   await drop;
   assert.equal(h.killEngaged(), true, 'the rebuild this drop starts runs under it');
   assert.deepEqual(h.calls, ['arm', 'recover:core-exited']);
+});
+
+/* ------------------------ plan 01 Part A: the desktop's recovery ------------------------ */
+
+/**
+ * runRecovery() and the IPC handlers that connect or rebuild by hand, from
+ * main.js's own source, over fakes and a held clock: `advance(ms)` fires the
+ * timers that are due. `rebuild()` is what the recovery's (and the hand's)
+ * reapplyConnection() / doConnect() answer.
+ */
+function recoveryHarness({ rebuild = async () => { throw new Error('xray exited on startup'); }, xrayRunning = false, lang = 'en' } = {}) {
+  const out = { sent: [], recovers: [], connects: [], reapplies: [], timers: [], now: 0, gaveUp: [] };
+  const env = {
+    store: { get: (k, d) => (k === 'activeServerId' ? 'srv1' : d) },
+    getSettings: () => ({ lang }),
+    send: (ch, p) => out.sent.push([ch, p]),
+    notify: () => {},
+    isEn: () => lang === 'en',
+    xray: { running: xrayRunning },
+    tun: { isAvailable: () => true, isElevated: () => true },
+    // as the real one: nothing to rebuild around without a core
+    reapplyConnection: async (o) => { out.reapplies.push(o || {}); if (!env.xray.running) return { ok: false, error: 'not connected' }; return rebuild(); },
+    doConnect: async (id, o) => { out.connects.push([id, o || {}]); return rebuild(); },
+    disarmKillSwitch: async () => {},
+    reportReconnectFailed: (reason, res) => { out.gaveUp.push([reason, res]); },
+    recoverFromNetworkChange: (reason, attempt) => { out.recovers.push([reason, attempt]); return env.recoverAnswer || Promise.resolve(); },
+    drops: { reset() {} },
+    setTimeout: (fn, ms) => { const t = { fn, at: out.now + ms, unref() {} }; out.timers.push(t); return t; },
+    clearTimeout: (t) => { const i = out.timers.indexOf(t); if (i !== -1) out.timers.splice(i, 1); }
+  };
+  const make = new Function('env', `
+    let recoverTimer = null, recoverQueued = null, bootCancelled = false, killEngaged = false;
+    const { store, getSettings, send, notify, isEn, xray, tun, reapplyConnection, doConnect, disarmKillSwitch,
+            reportReconnectFailed, recoverFromNetworkChange, drops, setTimeout, clearTimeout } = env;
+    const RECOVER_BACKOFF_MS = [2000, 5000, 15000];
+    ${slice('const DROP_REASONS = new Set(', '\n')}
+    ${slice('async function runRecovery(reason, attempt) {', '\n}')}
+    ${slice('function endPendingRecovery() {', '\n}')}
+    const handlers = {};
+    const ipcMain = { handle: (name, fn) => { handlers[name] = fn; } };
+    ${slice("ipcMain.handle('connect', ", '\n')}
+    ${slice("ipcMain.handle('settings:apply', ", '\n  });')}
+    ${slice("ipcMain.handle('vpn:reconnect'", '\n  });')}
+    return { runRecovery, handlers, timer: () => recoverTimer, queue: (r) => { recoverQueued = r; }, queued: () => recoverQueued };
+  `);
+  const h = Object.assign(make(env), { env, out });
+  /** The clock moves on `ms`: every timer due by then fires, in order. */
+  h.advance = (ms) => {
+    out.now += ms;
+    for (;;) {
+      const due = out.timers.filter((t) => t.at <= out.now).sort((a, b) => a.at - b.at)[0];
+      if (!due) return;
+      out.timers.splice(out.timers.indexOf(due), 1);
+      due.fn();
+    }
+  };
+  return h;
+}
+
+test('A1: a Connect by hand ends a failed recovery attempt’s pending retry — it no longer fires into the new connection', async () => {
+  // The retry is armed after an attempt fails (2/5/15 s); Connect pressed in
+  // that wait connected — and then the timer tore that connection down to
+  // rebuild it. The service ends it (endPendingRecovery, its review I5).
+  const control = recoveryHarness();
+  await control.runRecovery('core-exited', 0);
+  assert.equal(control.out.timers.length, 1, 'a failed attempt arms its retry');
+  control.advance(20000);
+  assert.deepEqual(control.out.recovers, [['core-exited', 1]], 'left alone, the retry fires');
+
+  let n = 0;   // the recovery's attempt fails; the Connect comes up
+  const h = recoveryHarness({ rebuild: async () => { if (n++ === 0) throw new Error('xray exited on startup'); return { ok: true, tunError: null }; } });
+  await h.runRecovery('core-exited', 0);
+  h.queue('wan-changed');
+  assert.deepEqual(await h.handlers.connect({}, 'srv2'), { ok: true, tunError: null });
+  h.advance(20000);
+  assert.deepEqual(h.out.recovers, [], 'the retry is gone with the Connect');
+  assert.equal(h.timer(), null);
+  assert.equal(h.queued(), null, 'and a trigger queued behind the overtaken recovery too');
+  assert.deepEqual(h.out.connects.map((c) => c[0]), ['srv1', 'srv2'], 'the recovery’s attempt, then the Connect');
+});
+
+test('A1: Reconnect and Apply by hand end it too — Apply only over a core it can rebuild; the tray’s Connect as the window’s', async () => {
+  for (const [what, call, running] of [
+    ['vpn:reconnect over a dead core', (h) => h.handlers['vpn:reconnect']({}), false],
+    ['vpn:reconnect over a live core', (h) => h.handlers['vpn:reconnect']({}), true],
+    ['settings:apply over a live core', (h) => h.handlers['settings:apply']({}), true]
+  ]) {
+    const h = recoveryHarness({ rebuild: async () => ({ ok: true, tunError: 'the tunnel did not come up' }), xrayRunning: running });
+    await h.runRecovery('changed-during-connect', 0);
+    assert.equal(h.out.timers.length, 1, `${what}: a TUN that could come up is retried`);
+    await call(h);
+    h.advance(20000);
+    assert.deepEqual(h.out.recovers, [], what);
+  }
+  // Apply over no core builds nothing ("not connected"): the retry is what brings the connection back
+  const h = recoveryHarness({ xrayRunning: false });
+  await h.runRecovery('core-exited', 0);
+  assert.deepEqual(await h.handlers['settings:apply']({}), { ok: false, error: 'not connected' });
+  h.advance(20000);
+  assert.deepEqual(h.out.recovers, [['core-exited', 1]], 'kept');
+  assert.match(slice('function trayMenuTemplate() {', '\n}'), /click: \(\) => \{ bootCancelled = true; drops\.reset\(\); endPendingRecovery\(\); doConnect\(it\.id\)/);
+});
+
+test('A5: one canReload() with the service’s terms — a pending retry or a quit holds a reload too — at every reload gate', () => {
+  const ask = new Function('s', `
+    const { xray, connectsInFlight, recovering, recoverTimer, userDisconnecting, isQuitting } = s;
+    ${slice('function canReload() {', '\n}')}
+    return canReload();
+  `);
+  const quiet = { xray: { running: true }, connectsInFlight: new Set(), recovering: false, recoverTimer: null, userDisconnecting: false, isQuitting: false };
+  assert.equal(ask(quiet), true);
+  for (const [k, v] of [['recoverTimer', {}], ['isQuitting', true], ['recovering', true], ['userDisconnecting', true], ['connectsInFlight', new Set([1])], ['xray', { running: false }], ['xray', null]]) {
+    assert.equal(ask(Object.assign({}, quiet, { [k]: v })), false, k);
+  }
+  // the group set-aside, the users' reload and the multi-internet caps all ask it — and nothing else
+  const tick = slice('function groupEvictTick() {', '\n}');
+  assert.equal(tick.split('if (!canReload()) return;').length - 1, 3, tick);
+  assert.doesNotMatch(tick, /const quiet = /);
+  assert.match(slice('lanUsers = registerLanUsers({', '\n  });'), /\n\s*canReload,/);
+  assert.match(slice('mwQuota = createMultiWanQuota({', '\n  });'), /\n\s*canReload,/);
+  assert.doesNotMatch(MAIN, /canReload: \(\) =>/);
+  // …the same terms as every one of the service's
+  const terms = (src) => src.replace(/!!\(xray && xray\.running\)|xray\.running/, 'RUNNING').replace(/\s+/g, ' ').trim();
+  const mine = terms(/return ([^;]+);/.exec(slice('function canReload() {', '\n}'))[1]);
+  const SVC = text('service');
+  const theirs = [...SVC.matchAll(/canReload: \(\) => ([^,\n]+),\n/g), ...SVC.matchAll(/const quiet = \(\) => ([^;]+);/g)].map((m) => terms(m[1]));
+  assert.ok(theirs.length >= 3, theirs.join('\n'));
+  for (const t of theirs) assert.equal(t, mine);
+});
+
+test('A6: a recovery says "reconnecting" through its wait, with the attempt and when — never "error" between two attempts', async () => {
+  // main.js sent no status for the wait, and a rebuild that threw said
+  // "error" inside the recovery (reapplyConnection): the window flashed red
+  // between attempts and a Connect pressed then raced the retry (A1).
+  const h = recoveryHarness({ xrayRunning: true, rebuild: async () => ({ ok: false, error: 'Reconnect failed: xray exited on startup' }) });
+  await h.runRecovery('wan-changed', 0);
+  const said = h.out.sent.filter(([c]) => c === 'status').map(([, p]) => p);
+  assert.deepEqual(said, [
+    { state: 'reconnecting', reason: 'wan-changed', attempt: 1, retryInMs: 0 },
+    { state: 'reconnecting', reason: 'wan-changed', attempt: 2, retryInMs: 2000 }
+  ]);
+  // the reapply a recovery runs keeps its failure off the window; one by hand says it
+  const statuses = [];
+  const over = { send: (ch, p) => { if (ch === 'status') statuses.push(p.state); } };
+  const failing = reapplyHarness({ connect: async () => { throw new Error('xray exited on startup'); }, over });
+  assert.equal((await failing.reapply({ recovery: true })).ok, false);
+  assert.deepEqual(statuses, ['connecting'], 'no error inside the recovery');
+  await reapplyHarness({ connect: async () => { throw new Error('xray exited on startup'); }, over }).reapply();
+  assert.deepEqual(statuses.slice(1), ['connecting', 'error'], 'a rebuild by hand says it');
+});
+
+test('A13: the retry lets go of its handle as it fires, says a failure instead of dropping it, and calls a drop a drop', async () => {
+  const h = recoveryHarness();
+  await h.runRecovery('core-exited', 0);
+  let failed = null;
+  h.env.recoverAnswer = new Promise((r, j) => { failed = j; });
+  h.advance(2000);
+  assert.equal(h.timer(), null, 'fired: no retry left to come, whatever the call does');
+  failed(new Error('boom'));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(h.out.sent.some(([c, p]) => c === 'log' && p.line === 'Network recovery failed: boom' && p.level === 'error'), 'said, not an unhandled rejection');
+  // every arm of the desktop's recovery timer lets go of the handle as it fires (as the service's)
+  assert.equal(MAIN.split('recoverTimer = setTimeout(').length - 1, 1, 'runRecovery’s is the one arm');
+  assert.match(slice('async function runRecovery(reason, attempt) {', '\n}'), /recoverTimer = setTimeout\(\(\) => \{\n(?:\s*\/\/[^\n]*\n)*\s*recoverTimer = null;\n\s*recoverFromNetworkChange\(reason, attempt \+ 1\)\.catch\(/);
+  // restored: a drop is no network change
+  for (const [reason, line] of [['core-exited', 'Connection restored'], ['wan-changed', 'Connection restored after the network change']]) {
+    const ok = recoveryHarness({ rebuild: async () => ({ ok: true, tunError: null }) });
+    await ok.runRecovery(reason, 0);
+    assert.ok(ok.out.sent.some(([c, p]) => c === 'log' && p.line === line), `${reason}: ${line}`);
+  }
+});
+
+test('A14: the SNI-spoof refusals are the same on both hosts (Windows on ARM too), and the missing geo files are logged by both', () => {
+  const build = (host) => (host === 'main' ? slice('function buildActive(serverId, settings) {', '\n}') : sliceBetween('service', 'function buildActive(serverId, settings) {', '\n  }\n'));
+  const kinds = (src) => [...src.matchAll(/sniSpoofError\(spoofing, '(\w+)'/g)].map((m) => m[1]);
+  const mine = kinds(build('main'));
+  assert.deepEqual(mine, ['missing', 'version', 'old', 'arm64', 'admin', 'carry']);
+  // the router refuses first (its sing-box configs run on Xray), then the desktop's own, in the desktop's order
+  assert.deepEqual(kinds(build('service')), ['router', ...mine]);
+  for (const host of ['main', 'service']) {
+    assert.match(build(host), /if \(process\.platform === 'win32' && process\.arch === 'arm64'\) throw new Error\(sniSpoofError\(spoofing, 'arm64', settings\.lang\)\);/, host);
+    const geo = build(host);
+    assert.ok(geo.indexOf("geoWarn = settings.lang === 'en'") < geo.indexOf("send('log', { line: geoWarn, level: 'warn' });"), `${host}: the geo warning is logged`);
+  }
 });

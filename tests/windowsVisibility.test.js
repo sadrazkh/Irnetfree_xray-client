@@ -172,14 +172,16 @@ test('W4 is a fact about the tunnel’s routes: with TUN off (the system proxy b
 
 test('W3: managed DNS off is said for a WireGuard resolver the plan routes to — not for every record an advanced or pool plan carries', () => {
   const { wgResolverAddresses } = require('../src/main/configBuilder');
-  const ctx = vm.createContext({ wgResolverAddresses, advancedTargets, serversOf: require('../src/main/groups').serversOf });
-  vm.runInContext([mainFn('planServerIds'), mainFn('routedWgResolvers')].join('\n'), ctx);
+  const ctx = vm.createContext({ advancedTargets, serversOf: require('../src/main/groups').serversOf });
+  vm.runInContext(mainFn('planServerIds'), ctx);
+  // plan 01 A12: routedWgResolvers is shared by both hosts (host/planInfo.js) and takes the ids the plan dials
+  const { routedWgResolvers } = require('../src/main/host/planInfo');
   const corp = wg('b47f', 'vpn.acme.example');
   const DNS = wgResolverAddresses({ mode: 'single', server: corp });
   assert.ok(DNS.includes('192.168.160.1'));
   const byId = { hop: HOP, b47f: corp };
   const chains = { acme: [HOP, corp] };
-  const routed = (plan) => plain(ctx.routedWgResolvers(plan));
+  const routed = (plan) => plain(routedWgResolvers(plan, ctx.planServerIds(plan)));
   // advanced: buildPlan hands it EVERY stored server; only the rules' targets and the default count
   assert.deepEqual(routed({ mode: 'advanced', serversById: byId, chainsById: chains, chain: [], rules: [{ type: 'domain', value: 'x.ir', target: 'hop' }], def: 'hop' }), [],
     'a corporate WireGuard no rule routes to: nothing missing from this config');
@@ -192,8 +194,11 @@ test('W3: managed DNS off is said for a WireGuard resolver the plan routes to �
   assert.deepEqual(routed({ mode: 'single', server: corp }), DNS);
   assert.deepEqual(routed({ mode: 'chain', chain: [HOP, corp] }), DNS);
   assert.deepEqual(routed(null), []);
-  // the connect asks it, for the log line and the notice alike
-  assert.match(CONNECT, /if \(settings\.dnsManaged === false\) \{\n\s*const corp = routedWgResolvers\(plan\);/);
+  // the connect asks it, for the log line and the notice alike — and the service's, for its log line (A12)
+  assert.match(CONNECT, /if \(settings\.dnsManaged === false\) \{\n\s*const corp = routedWgResolvers\(plan, planServerIds\(plan\)\);/);
+  const SVC_CONNECT = require('./hostSource').sliceBetween('service', 'async function connectOnce(serverId, opts = {}) {', '\n    return { ok: true, tunError };\n  }');
+  assert.match(SVC_CONNECT, /if \(settings\.dnsManaged === false\) \{\n(?:\s*\/\/[^\n]*\n)*\s*const corp = routedWgResolvers\(plan, planServerIds\(plan\)\);/);
+  assert.doesNotMatch(SVC_CONNECT, /wgResolverAddresses\(plan\)/, 'the service no longer warns about every stored WireGuard');
 });
 
 test('the connect asks for the notices on Windows only, after the plan is built and before anything is started, and the connected status carries them', () => {
@@ -768,7 +773,9 @@ function failedConnectHarness({ active = false, running = false, others = 0 } = 
     leakGuard: {},
     releaseStrandedGuard: async (g) => { released.push(g); return { released: true }; },
     connectOnce: async () => { throw new Error('Config rejected by xray'); },
-    send: (ch, p) => { if (ch === 'log') logs.push(p); }
+    send: (ch, p) => { if (ch === 'log') logs.push(p); },
+    // doConnect's error status (plan 01 A4): no 'connecting' went out here, so none is said
+    conn: { state: 'disconnected' }, connGen: 1, disconnectGen: 0
   });
   vm.runInContext([mainFn('guardInUse'), mainFn('releaseGuardAfterFailedConnect'), mainFn('doConnect')].join('\n'), ctx);
   return { ctx, released, logs };

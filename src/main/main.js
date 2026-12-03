@@ -6,7 +6,7 @@ const os = require('os');
 const { execFile } = require('child_process');
 
 const { parseMany, parseLink, unreadLinkKeys, unreadText, makeWireguardServer, makeProxyServer, createServer, applyServerEdits, buildShareLink, migrateStoredServer, parseWireguardConf } = require('./parser');
-const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, wgEndpointHosts, pinnedEntryIps, wgResolverAddresses, entryHosts, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, rawApplies, dialerTagsOf } = require('./configBuilder');
+const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, wgEndpointHosts, pinnedEntryIps, entryHosts, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, rawApplies, dialerTagsOf, unreadableRuleNote } = require('./configBuilder');
 // Raw JSON mode (configBuilder.rawApplies): in proxy mode only — the desktop is no router.
 const RAW_OPTS = { openwrt: false };
 const { latencyTest, testsAlone, udpOnly } = require('./latencyTest');
@@ -19,8 +19,10 @@ const { muxMode, muxCandidates, decideMux, probeMux, rememberVerdicts, markReche
 const { resolveHost } = require('./trustedDns');
 const { fetchLeafPin, pinTargets, directServers, staleCertPins, recheckDue, PinWatch } = require('./certPin');
 const { assetStatus: scanAssets, downloadedFileNames } = require('./assets');
-const { geoTokensOf, checkGeoTokens, geoCodeHint } = require('./geoCheck');
-const { XrayManager, getFreePort, getFreePorts, pattnOobWhat } = require('./xrayManager');
+const { geoTokensOf, checkGeoTokens } = require('./geoCheck');
+const { XrayManager, getFreePort, getFreePorts } = require('./xrayManager');
+const { refusalOf } = require('./host/refusal');   // what a connect says when the core did not pass its config (both hosts)
+const { routedWgResolvers } = require('./host/planInfo');   // the "managed DNS off" warning's resolvers (both hosts)
 const { setSystemProxy, useProxyJournal, repairSystemProxy, restoreSystemProxySync } = require('./sysproxy');
 const { tcpPing, httpThroughProxy, uploadThroughProxy, ipInfo, pLimit } = require('./netutils');
 const { createRouteWatch, deadRouteNotice } = require('./routeWatch');
@@ -749,7 +751,7 @@ function trayMenuTemplate() {
   const active = store.get('activeServerId', null);
   const item = (it) => ({
     label: (it.id === active ? '● ' : '') + it.name,
-    click: () => { bootCancelled = true; drops.reset(); doConnect(it.id).catch((e) => {
+    click: () => { bootCancelled = true; drops.reset(); endPendingRecovery(); doConnect(it.id).catch((e) => {
       send('log', { line: 'Connect failed: ' + e.message, level: 'error' });
       // 'connecting' already went out, and nothing in the window asked for this
       // connect to hear its throw: without a terminal status it stays on
@@ -1025,6 +1027,9 @@ function buildActive(serverId, settings) {
     geoWarn = settings.lang === 'en'
       ? 'Geo files (geoip/geosite) are missing — geo-based rules were skipped. Download them under Settings → Required files.'
       : 'فایل‌های geo (geoip/geosite) موجود نیست — قوانین مبتنی بر geo نادیده گرفته شد. از تنظیمات → فایل‌های موردنیاز دانلودشان کن.';
+    // a log line too, as the service says it (plan 01 A14): the connect's
+    // toast is gone before anyone reads it, and a reload has none at all
+    send('log', { line: geoWarn, level: 'warn' });
   }
 
   // TUIC / AnyTLS (engineChoice.isSingboxOnly): sing-box or nothing — no Xray
@@ -1404,6 +1409,17 @@ function doConnect(serverId, opts) {
   p.then(settled, settled);
   // after `settled` (registered first): this connect is no longer "in flight"
   if (!(opts && opts.recovery)) p.catch(() => releaseGuardAfterFailedConnect().catch(() => {}));
+  // A connect that threw after its 'connecting' went out (a config the core
+  // refused, a core that did not start) must not leave the state there: the
+  // tray offered "Cancel connecting", the core picker refused installs as
+  // busy, and a window reload seeded "connecting" (service.js has the same;
+  // plan 01 A4). Not inside a recovery — its 'connecting' reads
+  // "reconnecting" and runRecovery says what comes next — and not after a
+  // disconnect that overtook it: its 'disconnected' is the last word.
+  p.catch((e) => {
+    if (conn.state !== 'connecting' || connGen === disconnectGen) return;
+    send('status', { state: 'error', message: (e && e.message) || String(e), serverId });
+  });
   return p;
 }
 
@@ -1591,6 +1607,9 @@ async function connectOnce(serverId, opts = {}) {
   // A JSON server set to run raw, said once per connect: run as written, or —
   // in a chain, advanced routing or the pool — used in its full form.
   for (const note of rawModeNotes(plan, settings, RAW_OPTS)) send('log', note);
+  // IP and port values no core reads: left out of the config, and said (configBuilder.unreadableRuleNote; plan 06 O5)
+  const unread = rawServerOf(plan, settings, RAW_OPTS) ? null : unreadableRuleNote(plan, settings);
+  if (unread) send('log', unread);
   // What the window is told besides the log, on Windows (v1.16.3): each one a
   // toast once this connect stands. Said only — nothing below reads them.
   const notices = [];
@@ -1598,7 +1617,7 @@ async function connectOnce(serverId, opts = {}) {
   // corporate WireGuard's own DNS above all. The names inside that network
   // then never resolve, and nothing else in the log says why.
   if (settings.dnsManaged === false) {
-    const corp = routedWgResolvers(plan);
+    const corp = routedWgResolvers(plan, planServerIds(plan));   // the ones it dials (host/planInfo.js)
     if (corp.length) {
       send('log', {
         line: `Managed DNS is off, so the resolver of your WireGuard (${corp.join(', ')}) is not in this config and names inside that network will not resolve — turn Settings → DNS → "DNS managed by the app" back on`,
@@ -1617,62 +1636,19 @@ async function connectOnce(serverId, opts = {}) {
   const check = await xray.validateWithFallback(config, engine);
   if (stale()) return abandoned;
   if (!check.ok) {
+    // What to say, in the user's language — one text with the service's
+    // (host/refusal.js; plan 01 A7: the desktop lacked "needs Xray-PattN" and
+    // "the check did not finish"). Only Error.message survives the IPC
+    // boundary, so the words ARE the signal: the renderer keys off the
+    // (untranslated) product name in them. A property set here would be
+    // dropped in transit — don't add one.
+    const said = refusalOf(check, settings.lang === 'en' ? 'en' : 'fa');
+    if (said.killed) {
+      send('log', { line: 'The config check did not finish: ' + check.error, level: 'error' });
+      throw new Error(said.message);
+    }
     send('log', { line: 'Config rejected by xray: ' + check.error, level: 'error' });
-    // ECH on an official core older than 25.8.3 with no Xray-PattN to run it
-    // (xrayManager.validateWithFallback): that core would pass the config and
-    // connect without ECH — what to update is the message.
-    if (check.echUnsupported) {
-      throw new Error(settings.lang === 'en'
-        ? `This server uses ECH, which Xray ${check.coreVersion} does not know (it would connect without it) — update Xray under Settings → Required files`
-        : `این سرور از ECH استفاده می‌کند و Xray ${check.coreVersion} آن را نمی‌شناسد (بدون ECH وصل می‌شد) — از تنظیمات ← فایل‌های موردنیاز، Xray را به‌روز کن`);
-    }
-    // MASQUE on a core older than it (26.9.30; a WARP account 26.10.10) and no
-    // other core new enough (xrayManager.validateWithFallback): the old core
-    // refuses it in words that name no version, or dials WARP without its key.
-    if (check.masqueUnsupported) {
-      throw new Error(settings.lang === 'en'
-        ? `This MASQUE server needs Xray ${check.need} or newer — update it under Settings → Required files`
-        : `این سرور MASQUE است و به Xray نسخهٔ ≥ ${check.need} نیاز دارد — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن`);
-    }
-    // An ECH outbound on a core older than 26.10.10 and no other core new
-    // enough (xrayManager.validateWithFallback): the query's certificate check
-    // would fail and the server never get its ECH key.
-    if (check.echOutboundUnsupported) {
-      throw new Error(settings.lang === 'en'
-        ? `This server's ECH outbound needs Xray ${check.need} or newer — update it under Settings → Required files`
-        : `خروجی ECH این سرور به Xray نسخهٔ ≥ ${check.need} نیاز دارد — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن`);
-    }
-    // dialMode's OOB bytes or the merge mask (Xray-PattN 26.10.27 and newer,
-    // xrayManager.pattnOobNeeds) with no PattN to run them — install it — or
-    // one too old — update it. The product name in the words is what the
-    // renderer offers the download on (when PattN is not installed).
-    if (check.pattnOob) {
-      const en = settings.lang === 'en';
-      const what = pattnOobWhat(check.pattnOob, en ? 'en' : 'fa');
-      if (check.pattnOutdated) {
-        throw new Error(en
-          ? `Xray-PattN ${check.coreVersion} does not know ${what} (${check.need} and newer do) — update it under Settings → Required files`
-          : `Xray-PattN ${check.coreVersion} ${what} را نمی‌شناسد (از ${check.need} به بعد می‌شناسد) — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن`);
-      }
-      const dial = check.pattnOob.includes('dialMode');
-      throw new Error(en
-        ? `This server’s ${what} needs Xray-PattN ${check.need} or newer (the official core ${dial ? 'would dial without it' : 'does not know it'}) — install it under Settings → Required files`
-        : `${what} این سرور به Xray-PattN نسخهٔ ≥ ${check.need} نیاز دارد (هستهٔ رسمی ${dial ? 'بدون آن وصل می‌شد' : 'آن را نمی‌شناسد'}) — از تنظیمات ← فایل‌های موردنیاز نصبش کن`);
-    }
-    // The official core refuses plaintext VLESS/Trojan to public addresses and the
-    // fork that accepts them is not installed — say so, the renderer offers the download.
-    const hint = check.plaintextRejected
-      ? (settings.lang === 'en'
-        ? ' — this config has no TLS; the official core refuses it. Install Xray-PattN under Settings → Required files.'
-        : ' — این کانفیگ TLS ندارد و هستهٔ رسمی آن را رد می‌کند. Xray-PattN را از تنظیمات → فایل‌های موردنیاز نصب کن.')
-      : ''
-      // A geo code the data files do not carry refuses the whole config, and
-      // the core's own line reads like the files are missing (see geoCheck.js).
-      + geoCodeHint(check.error, settings.lang === 'en' ? 'en' : 'fa');
-    // Only Error.message survives the IPC boundary, so the hint IS the signal:
-    // the renderer keys off the (untranslated) product name in it. A property
-    // set here would be dropped in transit — don't add one.
-    throw new Error((settings.lang === 'en' ? 'Config error: ' : 'خطای کانفیگ: ') + check.error + hint);
+    throw new Error(said.message);
   }
   const runEngine = check.engine;
   // A group on a core older than 26.4.25 and none newer installed
@@ -2153,19 +2129,6 @@ function planServerIds(plan) {
 }
 
 /**
- * The resolvers of the WireGuard records this plan dials (planServerIds), for
- * the "managed DNS is off" warning. An advanced or pool plan carries EVERY
- * stored server in serversById, and wgResolverAddresses reads them all — so a
- * corporate WireGuard that no rule routes to was warned about on every connect.
- * A single server and a chain are what they dial, as before.
- */
-function routedWgResolvers(plan) {
-  if (!plan || (plan.mode !== 'advanced' && plan.mode !== 'pool')) return plan ? wgResolverAddresses(plan) : [];
-  const byId = plan.serversById || {};
-  return wgResolverAddresses({ mode: 'chain', chain: [...planServerIds(plan)].map((id) => byId[id]).filter(Boolean) });
-}
-
-/**
  * Windows (v1.16.3): what this PC does to a plan that the plan itself cannot
  * show (connectNotices.js) — a WireGuard identity the plan uses that another
  * stored record also holds (W1), and a local network inside a private range
@@ -2321,7 +2284,10 @@ async function reapplyConnection(opts = {}) {
       send('log', { line: 'Reconnect failed — the internet stays blocked by the kill switch: ' + e.message, level: 'error' });
       send('killswitch', { engaged: true });
     }
-    send('status', { state: 'error', message: e.message });
+    // Inside a recovery the attempt's failure is no "error" for the window:
+    // runRecovery says "reconnecting" with the next wait at once (service.js
+    // has the same; plan 01 A6). A rebuild by hand says it.
+    if (!opts.recovery) send('status', { state: 'error', message: e.message });
     return {
       ok: false,
       killSwitchEngaged: armed,
@@ -2483,6 +2449,18 @@ async function testRecordDelay(rec) {
 }
 
 /**
+ * May a reload of the core start now — the group set-aside, a multi-internet
+ * cap, a change to the LAN users? A running core with nothing else rebuilding
+ * or ending it: no connect in flight, no recovery and none about to fire (a
+ * pending retry rebuilds this core anyway: a reload beside it was a second
+ * start of the same core), no disconnect, no quit. One gate with the
+ * service's terms (plan 01 A5); the desktop's three copies lacked the last two.
+ */
+function canReload() {
+  return !!(xray && xray.running) && !connectsInFlight.size && !recovering && !recoverTimer && !userDisconnecting && !isQuitting;
+}
+
+/**
  * At most every 15 s, from the stats ticks (so only while connected): the
  * set-aside group members whose test is due, one after another, then a reload
  * of the core when one went or came back (groupEvict.js). Never beside a connect.
@@ -2491,16 +2469,15 @@ function groupEvictTick() {
   const now = Date.now();
   if (groupEvictBusy || now - groupEvictAt < 15000) return;
   groupEvictAt = now;
-  const quiet = () => xray && xray.running && !connectsInFlight.size && !recovering && !userDisconnecting;
-  if (!quiet()) return;
+  if (!canReload()) return;
   groupEvictBusy = true;
   (async () => {
     for (const d of groupEvict.due()) {
-      if (!quiet()) return;
+      if (!canReload()) return;
       const r = await testRecordDelay(d.record);
       for (const l of groupEvict.tested(d.key, r.ok, r.ok ? r.ms : null)) send('log', l);
     }
-    if (!quiet()) return;
+    if (!canReload()) return;
     // set aside / put back in the running core, without a restart (groupLive.js) —
     // a reload only for what cannot be done there
     const ch = groupEvict.takeChanges();
@@ -2614,7 +2591,7 @@ async function runRecovery(reason, attempt) {
   // A drop (onConnectionDrop) takes this same path; the log says which it was.
   const dropped = DROP_REASONS.has(reason);
   send('log', { line: dropped ? `The connection dropped (${reason}) — rebuilding it` : `Network changed (${reason}) — rebuilding the connection`, level: 'warn' });
-  send('status', { state: 'reconnecting', reason, attempt: attempt + 1 });
+  send('status', { state: 'reconnecting', reason, attempt: attempt + 1, retryInMs: 0 });
   if (attempt === 0) {
     notify('IRNetFree', dropped
       ? (isEn() ? 'Connection dropped — reconnecting' : 'اتصال قطع شد — در حال اتصال مجدد')
@@ -2676,7 +2653,8 @@ async function runRecovery(reason, attempt) {
     send('log', {
       line: res.tunError
         ? 'Connection restored after the network change — proxy only, TUN is unavailable: ' + res.tunError
-        : 'Connection restored after the network change',
+        // a drop is said as one (service.js; plan 01 A13): the network did not change
+        : (dropped ? 'Connection restored' : 'Connection restored after the network change'),
       level: res.tunError ? 'warn' : 'info'
     });
     notify('IRNetFree', isEn() ? 'Connection restored' : 'اتصال دوباره برقرار شد');
@@ -2698,8 +2676,36 @@ async function runRecovery(reason, attempt) {
     return;
   }
   send('log', { line: `Reconnect failed — retrying in ${delay / 1000}s`, level: 'warn' });
-  recoverTimer = setTimeout(() => recoverFromNetworkChange(reason, attempt + 1), delay);
+  // Still "reconnecting" through the wait, with the attempt about to run and
+  // when (service.js, its S4; plan 01 A6): the window heard nothing for the
+  // wait — and, from a rebuild that threw, an "error" between two attempts.
+  send('status', { state: 'reconnecting', reason, attempt: attempt + 2, retryInMs: delay });
+  recoverTimer = setTimeout(() => {
+    // Fired: no longer a retry to come, whatever the call below does — a
+    // handle left behind read as one for every reader of recoverTimer
+    // (canReload, the route watch, onConnectionDrop); and its failure is said,
+    // not lost in an unhandled rejection (service.js; plan 01 A13).
+    recoverTimer = null;
+    recoverFromNetworkChange(reason, attempt + 1).catch((e) => {
+      send('log', { line: 'Network recovery failed: ' + ((e && e.message) || e), level: 'error' });
+    });
+  }, delay);
   if (recoverTimer.unref) recoverTimer.unref();
+}
+
+/**
+ * A connect or a reconnect by hand ends a drop's pending retry, as a
+ * disconnect does (service.js has the same; its review I5): the backoff timer
+ * would otherwise fire into the connection just made — Connect pressed in the
+ * 2/5/15 s wait after a failed attempt connected, then the retry tore that
+ * connection down to rebuild it. A trigger queued behind a recovery in flight
+ * goes too: the connect by hand overtakes that recovery (connGen), and the
+ * network it was queued for is the one this connect is built on.
+ */
+function endPendingRecovery() {
+  clearTimeout(recoverTimer);
+  recoverTimer = null;
+  recoverQueued = null;
 }
 
 /**
@@ -3550,7 +3556,8 @@ function registerIpc() {
     return subs.list();
   });
 
-  ipcMain.handle('connect', (e, id) => { bootCancelled = true; drops.reset(); return doConnect(id); });
+  // a drop's pending retry would rebuild the connection a connect by hand makes (endPendingRecovery)
+  ipcMain.handle('connect', (e, id) => { bootCancelled = true; drops.reset(); endPendingRecovery(); return doConnect(id); });
   ipcMain.handle('disconnect', () => { bootCancelled = true; return doDisconnect(); });
 
   ipcMain.handle('settings:get', () => getSettings());
@@ -3608,7 +3615,13 @@ function registerIpc() {
     return checkGeoTokens(tokens, (cfg) => xray.validate(cfg));
   });
   ipcMain.handle('settings:pending', () => pendingKeys());
-  ipcMain.handle('settings:apply', () => reapplyConnection());
+  // A rebuild by hand ends a drop's pending retry (endPendingRecovery) — unless
+  // there is no core to rebuild: reapplyConnection() then answers "not
+  // connected" and builds nothing, and that retry is what brings it back.
+  ipcMain.handle('settings:apply', () => {
+    if (xray && xray.running) endPendingRecovery();
+    return reapplyConnection();
+  });
 
   /* ------------------------- extensions (src/renderer/modules.js) ------------------------- */
   // The Extensions page. The router's service answers the same two channels
@@ -3718,7 +3731,7 @@ function registerIpc() {
     // written into the Users module's own backup (lanusers:backup)
     appVersion: app.getVersion(),
     running: () => !!(xray && xray.running) && !!store.get('activeServerId', null),
-    canReload: () => !!(xray && xray.running) && !connectsInFlight.size && !recovering && !userDisconnecting,
+    canReload,   // (plan 01 A5)
     pending: () => pendingKeys(),
     queueReload: (why) => queueReload(why),
     resolveHost,
@@ -4105,6 +4118,7 @@ function registerIpc() {
     const id = store.get('activeServerId', null);
     if (!id) return { ok: false, error: 'not connected' };
     drops.reset();   // the user asked: a full budget again
+    endPendingRecovery();   // …and this rebuild is the one a pending retry would make
     try {
       if (xray && xray.running) return await reapplyConnection();
       // A recovery that gave up (the banner's Retry) has no core left to
@@ -4286,7 +4300,7 @@ app.whenReady().then(() => {
     usage: usageStore.get('multiWanUsage', {}),
     settings: () => normalizeMultiWan(getSettings().multiWan),
     live: () => (appliedSettings && store.get('activeServerId', null) ? normalizeMultiWan(appliedSettings.multiWan) : null),
-    canReload: () => !!(xray && xray.running) && !connectsInFlight.size && !recovering && !userDisconnecting,
+    canReload,   // (plan 01 A5)
     pending: () => pendingKeys(),
     reload: (why) => queueReload(why),
     log: (l) => send('log', l),

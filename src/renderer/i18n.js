@@ -709,6 +709,10 @@ const I18N = {
     't.updating': 'در حال به‌روزرسانی…', 't.updated': 'به‌روز شد', 't.failed': 'ناموفق',
     't.subRemoved': 'ساب حذف شد', 't.noSubs': 'ساب‌اسکریپشنی موجود نیست',
     't.serversAdded': 'سرور اضافه شد', 't.errors': 'خطا',
+    // a link refused by name (parser.js linkError): said in the user's language
+    'imp.badPort': 'پورت {port} خارج از بازهٔ مجاز است (1 تا 65535)',
+    'imp.vlessNoId': 'VLESS: شناسهٔ کاربر در لینک نیست (uuid@host:port)',
+    'imp.trojanNoPassword': 'Trojan: رمز در لینک نیست (password@host:port)',
     't.tunNeedFiles': 'برای حالت TUN باید sing-box (یا tun2socks) و wintun.dll دانلود شوند',
     't.tunReconnect': 'برای اعمال حالت TUN، دوباره وصل شو',
 
@@ -1210,6 +1214,8 @@ const I18N = {
     'adv.empty': 'هنوز قانونی نیست. «افزودن قانون» را بزن.',
     'adv.removeRule': 'حذف قانون',
     'adv.valuePh': 'مثلا 1.2.3.0/24 یا example.com یا 443',
+    'adv.badIps': '⚠ این‌ها IP یا رنج IP (مثل 1.2.3.0/24) نیستند و کنار گذاشته می‌شوند: {list}',
+    'adv.badPorts': '⚠ این‌ها پورت یا بازهٔ پورت (مثل 443 یا 1000-2000) نیستند و کنار گذاشته می‌شوند: {list}',
     'adv.type.ip': 'IP', 'adv.type.domain': 'دامنه', 'adv.type.port': 'پورت',
     'adv.geoBad': 'این کدها در فایل‌های geo نیستند و کل کانفیگ را باطل می‌کنند: {codes} — فایل‌ها سالم‌اند، کد اشتباه است (فهرست دامنه‌های ایران geosite:category-ir است).',
     'adv.sugRanges': 'پیشنهاد از AllowedIPs',
@@ -2407,6 +2413,10 @@ const I18N = {
     't.updating': 'Updating…', 't.updated': 'Updated', 't.failed': 'Failed',
     't.subRemoved': 'Subscription removed', 't.noSubs': 'No subscriptions',
     't.serversAdded': 'servers added', 't.errors': 'errors',
+    // a link refused by name (parser.js linkError): said in the user's language
+    'imp.badPort': 'port {port} is out of range (1–65535)',
+    'imp.vlessNoId': 'VLESS: the user id is missing (uuid@host:port)',
+    'imp.trojanNoPassword': 'Trojan: the password is missing (password@host:port)',
     't.tunNeedFiles': 'TUN mode needs sing-box (or tun2socks) and wintun.dll downloaded',
     't.tunReconnect': 'Reconnect to apply TUN mode',
 
@@ -2908,6 +2918,8 @@ const I18N = {
     'adv.empty': 'No rules yet. Click “Add rule”.',
     'adv.removeRule': 'Remove rule',
     'adv.valuePh': 'e.g. 1.2.3.0/24 or example.com or 443',
+    'adv.badIps': '⚠ Not an IP or an IP range (like 1.2.3.0/24), so left out: {list}',
+    'adv.badPorts': '⚠ Not a port or a port range (like 443 or 1000-2000), so left out: {list}',
     'adv.type.ip': 'IP', 'adv.type.domain': 'Domain', 'adv.type.port': 'Port',
     'adv.geoBad': 'These codes are not in the geo files and make the core refuse the whole config: {codes} — the files are fine, the code is wrong (the Iranian domain list is geosite:category-ir).',
     'adv.sugRanges': 'Suggested from AllowedIPs',

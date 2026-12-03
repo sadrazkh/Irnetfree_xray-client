@@ -17,7 +17,7 @@ const os = require('os');
 const { parseMany, parseLink, unreadLinkKeys, unreadText, makeWireguardServer, makeProxyServer, createServer, applyServerEdits, buildShareLink, migrateStoredServer, parseWireguardConf } = require('../main/parser');
 const { createRouteWatch, deadRouteNotice } = require('../main/routeWatch');
 const { pathReadsHello, wouldCut } = require('../main/helloCut');
-const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, wgEndpointHosts, pinnedEntryIps, wgResolverAddresses, entryHosts, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, rawApplies, dialerTagsOf } = require('../main/configBuilder');
+const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, wgEndpointHosts, pinnedEntryIps, entryHosts, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, rawApplies, dialerTagsOf, unreadableRuleNote } = require('../main/configBuilder');
 const { latencyTest, testsAlone, udpOnly } = require('../main/latencyTest');
 const { adapterDnsServers, guardPeers, resolverIp, routerDnsTuning } = require('../main/dnsBuilder');
 const { buildSingboxConfig } = require('../main/singboxBuilder');
@@ -28,8 +28,10 @@ const { muxMode, muxCandidates, decideMux, probeMux, rememberVerdicts, markReche
 const { resolveHost } = require('../main/trustedDns');
 const { fetchLeafPin, pinTargets, directServers, staleCertPins, recheckDue, PinWatch } = require('../main/certPin');
 const { assetStatus: scanAssets, downloadedFileNames } = require('../main/assets');
-const { geoTokensOf, checkGeoTokens, geoCodeHint } = require('../main/geoCheck');
-const { XrayManager, getFreePort, getFreePorts, versionBelow, pattnOobWhat } = require('../main/xrayManager');
+const { geoTokensOf, checkGeoTokens } = require('../main/geoCheck');
+const { XrayManager, getFreePort, getFreePorts, versionBelow } = require('../main/xrayManager');
+const { refusalOf } = require('../main/host/refusal');   // what a connect says when the core did not pass its config (both hosts)
+const { routedWgResolvers } = require('../main/host/planInfo');   // the "managed DNS off" warning's resolvers (both hosts)
 const { setSystemProxy, useProxyJournal, repairSystemProxy, restoreSystemProxySync } = require('../main/sysproxy');
 const { tcpPing, httpThroughProxy, uploadThroughProxy, ipInfo, pLimit } = require('../main/netutils');
 const { Store } = require('../main/store');
@@ -262,6 +264,8 @@ function createService(opts = {}) {
   const T = Object.assign({
     bootDelayMs: 1000, bootEveryMs: 15000, bootSlowAfter: 20, bootSlowMs: 60000,
     routerBackoffMs: [2000, 5000, 15000, 30000, 60000],
+    // off a router: the waits between a recovery's attempts (main.js has the same three); past the last it gives up
+    recoverBackoffMs: [2000, 5000, 15000],
     refusedRetryMs: 600000,      // a connect the core refused (holdRefused): tried again this rarely — no WAN to wait for
     crashWindowMs: 120000,       // a drop this soon after a rebuild continues that rebuild's backoff
     syslogTunQuietMs: 10000,     // one sing-box line of a kind per this, into syslog
@@ -576,7 +580,7 @@ function createService(opts = {}) {
   let recovering = false;        // a network-change recovery is in flight
   let recoverQueued = null;      // reason of a trigger that arrived during that recovery
   let recoverGen = 0;            // bumped by doDisconnect(); an older recovery no longer owns `recovering`
-  const RECOVER_BACKOFF_MS = [2000, 5000, 15000];
+  const RECOVER_BACKOFF_MS = T.recoverBackoffMs;
   // Bumped by doDisconnect() and by every doConnect(). doConnect awaits several
   // times and the operator can hit disconnect in any of those gaps: from that
   // moment the older call no longer speaks for the service, so it must not emit a
@@ -811,6 +815,8 @@ function createService(opts = {}) {
       if (state === 'stopped') { coreStops++; lastCoreExit = info || null; }
       if ((xrayReloading || quietStops > 0) && state === 'stopped') return;
       const drop = state === 'stopped' && !userDisconnecting && !isQuitting && !!store.get('activeServerId', null);
+      // rebuilt on a router always, elsewhere with the switch on (off: dropNotRebuilt)
+      const rebuilds = OPENWRT || !!getSettings().autoReconnectOnNetworkChange;
       if (drop) {
         // The core died under a live connection (OOM, a panic, kill -9) and
         // nothing asked it to: under TUN the tunnel keeps routing into a SOCKS
@@ -823,14 +829,14 @@ function createService(opts = {}) {
         // it when it is the one that rebuilds.
         const seq = coreStops;
         const how = `code=${info && info.code != null ? info.code : '-'} signal=${(info && info.signal) || '-'}`;
-        send('log', { line: `The core exited on its own (${how})${connectsInFlight.size ? ' while connecting' : ' — rebuilding the connection'}${memLine()}`, level: 'error' });
+        send('log', { line: `The core exited on its own (${how})${connectsInFlight.size ? ' while connecting' : (rebuilds ? ' — rebuilding the connection' : '')}${memLine()}`, level: 'error' });
         setTimeout(() => recoverFromDrop('core-exited', seq), 0);
       }
       // `rebuilding`: this stop is a drop the service is about to rebuild (on
       // a router always, elsewhere with the switch on) — the window keeps
       // "connected" until the recovery says "reconnecting" (S4), instead of
       // painting "disconnected" with a red toast for the whole backoff.
-      send('xray-status', { state, info, rebuilding: drop && (OPENWRT || !!getSettings().autoReconnectOnNetworkChange) });
+      send('xray-status', { state, info, rebuilding: drop && rebuilds });
     }
   };
   const xray = deps.xray ? deps.xray(xrayOpts) : new XrayManager(xrayOpts);
@@ -1625,7 +1631,9 @@ function createService(opts = {}) {
       if (!sbBin) throw new Error(sniSpoofError(spoofing, 'missing', settings.lang));
       const sbVersion = singboxVersionOf(sbBin);
       if (!sbVersion) throw new Error(sniSpoofError(spoofing, 'version', settings.lang));
-    if (!singboxSpoofs(sbVersion)) throw new Error(sniSpoofError(spoofing, 'old', settings.lang, sbVersion));
+      if (!singboxSpoofs(sbVersion)) throw new Error(sniSpoofError(spoofing, 'old', settings.lang, sbVersion));
+      // Windows on ARM: refused there by name, as main.js does (plan 01 A14)
+      if (process.platform === 'win32' && process.arch === 'arm64') throw new Error(sniSpoofError(spoofing, 'arm64', settings.lang));
       if (!spoofElevated(process.platform, () => tunPlatform.isElevated())) throw new Error(sniSpoofError(spoofing, 'admin', settings.lang, process.platform));
     }
     let engine = xray.resolveEngine(chooseEngine(plan, settings.defaultEngine, { sniSpoof: MODS.isOn(settings, 'sniSpoof') })).id;
@@ -1959,6 +1967,11 @@ function createService(opts = {}) {
     connectsInFlight.add(p);
     const settled = () => connectsInFlight.delete(p);
     p.then(settled, settled);
+    // after `settled` (registered first): this connect is no longer "in flight".
+    // A guard a give-up left holding is given back when a connect fails before
+    // any tunnel came up (releaseGuardAfterFailedConnect; plan 01 A9, main.js
+    // has the same); a recovery keeps its hold.
+    if (!(opts && opts.recovery)) p.catch(() => releaseGuardAfterFailedConnect().catch(() => {}));
     // A connect that threw before any status could say so (a config the core
     // refused; a first connect's failed gateway — abortGateway tells only the
     // caller): the snapshot must not stay on "connecting" for every later page
@@ -2154,12 +2167,18 @@ function createService(opts = {}) {
     // A JSON server set to run raw, said once per connect: run as written, or —
     // in a chain, advanced routing or the pool — used in its full form.
     for (const note of rawModeNotes(plan, settings, RAW_OPTS)) send('log', note);
+    // IP and port values no core reads: left out of the config, and said (configBuilder.unreadableRuleNote; plan 06 O5)
+    const unread = rawServerOf(plan, settings, RAW_OPTS) ? null : unreadableRuleNote(plan, settings);
+    if (unread) send('log', unread);
     // (a router's config comes without the access log: buildActive)
     // Managed DNS off drops every resolver a routing target brings — a
     // corporate WireGuard's own DNS above all. The names inside that network
     // then never resolve, and nothing else in the log says why.
     if (settings.dnsManaged === false) {
-      const corp = wgResolverAddresses(plan);
+      // only the WireGuards this plan dials (host/planInfo.js; plan 01 A12): an
+      // advanced or pool plan carries every stored server, and a corporate
+      // WireGuard no rule routes to was warned about on every connect
+      const corp = routedWgResolvers(plan, planServerIds(plan));
       if (corp.length) {
         send('log', {
           line: `Managed DNS is off, so the resolver of your WireGuard (${corp.join(', ')}) is not in this config and names inside that network will not resolve — turn Settings → DNS → "DNS managed by the app" back on`,
@@ -2176,92 +2195,29 @@ function createService(opts = {}) {
     const check = await xray.validateWithFallback(config, engine);
     if (stale()) return abandoned;
     if (!check.ok) {
+      // What to say, in the user's language — one text with the desktop's
+      // (host/refusal.js; plan 01 A7). Only Error.message survives the bridge
+      // (web-api.js rebuilds it with new Error(data.error)), so the words ARE
+      // the signal: the renderer keys off the (untranslated) product name in
+      // them. A property set here would be dropped in transit — don't add one.
+      const said = refusalOf(check, settings.lang === 'en' ? 'en' : 'fa');
       // Its check never gave a verdict: killed (the kernel's OOM killer on a
       // 512 MB router) or out of memory in Go's runtime (xrayManager.validate).
       // No refusal() — that would wait 10 minutes with the LAN blocked or
       // direct; the boot loop's and the recovery's own pace try it again, and
       // memory freed by then lets it finish (v1.16.1 re-review).
-      if (check.killed) {
+      if (said.killed) {
         send('log', { line: 'The config check did not finish: ' + check.error, level: 'error' });
-        throw new Error((settings.lang === 'en' ? 'The config check did not finish: ' : 'بررسی کانفیگ تمام نشد: ') + check.error);
+        throw new Error(said.message);
       }
       send('log', { line: 'Config rejected by xray: ' + check.error, level: 'error' });
-      // ECH on an official core older than 25.8.3 — the opkg feed's 24.12.31 /
-      // 25.1.30 — with no Xray-PattN to run it (validateWithFallback): that core
-      // would pass the config and connect without ECH. A refusal: retrying
-      // does not teach the core ECH; updating it does.
-      if (check.echUnsupported) {
-        throw refusal(settings.lang === 'en'
-          ? `This server uses ECH, which Xray ${check.coreVersion} does not know (it would connect without it) — update Xray under Settings → Required files`
-          : `این سرور از ECH استفاده می‌کند و Xray ${check.coreVersion} آن را نمی‌شناسد (بدون ECH وصل می‌شد) — از تنظیمات ← فایل‌های موردنیاز، Xray را به‌روز کن`);
-      }
-      // MASQUE on a core older than it (26.9.30; a WARP account 26.10.10) and
-      // no other core new enough — the opkg feed's cores are such — a refusal
-      // like ECH's: retrying does not teach the core MASQUE; updating it does.
-      if (check.masqueUnsupported) {
-        throw refusal(settings.lang === 'en'
-          ? `This MASQUE server needs Xray ${check.need} or newer — update it under Settings → Required files`
-          : `این سرور MASQUE است و به Xray نسخهٔ ≥ ${check.need} نیاز دارد — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن`);
-      }
-      // An ECH outbound on a core older than 26.10.10 and no other core new
-      // enough: a refusal like MASQUE's — updating the core is the answer.
-      if (check.echOutboundUnsupported) {
-        throw refusal(settings.lang === 'en'
-          ? `This server's ECH outbound needs Xray ${check.need} or newer — update it under Settings → Required files`
-          : `خروجی ECH این سرور به Xray نسخهٔ ≥ ${check.need} نیاز دارد — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن`);
-      }
-      // dialMode's OOB bytes or the merge mask (Xray-PattN 26.10.27 and newer,
-      // xrayManager.pattnOobNeeds): no PattN to run them — install it — or one
-      // too old — update it (the router's own words, as main.js says them).
-      if (check.pattnOob) {
-        const en = settings.lang === 'en';
-        const what = pattnOobWhat(check.pattnOob, en ? 'en' : 'fa');
-        if (check.pattnOutdated) {
-          throw refusal(en
-            ? `Xray-PattN ${check.coreVersion} does not know ${what} (${check.need} and newer do) — update it under Settings → Required files`
-            : `Xray-PattN ${check.coreVersion} ${what} را نمی‌شناسد (از ${check.need} به بعد می‌شناسد) — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن`);
-        }
-        const dial = check.pattnOob.includes('dialMode');
-        throw refusal(en
-          ? `This server’s ${what} needs Xray-PattN ${check.need} or newer (the official core ${dial ? 'would dial without it' : 'does not know it'}) — install it under Settings → Required files`
-          : `${what} این سرور به Xray-PattN نسخهٔ ≥ ${check.need} نیاز دارد (هستهٔ رسمی ${dial ? 'بدون آن وصل می‌شد' : 'آن را نمی‌شناسد'}) — از تنظیمات ← فایل‌های موردنیاز نصبش کن`);
-      }
-      // The fork's finalmask, refused by the official core, and no fork to
-      // fall back to (xrayManager.validateWithFallback): what to install is
-      // the message — the renderer offers the download on the product name.
-      // (finalmaskIgnored: an official core older than 26.3.27 passes the
-      // config — finalmask is an unknown key to it — and would run it unmasked)
-      if (check.pattnNeeded) {
-        const en = settings.lang === 'en';
-        const why = check.finalmaskIgnored
-          ? (en ? `the official core ${check.coreVersion} does not know finalmask and would run it without its mask`
-            : `هستهٔ رسمی ${check.coreVersion} finalmask را نمی‌شناسد و آن را بدون ماسکش اجرا می‌کرد`)
-          : (en ? `the official core refuses it: ${check.error}` : `هستهٔ رسمی آن را رد می‌کند: ${check.error}`);
-        throw refusal(en
-          ? `This server needs Xray-PattN — install it under Settings → Required files (${why})`
-          : `این سرور به Xray-PattN نیاز دارد — از تنظیمات ← فایل‌های موردنیاز نصبش کن (${why})`);
-      }
-      // The official core refuses plaintext VLESS/Trojan to public addresses and the
-      // fork that accepts them is not installed — say so, the renderer offers the download.
-      const hint = check.plaintextRejected
-        ? (settings.lang === 'en'
-          ? ' — this config has no TLS; the official core refuses it. Install Xray-PattN under Settings → Required files.'
-          : ' — این کانفیگ TLS ندارد و هستهٔ رسمی آن را رد می‌کند. Xray-PattN را از تنظیمات → فایل‌های موردنیاز نصب کن.')
-        : ''
-      // A geo code the data files do not carry refuses the whole config, and
-      // the core's own line reads like the files are missing (see geoCheck.js).
-      + geoCodeHint(check.error, settings.lang === 'en' ? 'en' : 'fa');
-      // Only Error.message survives the bridge (web-api.js rebuilds it with
-      // new Error(data.error)), so the hint IS the signal: the renderer keys off
-      // the (untranslated) product name in it. A property set here would be
-      // dropped in transit — don't add one.
-      const refused = new Error((settings.lang === 'en' ? 'Config error: ' : 'خطای کانفیگ: ') + check.error + hint);
-      // the core's verdict, unless its check never ran: a spawn short of
+      // The core's verdict is a refusal(): retrying does not teach a core ECH,
+      // MASQUE or finalmask, nor make it take the config — an update, a file
+      // installed or an edit does. Unless its check never ran: a spawn short of
       // memory, its file gone or being replaced (an opkg upgrade) — those come
-      // back by themselves (a check killed while it ran is check.killed, above).
-      // (`refused` is read in this process only — the boot loop and the
-      // recovery — never by the renderer.)
-      throw /binary not found|\bE(NOENT|TXTBSY|NOMEM|AGAIN|MFILE|NFILE)\b/.test(String(check.error || '')) ? refused : refusal(refused);
+      // back by themselves (said.refused). (`refused` is read in this process
+      // only — the boot loop and the recovery — never by the renderer.)
+      throw said.refused ? refusal(said.message) : new Error(said.message);
     }
     const runEngine = check.engine;
     // A group on a core older than 26.4.25 — the opkg feed's are — and none
@@ -2608,6 +2564,24 @@ function createService(opts = {}) {
       const overtaken = await abortGateway(serverId, prevActive, myTun, stale, tunError, cause === 'boot');
       if (overtaken) return giveWay();
       throw new Error(tunError);
+    }
+    // The core only had to survive start()'s grace (on a router, open its
+    // port); the tunnel and the guard took seconds more. One that died in
+    // between is not a connection: "connected" over it told a recovery it was
+    // done (main.js has the same gate). Elsewhere its drop (recoverFromDrop)
+    // waits for this call, then rebuilds, as the desktop's does. On a router
+    // the gateway this call built is undone first (abortGateway) — never left
+    // routing the LAN into a port nobody will open — and the failure is this
+    // connect's, retried by its caller (the recovery's backoff, the boot loop,
+    // a hand-over), not by the drop as well (as for the wait on the port above).
+    if (!xray.running) {
+      const gone = settings.lang === 'en' ? 'The core exited while the connection was being set up' : 'هسته هنگام برقراری اتصال بسته شد';
+      if (OPENWRT) {
+        coreStopReported = coreStops;
+        const overtaken = await abortGateway(serverId, prevActive, myTun, stale, gone, cause === 'boot');
+        if (overtaken) return giveWay();
+      }
+      throw new Error(gone);
     }
 
     timing.step('finish');
@@ -2998,6 +2972,90 @@ function createService(opts = {}) {
     recoverQueued = null;
   }
 
+  // The leak guard after a give-up (plan 01 A9): the desktop's three fixes,
+  // ported with the same bodies as main.js's (tests/serviceHeadless.test.js
+  // holds the two copies equal until plan 01 Part B moves them into one module).
+  // The guard engages only on Windows and macOS (leakGuard.js), so on a router
+  // and a Linux server every one of them finds nothing held.
+
+  /**
+   * Giving up on a connection the user still wants: every automatic rebuild is
+   * spent. `res` is the last attempt's { ok, tunError } — ok means the core and
+   * the proxy are up and only the system-wide tunnel is missing.
+   */
+  function reportReconnectFailed(reason, res) {
+    // "Nothing came back" and "everything came back except TUN" are different
+    // failures: on the second, xray is running and the proxy ports carry traffic,
+    // so painting the UI red would be a lie. `proxyUp` is what tells them apart.
+    const proxyUp = !!(res && res.ok);
+    // The guard is STILL engaged, on purpose: it was held across every attempt
+    // so the ISP never answered a lookup. Giving up therefore leaves the
+    // machine unable to resolve — and at the strict level unable to reach
+    // anything. That is the safe failure, but it must be SAID, or a leak has
+    // simply been traded for a mystery. `guardHeld` drives a banner whose
+    // button calls guard:release.
+    let guardHeld = false;
+    try { guardHeld = !!(leakGuard && leakGuard.readState()); } catch { /* no state, nothing held */ }
+    if (guardHeld) {
+      send('log', {
+        line: 'Your adapters are still pointed at the tunnel, so nothing is leaking — but names will not resolve until you reconnect or restore them from the banner',
+        level: 'warn'
+      });
+    }
+    send('status', { state: 'reconnect-failed', reason, proxyUp, guardHeld, tunError: (res && res.tunError) || null });
+    notify('IRNetFree', isEn() ? 'Could not reconnect — open the app' : 'اتصال مجدد ناموفق — برنامه را باز کنید');
+  }
+
+  /**
+   * Is the guard's override some connection's own DNS right now? The core
+   * running over a live TUN (the guard engaged for it, or held over its
+   * rebuild), or a connect in flight — which holds, or is about to take, its own
+   * guard receipt. Never true after a give-up: every give-up leaves either no
+   * core or no tunnel (the proxy up, only TUN missing).
+   */
+  function guardInUse() {
+    return connectsInFlight.size > 0 || !!(xray && xray.running && tun && tun.active);
+  }
+
+  /**
+   * guard:release — the banner's "give my internet back" after a give-up with
+   * the guard held. A release without a receipt is unconditional (the user's own
+   * intent), so asked while a connection uses the guard it would put every
+   * physical adapter back on the ISP's resolvers under a tunnel that carries the
+   * traffic: a DNS leak with the window saying connected (the banner used to
+   * outlive its give-up and offer exactly that). Refused then — a disconnect
+   * gives the resolvers back — and otherwise as it always was.
+   */
+  async function releaseGuardOnRequest() {
+    if (guardInUse()) {
+      send('log', { line: 'Not giving the adapters their own DNS back: a connection is up (or being built) and the leak guard belongs to it — disconnect to restore them', level: 'warn' });
+      return {
+        ok: false,
+        refused: 'connected',
+        error: isEn()
+          ? 'A connection is up and the adapters’ DNS is its own — disconnect to give it back'
+          : 'اتصال برقرار است و DNS آداپتورها مال همین اتصال است — برای برگرداندنش قطع کن'
+      };
+    }
+    try { if (leakGuard) await leakGuard.release(); return { ok: true }; }
+    catch (e) { return { ok: false, error: e.message }; }
+  }
+
+  /**
+   * A connect that failed before any tunnel came up (a refused config, the core
+   * not starting): a guard still held for a reconnect that was given up points
+   * every adapter at a resolver nothing answers, and the window's "give my
+   * internet back" banner went away with this connect's 'connecting'. Given back
+   * here, as a TUN that fails to start does — unless a tunnel is up or another
+   * connect is being built (the guard is theirs). A recovery keeps its hold.
+   */
+  async function releaseGuardAfterFailedConnect() {
+    if (guardInUse()) return null;
+    const r = await releaseStrandedGuard(leakGuard);
+    if (r && r.released) send('log', { line: 'The connect failed before a tunnel came up — the adapters’ DNS, held for the last connection, is theirs again', level: 'info' });
+    return r;
+  }
+
   /**
    * Rebuild + restart only the core for the active target (mirrors main.js):
    * the process-route watcher and the group set-aside, through queueReload
@@ -3219,7 +3277,10 @@ function createService(opts = {}) {
     if (isQuitting || !store.get('activeServerId', null)) return;
     // what the dropped connection muxed: kept for the rebuild, re-tested by the next connect the user or the boot makes
     recheckLiveMux();
-    if (!OPENWRT && !getSettings().autoReconnectOnNetworkChange) return;
+    // Automatic reconnect off, and no router (a router rebuilds whatever the
+    // switch says: nobody is there to do it by hand): nothing rebuilds this
+    // drop — dropNotRebuilt(), once a connect in flight has settled.
+    const rebuilds = OPENWRT || !!getSettings().autoReconnectOnNetworkChange;
     // A retry already scheduled (a failed attempt's backoff, a hand-over, an
     // earlier drop's wait) is the rebuild for this drop too. Taken up again
     // here, a drop with no successful rebuild to count from ran attempt 0 at
@@ -3238,13 +3299,15 @@ function createService(opts = {}) {
       }).catch(fail);
       return;
     }
+    if (!rebuilds) { dropNotRebuilt(reason); return; }
     const since = lastRebuilt ? Date.now() - lastRebuilt.at : Infinity;
     if (since >= T.crashWindowMs) { recoverFromNetworkChange(reason, 0).catch(fail); return; }
     const wait = backoffAfter(lastRebuilt.attempt);
     if (wait == null) {
       send('log', { line: `The connection keeps dropping right after every rebuild (${reason}) — giving up`, level: 'error' });
-      // a tunnel that keeps dying over a live core leaves the proxy up — say so
-      send('status', { state: 'reconnect-failed', reason, proxyUp: !!(xray && xray.running), tunError: null });
+      // a tunnel that keeps dying over a live core leaves the proxy up — say
+      // so, and whether the guard still holds the adapters (plan 01 A9)
+      reportReconnectFailed(reason, { ok: !!(xray && xray.running) });
       return;
     }
     const attempt = lastRebuilt.attempt + 1;
@@ -3256,6 +3319,34 @@ function createService(opts = {}) {
     clearTimeout(recoverTimer);
     recoverTimer = setTimeout(() => { recoverTimer = null; recoverFromNetworkChange(reason, attempt).catch(fail); }, wait);
     if (recoverTimer.unref) recoverTimer.unref();
+  }
+
+  /**
+   * A drop nothing is going to rebuild: automatic reconnect is off, and this
+   * is no router (plan 01 A3, the owner's call on OQ-21: as main.js's
+   * onConnectionDrop). It used to be ignored: a dead core under a live TUN,
+   * DNS override and system proxy is a machine that reaches nothing — on a
+   * remote server under TUN, the session used to fix it cut too — while the
+   * clients said "disconnected". So that is made true: a disconnect. The
+   * desktop keeps its Windows kill-switch block instead, as the user's chosen
+   * answer with its own banner; the headless service has no such block
+   * (`killSwitch` is the router's nft switch, and a router never comes here),
+   * so only the desktop's other case is kept: a dead tunnel over a live core
+   * keeps the proxy, and the clients are told (reconnect-failed). Asked once
+   * no connect is in flight (recoverFromDrop): one that brought back what this
+   * drop broke — or a stray late stop of a core already replaced — leaves
+   * nothing to do.
+   */
+  function dropNotRebuilt(reason) {
+    const healed = reason === 'tunnel-exited' ? !!(tun && tun.active) : !!(xray && xray.running);
+    if (healed || userDisconnecting) return;
+    if (reason !== 'tunnel-exited') {
+      send('log', { line: `The connection dropped (${reason}) and automatic reconnect is off — disconnecting`, level: 'warn' });
+      doDisconnect().catch(() => { /* doDisconnect reports cleanup-failed itself */ });
+      return;
+    }
+    send('log', { line: `The connection dropped (${reason}) and automatic reconnect is off — reconnect to rebuild it`, level: 'error' });
+    reportReconnectFailed(reason, { ok: !!(xray && xray.running), tunError: 'the tunnel exited' });
   }
 
   /**
@@ -3412,8 +3503,8 @@ function createService(opts = {}) {
           : 'Could not reconnect after the network change — giving up',
         level: 'error'
       });
-      send('status', { state: 'reconnect-failed', reason, proxyUp, tunError: (res && res.tunError) || null });
-      notify('IRNetFree', isEn() ? 'Could not reconnect — open the app' : 'اتصال مجدد ناموفق — برنامه را باز کنید');
+      // …and whether the guard still holds the adapters: its banner offers them back (plan 01 A9)
+      reportReconnectFailed(reason, res);
       return;
     }
     send('log', { line: `Reconnect failed — retrying in ${delay / 1000}s`, level: 'warn' });
@@ -3725,12 +3816,22 @@ function createService(opts = {}) {
     return c[0] || null;
   }
 
+  /**
+   * Whether a test (a ping, a group member's check) cuts TLS hellos: the path
+   * reads names (pathCut), or — off a router — a tunnel of ours is up: the
+   * test's own dials then leave through our own server, which may read names as
+   * well as the path may (main.js testsCutHello; docs/releases/v1.45.3.md,
+   * "also under our own TUN"). A router keeps pathCut alone, as before: whether
+   * its own test cores ride its gateway was not established (plan 01 A10).
+   */
+  const testsCutHello = () => pathCut || (!OPENWRT && !!(tun && tun.active));
+
   // What latencyTest needs to know about this machine: a server that runs on
   // sing-box is measured on it, when it is installed — and a TUIC / AnyTLS,
   // which a router cannot run at all (buildActive), is refused there as its connect is.
   function latencyOpts() {
     const s = getSettings();
-    return { defaultEngine: s.defaultEngine, hasSingbox: !!xray.resolveBin('sing-box'), dnsRemote: s.dnsRemote, router: OPENWRT, lang: s.lang, cutHello: pathCut, singboxVersion: singboxVersionOf(xray.resolveBin('sing-box')) };
+    return { defaultEngine: s.defaultEngine, hasSingbox: !!xray.resolveBin('sing-box'), dnsRemote: s.dnsRemote, router: OPENWRT, lang: s.lang, cutHello: testsCutHello(), singboxVersion: singboxVersionOf(xray.resolveBin('sing-box')) };
   }
 
   function resolveTarget(id) {
@@ -4251,7 +4352,7 @@ function createService(opts = {}) {
           let test = null;
           try {
             const ports = await getFreePorts(batch.length);
-            test = await xray.startTest(buildMultiTestConfig(batch.map(b => b.target), ports, { cutHello: pathCut }), eng);
+            test = await xray.startTest(buildMultiTestConfig(batch.map(b => b.target), ports, { cutHello: testsCutHello() }), eng);
             await Promise.all(batch.map((b, k) => limit(async () => {
               out[b.id] = await httpThroughProxy(ports[k], { host: 'cp.cloudflare.com', port: 80, path: '/' });
             })));
@@ -4323,13 +4424,28 @@ function createService(opts = {}) {
     'killswitch:disarm': () => ({ ok: true }),
     // the same leak-free rebuild the network-change recovery uses
     'vpn:reconnect': async () => {
-      if (!store.get('activeServerId', null)) return { ok: false, error: 'not connected' };
+      const id = store.get('activeServerId', null);
+      if (!id) return { ok: false, error: 'not connected' };
+      // Off a router, a give-up (reconnect-failed: the intent stands, no core
+      // left) has nothing to rebuild around — reapplyConnection() answered
+      // "not connected" to the banner's Retry. Built again instead, as the
+      // desktop's Retry does (plan 01 A8), with a fresh crash history (the
+      // desktop's full drop budget). A router hands that case to its recovery
+      // (reapplyByHand → handToRecovery), as before.
+      if (!OPENWRT && !(xray && xray.running)) {
+        endPendingRecovery();
+        lastRebuilt = null;
+        try { return await doConnect(id, { cause: 'user' }); } catch (e) {
+          // 'connecting' already went out: every client hears how it ended (main.js says it too)
+          send('status', { state: 'error', message: e.message, serverId: id, cause: 'user' });
+          return { ok: false, error: e.message };
+        }
+      }
       try { return await reapplyByHand(); } catch (e) { return { ok: false, error: e.message }; }
     },
-    'guard:release': async () => {
-      try { if (leakGuard) await leakGuard.release(); return { ok: true }; }
-      catch (e) { return { ok: false, error: e.message }; }
-    },
+    // The banner's way out after a give-up with the guard held — never under a
+    // live tunnel or beside a connect (releaseGuardOnRequest; plan 01 A9)
+    'guard:release': () => releaseGuardOnRequest(),
     'killswitch:status': () => ({ engaged: false }),
     // the remote control's destinations (feat/remote calls setRemoteBypass in
     // process; the QEMU smoke and any token holder reach it here)

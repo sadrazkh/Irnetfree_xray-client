@@ -550,6 +550,7 @@
           <p class="hint" data-i18n="rules.hint">هر خط: domain|ip|port , مقدار , خروجی(proxy/direct/block)</p>
           <textarea id="customRules" class="textarea" rows="4"
             placeholder="domain, geosite:google, proxy&#10;ip, 8.8.8.8, direct&#10;port, 443, proxy"></textarea>
+          <div class="adv-warn" id="customRulesBad" hidden></div>
           <button class="btn primary" id="btnSaveRules" data-i18n="btn.saveRules">ذخیره قوانین</button>
         </div>
 
@@ -1493,6 +1494,7 @@
   <script src="connections.js"></script>
   <script src="siteUsage.js"></script>
   <script src="serverFields.js"></script>
+  <script src="ruleValues.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

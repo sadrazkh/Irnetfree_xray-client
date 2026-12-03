@@ -453,9 +453,14 @@ test('the TCP handshake is the fallback inside a group, and real delay still bea
     b1: { tcp: { ok: true, ms: 5 }, real: { ok: true, ms: 20 } }
   } } });
   h.pingAt.a1 = h.pingAt.a2 = h.clock.t;
-  assert.equal(h.ctx.bestServerId(['a1']), 'a1', 'TCP only: still ranked');
+  // plan 06 I3 (as Android's Fastest.score): a real test that FAILED is no candidate — it
+  // used to fall back to its handshake here ('a1', "TCP only: still ranked")
+  assert.equal(h.ctx.bestServerId(['a1']), null, 'its real test failed: no candidate, whatever its handshake');
   assert.equal(h.ctx.bestServerId(['a1', 'a2']), 'a2', 'a real delay of 900 ms still beats a TCP handshake of 30 ms');
   assert.equal(h.ctx.bestServerId(['b2']), null, 'never tested: no answer rather than a guess');
+  h.state.pings.b2 = { tcp: { ok: true, ms: 40 } };
+  assert.equal(h.ctx.bestServerId(['b2']), 'b2', 'TCP only (no real test yet): still ranked');
+  delete h.state.pings.b2;
   assert.equal(h.ctx.bestServerId(['gone', 'b1']), 'b1', 'an id that is no server any more is skipped');
   assert.equal(h.ctx.bestServerId(), 'b1', 'no ids: every server, as the global Auto ranks');
   await h.ctx.connectAuto(SCOPE_A());
@@ -620,4 +625,23 @@ test('the head neither wraps nor overflows with all three buttons: the quota fol
   assert.match(part.body, /text-overflow:\s*ellipsis;/);
   const [name] = rulesFor('.srv-group-name');
   assert.match(name.body, /text-overflow:\s*ellipsis;/);
+});
+
+test('plan 06 I3: when every real test fails, ⚡ connects to nothing — not to the quickest handshake of the servers it just measured as dead', async () => {
+  // Android's Fastest.score: a real round trip measured as failing disqualifies
+  // outright. The desktop let it fall back to the handshake band, so with
+  // every real test failed the quickest handshake won.
+  const deadExits = (ids, state) => {
+    for (const id of ids) state.pings[id] = { tcp: { ok: true, ms: id === 'a1' ? 12 : 40 }, real: { ok: false, error: 'timeout' } };
+  };
+  const h = autoHarness({ state: { pings: {} }, onPing: deadExits });
+  await h.ctx.connectAuto(SCOPE_A());
+  assert.deepEqual(h.calls, [['pingMany', ['a1', 'a2']], ['toast', 't.autoGroupNone', 'err']]);
+  // one of them carries traffic, slowly: that one, not the quickest handshake
+  const one = autoHarness({ state: { pings: {} }, onPing: (ids, state) => { deadExits(ids, state); state.pings.a2.real = { ok: true, ms: 1800 }; } });
+  await one.ctx.connectAuto(SCOPE_A());
+  assert.deepEqual(one.calls.at(-1), ['connect', 'a2']);
+  // the global Auto ranks the same way
+  const all = autoHarness({ state: { pings: { a1: { tcp: { ok: true, ms: 5 }, real: { ok: false } }, b1: { tcp: { ok: true, ms: 300 } } } } });
+  assert.equal(all.ctx.bestServerId(), 'b1', 'a handshake with no real test yet beats one whose real test failed');
 });

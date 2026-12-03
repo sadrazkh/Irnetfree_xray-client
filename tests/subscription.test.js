@@ -669,7 +669,8 @@ test('refresh keeps ids and leaves manual servers and other subscriptions alone'
   const r = await mgr.refresh('sub1');
   assert.equal(r.added, 2);
   const ids = store.servers.map(s => s.id);
-  assert.deepEqual(ids, [manual.id, other[0].id, mine[0].id, mine[1].id]);
+  // in their place since plan 06 I5 — they used to move to the end, after sub2's
+  assert.deepEqual(ids, [manual.id, mine[0].id, mine[1].id, other[0].id]);
   assert.equal(store.servers.find(s => s.id === manual.id).name, 'manual copy');
   assert.equal(store.subs.find(s => s.id === 'sub1').serverCount, 2);
 });
@@ -950,4 +951,27 @@ test('JSON servers that differ only past their main outbound keep their own ids 
   const fresh = parseMany(JSON.stringify([Object.assign({}, frag, { remarks: 'A #2 (9 GB)' }), Object.assign({}, plain, { remarks: 'A #1 (9 GB)' })])).servers;
   const out = reconcileServers(old, fresh);
   assert.deepEqual(out.map((s) => [s.id, s.name]), [['old1', 'A #2 (9 GB)'], ['old0', 'A #1 (9 GB)']]);
+});
+
+/* ------------------- plan 06 I5: a refresh keeps the list's order ------------------- */
+
+test('I5: a refresh keeps the subscription’s servers where they were in the list — not moved to the end (as Android’s SubRefresh.replace)', async () => {
+  const { replaceSubServers } = require('../src/main/subscription');
+  const mine = Object.assign(parseLink('trojan://pw@m.example.com:443?security=tls&sni=m.example.com#mine'), { id: 'mine' });
+  const other = sub([TR + '#OTHER'], 'sub2');
+  const old = sub([XH + '#DE-1', TR + '#NL-1']);
+  const h = harness({
+    servers: [mine, ...old, ...other],
+    subs: [{ id: 'sub1', name: 'S', url: 'https://sub.example/x' }, { id: 'sub2', name: 'T', url: 'https://sub.example/y' }],
+    bodies: [[XH + '#DE-1', TR + '#NL-1', vmessLink({ ps: 'NEW' })].join('\n')]
+  });
+  await h.mgr.refresh('sub1');
+  assert.deepEqual(h.store.servers.map((s) => s.name), ['mine', 'DE-1', 'NL-1', 'NEW', 'OTHER'], 'in its place: after the one before it, before the other subscription');
+  assert.deepEqual(h.store.servers.slice(1, 3).map((s) => s.id), old.map((s) => s.id), 'and the same ids, as always');
+  // the rule itself: before the first of them stays before; none yet goes at the end
+  const S = (id, subId) => ({ id, subId });
+  const ids = (l) => l.map((s) => s.id);
+  assert.deepEqual(ids(replaceSubServers([S('a'), S('x1', 'x'), S('b'), S('x2', 'x'), S('c')], 'x', [S('n1', 'x'), S('n2', 'x')])), ['a', 'n1', 'n2', 'b', 'c']);
+  assert.deepEqual(ids(replaceSubServers([S('a'), S('b')], 'x', [S('n1', 'x')])), ['a', 'b', 'n1']);
+  assert.deepEqual(ids(replaceSubServers([S('x1', 'x')], 'x', [])), []);
 });
