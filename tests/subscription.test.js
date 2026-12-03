@@ -822,6 +822,31 @@ test('redirects: relative and same-scheme are followed; https → http is refuse
   assert.throws(() => redirectTarget('https://a.example/sub', 'ftp://x.example/'), /redirect/);
 });
 
+/*
+ * The same decisions from the fixture Android's SubscriptionsTest reads too
+ * (tests/fixtures/subscription/redirects.json): the phone's OkHttp followed
+ * every redirect itself, an https subscription sent to plain http included
+ * (KI-077). Five hops at most, on both.
+ */
+test('redirects: the shared fixture — what is followed, what is refused, at most five hops', async () => {
+  const fx = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'fixtures/subscription/redirects.json'), 'utf8'));
+  assert.ok(fx.follow.length && fx.refuse.length);
+  for (const c of fx.follow) assert.equal(redirectTarget(c.from, c.location), c.to, `${c.from} → ${c.location}`);
+  for (const c of fx.refuse) {
+    assert.throws(() => redirectTarget(c.from, c.location), (e) => e.message.includes(c.error), `${c.from} → ${c.location}`);
+  }
+  // /n answers a redirect to /n-1, /0 the body: maxRedirects hops are followed, one more is refused
+  const s = await serve((req, res) => {
+    const n = parseInt(req.url.slice(1), 10) || 0;
+    if (n > 0) { res.writeHead(302, { Location: '/' + (n - 1) }); res.end(); return; }
+    res.writeHead(200); res.end('ok');
+  });
+  try {
+    assert.equal((await fetchUrl(`${s.url}/${fx.maxRedirects}`)).body, 'ok');
+    await assert.rejects(fetchUrl(`${s.url}/${fx.maxRedirects + 1}`), /too many redirects/);
+  } finally { await s.close(); }
+});
+
 test('an automatic refresh that fails is handed to onError, not swallowed; one that works still reaches onUpdate', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const h = harness({

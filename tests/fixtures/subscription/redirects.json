@@ -1,0 +1,21 @@
+{
+  "about": "Where a subscription fetch follows a redirect: the desktop's subscription.js redirectTarget and Android's Subscriptions.redirectTarget read these. https to plain http is refused (the next request, the panel's secret URL, would go out in the clear); a scheme other than http(s) is refused; everything else is followed, resolved against the URL that sent it. At most maxRedirects hops per fetch.",
+  "maxRedirects": 5,
+  "follow": [
+    { "from": "https://a.example/sub", "location": "/other", "to": "https://a.example/other" },
+    { "from": "https://a.example/dir/sub", "location": "other?x=1", "to": "https://a.example/dir/other?x=1" },
+    { "from": "https://a.example/sub", "location": "//b.example/x", "to": "https://b.example/x" },
+    { "from": "https://a.example/sub", "location": "https://b.example/x", "to": "https://b.example/x" },
+    { "from": "https://a.example/sub", "location": "https://B.Example:443/x", "to": "https://b.example/x" },
+    { "from": "http://a.example/sub", "location": "https://b.example/x", "to": "https://b.example/x" },
+    { "from": "http://a.example/sub", "location": "http://b.example/x", "to": "http://b.example/x" },
+    { "from": "http://a.example/sub", "location": "https://b.example", "to": "https://b.example/" }
+  ],
+  "refuse": [
+    { "from": "https://a.example/sub", "location": "http://portal.example/login", "error": "refused redirect from https to http" },
+    { "from": "https://a.example/sub", "location": "HTTP://portal.example/login", "error": "refused redirect from https to http" },
+    { "from": "https://a.example/sub", "location": "http://a.example/sub", "error": "refused redirect from https to http" },
+    { "from": "https://a.example/sub", "location": "ftp://x.example/", "error": "refused redirect to ftp:" },
+    { "from": "http://a.example/sub", "location": "javascript:alert(1)", "error": "refused redirect to javascript:" }
+  ]
+}

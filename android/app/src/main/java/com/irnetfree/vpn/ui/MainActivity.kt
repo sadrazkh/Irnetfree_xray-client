@@ -2286,9 +2286,9 @@ private fun AddConfigSheets(store: Store, sheet: String?, setSheet: (String?) ->
     var routeLink by remember { mutableStateOf<String?>(null) }
     // The fetch runs in AppWork: the rebuild that showed the new subscription
     // used to cancel its own fetch, so a first run imported nothing.
-    // [name]: what an irnetfree://import?url=…&name=… link called it; else its URL's start.
+    // [name]: what an irnetfree://import?url=…&name=… link called it; else its URL's host (never the URL's start: the token)
     fun addSubAndFetch(url: String, name: String = "") {
-        val sub = Subscription(newId("sub"), name.trim().ifEmpty { url.trim().take(30) }, url.trim())
+        val sub = Subscription(newId("sub"), name.trim().ifEmpty { Subscriptions.defaultName(url) }, url.trim())
         store.subs.add(sub); store.saveSubs()
         AppWork.snack(t("imp.fetchingSub"))
         AppWork.refreshSub(ctx, store, sub.id, announce = true)
@@ -3789,7 +3789,7 @@ private fun SubsScreen(store: Store) {
             Fld(t("subs.url"), url) { url = it }; Fld(t("subs.nameOpt"), name) { name = it }
             Button(onClick = {
                 if (url.isBlank()) AppWork.snack(t("subs.pasteFirst"))
-                else { val sub = Subscription(newId("sub"), name.ifBlank { url.take(24) }, url.trim()); store.subs.add(sub); store.saveSubs(); url = ""; name = ""; AppWork.refreshSub(ctx, store, sub.id, announce = true) }
+                else { val sub = Subscription(newId("sub"), name.ifBlank { Subscriptions.defaultName(url) }, url.trim()); store.subs.add(sub); store.saveSubs(); url = ""; name = ""; AppWork.refreshSub(ctx, store, sub.id, announce = true) }
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(t("subs.addFetch")) }
             if (note.first.isNotEmpty()) Text(note.first, color = if (note.second) BAD else PRIMARY, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
@@ -5015,9 +5015,11 @@ private fun coresLine(ctx: Context): String {
 /**
  * A subscription as the log names it: its name and its host. Never its URL:
  * the path is the panel's secret token, and the log is what people share
- * (Logs → Share, and session-log.txt) — it carried the whole URL.
+ * (Logs → Share, and session-log.txt) — it carried the whole URL. A name
+ * that is the start of the URL (a nameless one's, saved before
+ * Subscriptions.defaultName) is left out for the host alone (Subscriptions.forLog).
  */
-private fun subForLog(sub: Subscription): String = "\"${sub.name}\" (${DeepLink.hostOf(sub.url) ?: "?"})"
+private fun subForLog(sub: Subscription): String = Subscriptions.forLog(sub.name, sub.url)
 
 /** An error about [sub] for the log, its URL — had the error quoted it — down to the host (subForLog). */
 private fun scrubSubUrl(sub: Subscription, error: String): String =
