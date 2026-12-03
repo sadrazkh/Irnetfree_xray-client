@@ -11,9 +11,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * and settings. Also resolves a UI "selection" into a concrete ConnectionPlan.
  *
  * Selection ids:  "<serverId>" | "<groupId>" | "chain:<id>" | "__pool__" | "__advanced__" | "__advanced__:<profileId>"
+ *
+ * [prefs] is the preferences file "irnetfree" behind Prefs (Prefs.kt): the app
+ * opens the real one from a Context ([get]); the JVM tests hand in a map
+ * (StoreTest), since a Context cannot be made off a device.
  */
-class Store(context: Context) {
-    private val prefs = context.getSharedPreferences("irnetfree", Context.MODE_PRIVATE)
+class Store(private val prefs: Prefs) {
+    constructor(context: Context) : this(SharedPrefs(context.getSharedPreferences("irnetfree", Context.MODE_PRIVATE)))
+
     /** Moves with every [saveServers], so an older list written late can tell it was overtaken. Up here: the init block below saves. */
     private val serversWrites = AtomicInteger()
 

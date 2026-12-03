@@ -1,0 +1,436 @@
+package com.irnetfree.vpn.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+/**
+ * Store off a device (plan 04 task C6): a map stands in for the preferences
+ * file (Prefs), so what Store writes, reads back, repairs and plans is pinned.
+ * Each case says what the code does TODAY. Some of it a later task changes on
+ * purpose — deleting a server shortens the chains that name it (C5, KI-062),
+ * every server goes into a pool's serversById (C2, KI-060) — and that task
+ * changes the case here with it.
+ */
+class StoreTest {
+    /** The preferences file as Store uses it, in a map: puts land together on apply(), a null string removes its key. */
+    private class MapPrefs : Prefs {
+        val values = HashMap<String, Any>()
+        override fun getString(key: String, defValue: String?): String? = (values[key] as? String) ?: defValue
+        override fun getBoolean(key: String, defValue: Boolean): Boolean = (values[key] as? Boolean) ?: defValue
+        override fun getLong(key: String, defValue: Long): Long = (values[key] as? Long) ?: defValue
+        override fun contains(key: String): Boolean = values.containsKey(key)
+        override fun edit(): Prefs.Editor = MapEditor(values)
+    }
+
+    private class MapEditor(private val target: HashMap<String, Any>) : Prefs.Editor {
+        private val puts = LinkedHashMap<String, Any?>()
+        override fun putString(key: String, value: String?): Prefs.Editor { puts[key] = value; return this }
+        override fun putBoolean(key: String, value: Boolean): Prefs.Editor { puts[key] = value; return this }
+        override fun putLong(key: String, value: Long): Prefs.Editor { puts[key] = value; return this }
+        override fun apply() {
+            for ((k, v) in puts) {
+                if (v == null) { target.remove(k) } else { target[k] = v }
+            }
+        }
+    }
+
+    // Store.warn is process-wide (IRApp points it at the log): a case that listens puts it back
+    private val warnBefore: (String) -> Unit = Store.warn
+    @After fun restoreWarn() { Store.warn = warnBefore }
+
+    /** A VLESS server over WebSocket, the shape SettingsApplyTest uses. */
+    private fun srv(id: String, name: String = id, subId: String? = null): ServerConfig {
+        val user = JSONObject().put("id", "u-$id").put("encryption", "none")
+        val ob = JSONObject().put("protocol", "vless")
+            .put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject().put("address", "$id.example").put("port", 443).put("users", JSONArray().put(user)))))
+            .put("streamSettings", JSONObject().put("network", "ws").put("security", "tls"))
+        return ServerConfig(id, name, "vless", "$id.example", 443, ob, subId = subId)
+    }
+
+    private fun group(id: String, vararg members: String): GroupConfig =
+        GroupConfig(id, "G", members = members.map { m: String -> GroupMember(m) })
+
+    private fun ids(store: Store): List<String> = store.servers.map { s: ServerConfig -> s.id }
+
+    /** The ids in the list stored under [key], as written (not as the store holds them in memory). */
+    private fun storedIds(prefs: MapPrefs, key: String): List<String> {
+        val a = JSONArray(prefs.values[key] as String)
+        return (0 until a.length()).map { i: Int -> a.getJSONObject(i).getString("id") }
+    }
+
+    private fun listOfServers(vararg s: ServerConfig): String {
+        val a = JSONArray()
+        for (x in s) a.put(x.toJson())
+        return a.toString()
+    }
+
+    @Test fun aFreshStoreIsEmptyAndWritesOnlyItsOneTimeMigrations() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        assertTrue(store.servers.isEmpty()); assertTrue(store.chains.isEmpty()); assertTrue(store.pool.isEmpty())
+        assertTrue(store.subs.isEmpty()); assertTrue(store.groups.isEmpty())
+        assertEquals("", store.selection)
+        assertEquals("", store.previousSelection)
+        // today's settings became rp-default; a fresh install uses no extension
+        assertEquals(listOf(RoutingProfiles.DEFAULT_ID), store.profiles.map { p: RoutingProfile -> p.id })
+        assertEquals(emptyMap<String, Boolean>(), store.modules)
+        // the settings already say what rp-default says: not written
+        assertEquals(setOf(RoutingProfiles.STORE_KEY, Modules.STORE_KEY, Modules.MIGRATED_KEY), prefs.values.keys)
+        assertEquals("{}", prefs.values[Modules.STORE_KEY])
+        assertEquals(true, prefs.values[Modules.MIGRATED_KEY])
+    }
+
+    @Test fun whatWasSavedComesBackInTheNextStore() {
+        val prefs = MapPrefs()
+        val a = Store(prefs)
+        a.servers.addAll(listOf(srv("a", "Home"), srv("b", "Work", subId = "sub-1"))); a.saveServers()
+        a.chains.add(ChainConfig("c1", "Both", listOf("a", "b"))); a.saveChains()
+        a.groups.add(group("grp-1", "a", "b")); a.saveGroups()
+        a.subs.add(Subscription("sub-1", "panel", "https://panel.example/sub")); a.saveSubs()
+        a.pool.add(PoolEntry("p1", "P", "a", 40001, 0, true)); a.savePool()
+        a.saveSelection("a"); a.saveSelection("b")
+
+        val b = Store(prefs)
+        assertEquals(listOf("a", "b"), ids(b))
+        assertEquals(listOf("Home", "Work"), b.servers.map { s: ServerConfig -> s.name })
+        assertEquals(listOf<String?>(null, "sub-1"), b.servers.map { s: ServerConfig -> s.subId })
+        assertEquals("b.example", b.servers[1].address)
+        assertEquals(443, b.servers[1].port)
+        assertEquals("vless", b.servers[1].outbound.getString("protocol"))
+        assertEquals(listOf(ChainConfig("c1", "Both", listOf("a", "b"))), b.chains.toList())
+        assertEquals(listOf(GroupConfig("grp-1", "G", Groups.ROUND_ROBIN, listOf(GroupMember("a"), GroupMember("b")), "")), b.groups.toList())
+        assertEquals(listOf(Subscription("sub-1", "panel", "https://panel.example/sub")), b.subs.toList())
+        assertEquals(listOf(PoolEntry("p1", "P", "a", 40001, 0, true)), b.pool.toList())
+        assertEquals("b", b.selection)
+        assertEquals("a", b.previousSelection)
+    }
+
+    @Test fun oneElementThatIsNotARecordLosesOnlyItself() {
+        val prefs = MapPrefs()
+        prefs.values["servers"] = "[1, " + srv("a").toJson().toString() + ", \"x\"]"
+        prefs.values["chains"] = "not json"
+        val store = Store(prefs)
+        assertEquals(listOf("a"), ids(store))
+        assertTrue(store.chains.isEmpty())
+    }
+
+    @Test fun twoServersUnderOneIdAreGivenTwoIdsAtLoad() {
+        val prefs = MapPrefs()
+        prefs.values["servers"] = listOfServers(srv("s-1", "First"), srv("s-1", "Second"), srv("s-2", "Third"))
+        val store = Store(prefs)
+        val got = ids(store)
+        assertEquals(3, got.size)
+        // the first of the pair keeps the id chains, rules and the selection name
+        assertEquals("s-1", got[0]); assertEquals("First", store.servers[0].name)
+        // the second gets one of its own, with the same prefix
+        assertEquals("Second", store.servers[1].name)
+        assertNotEquals("s-1", got[1])
+        assertTrue(got[1], got[1].startsWith("s-"))
+        assertEquals("s-2", got[2])
+        assertEquals(3, got.toSet().size)
+        // written back at once, so the next start reads the same ids
+        assertEquals(got, storedIds(prefs, "servers"))
+        assertEquals(got, ids(Store(prefs)))
+    }
+
+    @Test fun deletingAServerShortensTheChainsThatNameIt_butNotItsGroups() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        store.servers.addAll(listOf(srv("a"), srv("b"), srv("c"))); store.saveServers()
+        store.chains.add(ChainConfig("c1", "Work", listOf("a", "b", "c")))
+        store.chains.add(ChainConfig("c2", "Home", listOf("a", "c")))
+        store.saveChains()
+        store.groups.add(group("grp-1", "a", "b")); store.saveGroups()
+        store.saveSelection("a"); store.saveSelection("b")
+
+        store.deleteServer("b")
+        assertEquals(listOf("a", "c"), ids(store))
+        assertEquals(listOf("a", "c"), storedIds(prefs, "servers"))
+        // TODAY: A → B → C becomes A → C, in memory and on disk (C5 / OQ-22 may stop this)
+        assertEquals(listOf("a", "c"), store.chainById("c1")!!.members)
+        assertEquals(listOf("a", "c"), store.chainById("c2")!!.members)
+        assertEquals(listOf(listOf("a", "c"), listOf("a", "c")), Store(prefs).chains.map { c: ChainConfig -> c.members })
+        // a group keeps the id; its record skips the member that is gone
+        assertEquals(listOf("a", "b"), store.groupById("grp-1")!!.members.map { m: GroupMember -> m.id })
+        assertEquals(1, Groups.sizeOf(store.groupRecord("grp-1")))
+        // the selection named it: back to the choice before, which is then current
+        assertEquals("a", store.selection)
+        assertEquals("", store.previousSelection)
+        assertEquals("a", prefs.values["selection"])
+    }
+
+    @Test fun deletingASubscriptionTakesItsServers_andLeavesTheChainsAlone() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        store.servers.addAll(listOf(srv("a", subId = "sub-1"), srv("b", subId = "sub-1"), srv("m"), srv("x", subId = "sub-2")))
+        store.saveServers()
+        store.subs.addAll(listOf(Subscription("sub-1", "one", "https://one.example/sub"), Subscription("sub-2", "two", "https://two.example/sub")))
+        store.saveSubs()
+        store.chains.add(ChainConfig("c1", "Work", listOf("m", "a"))); store.saveChains()
+        store.saveSelection("a")
+
+        store.deleteSubscription("sub-1")
+        assertEquals(listOf("m", "x"), ids(store))
+        assertEquals(listOf("m", "x"), storedIds(prefs, "servers"))
+        assertEquals(listOf("sub-2"), store.subs.map { s: Subscription -> s.id })
+        assertEquals(listOf("sub-2"), storedIds(prefs, "subs"))
+        // the chain still names the server that went: it has no hops, and refuses by name, never one hop short
+        assertEquals(listOf("m", "a"), store.chainById("c1")!!.members)
+        assertTrue(store.chainMembers(store.chainById("c1")!!).isEmpty())
+        // the selection was among them and nothing was chosen before it: the first server
+        assertEquals("m", store.selection)
+    }
+
+    @Test fun deletingAGroupTakesItOutOfTheChains() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        store.servers.addAll(listOf(srv("a"), srv("b"))); store.saveServers()
+        store.groups.addAll(listOf(group("grp-1", "a"), group("grp-2", "b"))); store.saveGroups()
+        store.chains.add(ChainConfig("c1", "Work", listOf("a", "grp-1", "b"))); store.saveChains()
+        store.saveSelection("a"); store.saveSelection("grp-1")
+
+        store.deleteGroup("grp-1")
+        assertEquals(listOf("grp-2"), store.groups.map { g: GroupConfig -> g.id })
+        assertEquals(listOf("grp-2"), storedIds(prefs, Groups.STORE_KEY))
+        assertEquals(listOf("a", "b"), store.chainById("c1")!!.members)
+        assertEquals(listOf("a", "b"), Store(prefs).chainById("c1")!!.members)
+        assertEquals("a", store.selection)
+    }
+
+    @Test fun deletingAChainMovesASelectionThatNamedIt() {
+        val store = Store(MapPrefs())
+        store.servers.addAll(listOf(srv("a"), srv("b"))); store.saveServers()
+        store.chains.add(ChainConfig("c1", "Work", listOf("a", "b"))); store.saveChains()
+        store.saveSelection("b"); store.saveSelection("chain:c1")
+        store.deleteChain("c1")
+        assertTrue(store.chains.isEmpty())
+        assertEquals("b", store.selection)
+    }
+
+    @Test fun aSelectionThatNamesNothingAtStartFallsBackAndIsWritten() {
+        val prefs = MapPrefs()
+        prefs.values["servers"] = listOfServers(srv("a"), srv("b"))
+        prefs.values["selection"] = "gone"
+        prefs.values["selectionPrev"] = "b"
+        val store = Store(prefs)
+        assertEquals("b", store.selection)
+        assertEquals("", store.previousSelection)
+        assertEquals("b", prefs.values["selection"])
+        assertEquals("", prefs.values["selectionPrev"])
+    }
+
+    @Test fun repairSelection_onlyWhenTheSelectionIsGone_thenTheOneTheCallerPrefers() {
+        val store = Store(MapPrefs())
+        store.servers.addAll(listOf(srv("a"), srv("b"), srv("c"))); store.saveServers()
+        store.saveSelection("a"); store.saveSelection("b")
+        // still there: left exactly as it is
+        assertFalse(store.repairSelection(prefer = "c"))
+        assertEquals("b", store.selection)
+        assertEquals("a", store.previousSelection)
+        // a refresh dropped it (no delete path ran): the server the refresh names goes before the choice before
+        store.servers.removeAll { s: ServerConfig -> s.id == "b" }
+        assertTrue(store.repairSelection(prefer = "c"))
+        assertEquals("c", store.selection)
+        assertEquals("", store.previousSelection)
+    }
+
+    @Test fun buildPlan_aServerOrAGroupIsASinglePlan() {
+        try {
+            Store(MapPrefs()).buildPlan()
+            fail("an empty store made a plan")
+        } catch (e: IllegalStateException) {
+            assertEquals("Select a server first", e.message)
+        }
+        val store = Store(MapPrefs())
+        store.servers.addAll(listOf(srv("a"), srv("b"))); store.saveServers()
+        store.groups.add(group("grp-1", "a", "b")); store.saveGroups()
+        store.saveSelection("b")
+        val p = store.buildPlan()
+        assertTrue(p is ConnectionPlan.Single)
+        assertEquals("b", (p as ConnectionPlan.Single).server.id)
+        // a group is a record like a server's
+        store.saveSelection("grp-1")
+        val g = store.buildPlan() as ConnectionPlan.Single
+        assertEquals("grp-1", g.server.id)
+        assertTrue(Groups.isGroupRecord(g.server))
+        assertEquals(2, Groups.sizeOf(g.server))
+        // ...and refuses by name once none of its servers is left
+        store.servers.clear()
+        try {
+            store.buildPlan()
+            fail("a group with no server left made a plan")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!, e.message!!.contains("has no server left"))
+        }
+    }
+
+    @Test fun buildPlan_aChainDialsItsHopsInOrder_andRefusesOneWithAHopGone() {
+        val store = Store(MapPrefs())
+        store.servers.addAll(listOf(srv("a"), srv("b"), srv("c"))); store.saveServers()
+        store.groups.add(group("grp-1", "b", "c")); store.saveGroups()
+        store.chains.addAll(listOf(
+            ChainConfig("c1", "Work", listOf("c", "a")),
+            ChainConfig("c2", "Via group", listOf("a", "grp-1")),
+            ChainConfig("c3", "Short", listOf("a")),
+            ChainConfig("c4", "Broken", listOf("a", "gone")),
+            ChainConfig("c5", "Shared", listOf("a", RouteShare.UNREADABLE_PREFIX + "s1"))
+        ))
+        store.saveChains()
+
+        store.saveSelection("chain:c1")
+        val p = store.buildPlan() as ConnectionPlan.Chain
+        assertEquals("Work", p.name)
+        assertEquals("c1", p.id)
+        assertEquals(listOf("c", "a"), p.members.map { s: ServerConfig -> s.id })
+        // a group is a hop like a server: its record stands in its place
+        store.saveSelection("chain:c2")
+        val g = store.buildPlan() as ConnectionPlan.Chain
+        assertEquals(listOf("a", "grp-1"), g.members.map { s: ServerConfig -> s.id })
+        assertTrue(Groups.isGroupRecord(g.members[1]))
+        // one hop is not a chain
+        store.saveSelection("chain:c3")
+        try {
+            store.buildPlan()
+            fail("a one-hop chain made a plan")
+        } catch (e: IllegalStateException) {
+            assertEquals("This chain needs at least 2 servers", e.message)
+        }
+        // a hop that is gone, or one this phone could not read, refuses the whole chain by name
+        for (c in listOf("c4" to "Broken", "c5" to "Shared")) {
+            store.saveSelection("chain:" + c.first)
+            try {
+                store.buildPlan()
+                fail("chain ${c.first} connected without one of its hops")
+            } catch (e: IllegalStateException) {
+                assertTrue(e.message!!, e.message!!.startsWith("Chain \"${c.second}\": one of its hops is gone"))
+            }
+        }
+    }
+
+    @Test fun buildPlan_thePoolTakesItsValidEnabledEntries() {
+        val store = Store(MapPrefs())
+        store.servers.addAll(listOf(srv("a"), srv("b"))); store.saveServers()
+        store.groups.add(group("grp-1", "a")); store.saveGroups()
+        store.saveSelection(Store.POOL_ID)
+        try {
+            store.buildPlan()
+            fail("an empty pool made a plan")
+        } catch (e: IllegalStateException) {
+            assertEquals("Enable at least one valid proxy in the pool", e.message)
+        }
+        store.pool.addAll(listOf(
+            PoolEntry("p1", "Off", "a", 40001, 0, false),
+            PoolEntry("p2", "Gone", "gone", 40002, 0, true),
+            PoolEntry("p3", "B", "b", 40003, 40004, true)
+        ))
+        store.savePool()
+        val p = store.buildPlan() as ConnectionPlan.Pool
+        assertEquals(listOf("p3"), p.entries.map { e: PoolEntry -> e.id })
+        assertEquals("b", p.primary)
+        // TODAY every server and group record is in serversById, used or not (C2 / KI-060)
+        assertEquals(listOf("a", "b", "grp-1"), p.serversById.keys.toList())
+    }
+
+    @Test fun anOlderServerListWrittenLateDoesNotOvertakeANewerSave() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        store.servers.add(srv("a")); store.saveServers()
+        // a long list is made text off the main thread: the mark is taken first
+        val mark = store.serversWriteMark()
+        val old = store.serversJson(store.servers.toList())
+        // ...meanwhile the main thread saved a newer list
+        store.servers.add(srv("b")); store.saveServers()
+        store.writeServersJson(old, mark)
+        assertEquals(listOf("a", "b"), storedIds(prefs, "servers"))
+        // nothing saved since the mark: written
+        val mark2 = store.serversWriteMark()
+        store.writeServersJson(store.serversJson(listOf(srv("c"))), mark2)
+        assertEquals(listOf("c"), storedIds(prefs, "servers"))
+    }
+
+    @Test fun aServerListThatCannotBeWrittenKeepsTheLastSavedCopy() {
+        val said = ArrayList<String>()
+        Store.warn = { line: String -> said.add(line) }
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        store.servers.add(srv("a")); store.saveServers()
+        // null is what serversJson hands back when not even the good records can be written
+        store.writeServersJson(null, store.serversWriteMark())
+        assertEquals(listOf("a"), storedIds(prefs, "servers"))
+        assertEquals(1, said.size)
+        assertTrue(said[0], said[0].contains("the last saved copy is kept"))
+    }
+
+    @Test fun settingsKeepTheDefaultProfilesRoutes_whateverCopyAScreenWritesBack() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        assertEquals("proxy", store.settings.routeDefault)
+        // an older copy with another default: rp-default's is kept, the rest is taken
+        store.saveSettings(store.settings.copy(routeDefault = "direct", socksPort = 31000))
+        assertEquals("proxy", store.settings.routeDefault)
+        assertEquals(31000, store.settings.socksPort)
+        // the profile changed: mirrored into the settings keys, and written
+        store.profiles[0] = store.profiles[0].copy(def = "direct")
+        store.saveProfiles()
+        assertEquals("direct", store.settings.routeDefault)
+        assertEquals("direct", JSONObject(prefs.values["settings"] as String).getString("routeDefault"))
+        val again = Store(prefs)
+        assertEquals("direct", again.profileById(RoutingProfiles.DEFAULT_ID)!!.def)
+        assertEquals("direct", again.settings.routeDefault)
+        assertEquals(31000, again.settings.socksPort)
+    }
+
+    @Test fun settingsAnOlderAppChangedAreTakenBackIntoTheDefaultProfile() {
+        val prefs = MapPrefs()
+        prefs.values[RoutingProfiles.STORE_KEY] = JSONArray().put(RoutingProfile(RoutingProfiles.DEFAULT_ID, "Advanced routing", def = "direct").toJson()).toString()
+        prefs.values["settings"] = AppSettings(routeDefault = "block").toJson().toString()
+        val store = Store(prefs)
+        assertEquals("block", store.profileById(RoutingProfiles.DEFAULT_ID)!!.def)
+        assertEquals("block", store.settings.routeDefault)
+        // written back, so the next start agrees
+        assertEquals("block", JSONArray(prefs.values[RoutingProfiles.STORE_KEY] as String).getJSONObject(0).getString("def"))
+    }
+
+    @Test fun aStoreFromBeforeExtensionsGetsTheOnesItUses_once() {
+        val prefs = MapPrefs()
+        prefs.values["servers"] = listOfServers(srv("a"), srv("b"))
+        prefs.values["chains"] = JSONArray().put(ChainConfig("c1", "Work", listOf("a", "b")).toJson()).toString()
+        val store = Store(prefs)
+        assertEquals(mapOf(Modules.CHAINS to true), store.modules)
+        assertTrue(store.moduleOn(Modules.CHAINS))
+        assertEquals(true, prefs.values[Modules.MIGRATED_KEY])
+        // marked: a remove sticks, the next start does not migrate again
+        store.setModule(Modules.CHAINS, false)
+        assertEquals(emptyMap<String, Boolean>(), Store(prefs).modules)
+    }
+
+    @Test fun theSmallKeysReadTheirDefaultsThenWhatWasSet() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        assertFalse(store.notifAsked)
+        assertEquals(0L, store.updateCheckedAt)
+        assertEquals("", store.updateLatest)
+        assertEquals(Mux.OFF, store.muxMode)
+        assertEquals(emptySet<String>(), store.collapsedGroups)
+        store.notifAsked = true
+        store.updateCheckedAt = 1700000000000L
+        store.updateLatest = "v1.2.3"
+        store.muxMode = "AUTO"
+        store.collapsedGroups = setOf("sub-1")
+        val again = Store(prefs)
+        assertTrue(again.notifAsked)
+        assertEquals(1700000000000L, again.updateCheckedAt)
+        assertEquals("v1.2.3", again.updateLatest)
+        // stored as Mux.modeOf makes it
+        assertEquals(Mux.AUTO, again.muxMode)
+        assertEquals("auto", prefs.values["muxMode"])
+        assertEquals(setOf("sub-1"), again.collapsedGroups)
+    }
+}
