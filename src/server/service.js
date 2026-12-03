@@ -31,7 +31,7 @@ const { resolveHost } = require('../main/trustedDns');
 const { fetchLeafPin, pinTargets, directServers, staleCertPins, recheckDue, PinWatch } = require('../main/certPin');
 const { assetStatus: scanAssets, downloadedFileNames } = require('../main/assets');
 const { geoTokensOf, checkGeoTokens } = require('../main/geoCheck');
-const { XrayManager, getFreePort, getFreePorts, versionBelow } = require('../main/xrayManager');
+const { XrayManager, getFreePort, getFreePorts, versionBelow, portKeeper } = require('../main/xrayManager');
 const { refusalOf } = require('../main/host/refusal');   // what a connect says when the core did not pass its config (both hosts)
 const { routedWgResolvers } = require('../main/host/planInfo');   // the "managed DNS off" warning's resolvers (both hosts)
 const { setSystemProxy, useProxyJournal, repairSystemProxy, restoreSystemProxySync } = require('../main/sysproxy');
@@ -54,7 +54,7 @@ const { DnsGuardWatch } = require('../main/dnsGuardWatch');
 const { StatsPoller, SilenceWatch, GroupHealthWatch, WgHopWatch } = require('../main/stats');
 const { GroupEvictor } = require('../main/groupEvict');
 const { applyLive } = require('../main/groupLive');
-const { UsageMeter, grandTotal } = require('../main/usage');
+const { UsageMeter, grandTotal, usageKeepIds } = require('../main/usage');
 const { Downloader } = require('../main/downloader');
 const { listProcesses, collectProcessIps, pruneProcCache, ProcWatcher } = require('../main/procRouter');
 const { pendingReconnectKeys, snapshotApplied } = require('../main/settingsMeta');
@@ -621,6 +621,9 @@ function createService(opts = {}) {
   // The addresses the LIVE connection pinned ({ wgEndpointIps, entryHostIps },
   // see doConnect); rebuildActiveConfig() reuses them for the same reason.
   let livePins = null;
+  // The control API's and the chain relay's loopback ports, the same from one
+  // connect to the next while they are free (xrayManager.portKeeper; plan 02 W5).
+  const connectPorts = portKeeper();
   // The servers the LIVE connection muxes ({ ids, fps }, see muxFor); null when
   // none. rebuildActiveConfig() keeps them; a drop forgets their verdicts.
   let liveMux = null;
@@ -668,6 +671,12 @@ function createService(opts = {}) {
   // A write only when the value really changes: an endless recovery on a
   // router must not rewrite store.json (flash) on every attempt.
   function setIfChanged(key, value) { if (store.get(key, undefined) !== value) store.set(key, value); }
+  /** setIfChanged for several keys in ONE store write — or none, when nothing moved. */
+  function assignIfChanged(values) {
+    const moved = {};
+    for (const [key, value] of Object.entries(values)) if (store.get(key, undefined) !== value) moved[key] = value;
+    if (Object.keys(moved).length) store.assign(moved);
+  }
 
   /**
    * The config the picker points at, remembered on its own (see main.js):
@@ -720,6 +729,8 @@ function createService(opts = {}) {
   const usageStore = new Store(path.join(dataDir, 'usage.json'), { totals: {} });
   let siteUsage = null;   // traffic by site (siteUsage.js), created with the channels
   const usage = new UsageMeter({ totals: usageStore.get('totals', {}) });
+  // the totals of configs deleted since (plan 02 W19, as main.js): once, at start
+  if (usage.prune(usageKeepIds({ servers: store.get('servers', []), groups: getGroups(), chains: getChains() }))) { usageStore.set('totals', usage.totals); usage.markSaved(); }
   let lastUsageSend = 0;
   // Several internets: each one's bytes this period, its cap, the ones set
   // aside for it (multiWanMeter.js), saved beside the totals (mirrors main.js).
@@ -817,7 +828,7 @@ function createService(opts = {}) {
       send('log', { line, level });
       healCertPin(line);
       watchOpenFiles(line);
-      const hop = wgHops.onLine(line, getSettings().lang);
+      const hop = wgHops.onLine(line, () => getSettings().lang);   // the settings asked only for a line it answers (plan 02 W18)
       if (hop) send('log', hop);
     },
     onStatus: (state, info) => {
@@ -1003,7 +1014,6 @@ function createService(opts = {}) {
   function afterCoreChanged(component) {
     if (component === 'xray') xray.binPath = null;
     xray.forgetVersions();
-    stats.setBin(xray.anyBin());
   }
 
   /**
@@ -1063,7 +1073,7 @@ function createService(opts = {}) {
     setCheckedAt: (t) => store.set('assetsCheckedAt', t),
     download: async (c) => {
       await downloader.download(c);
-      if (c !== 'geo') { if (c === 'xray') xray.binPath = null; xray.forgetVersions(); stats.setBin(xray.anyBin()); }
+      if (c !== 'geo') { if (c === 'xray') xray.binPath = null; xray.forgetVersions(); }
     },
     installed: (id) => !!assetStatus()[id],
     currentVersion: (id) => xray.version(id),
@@ -2070,6 +2080,19 @@ function createService(opts = {}) {
     // notice. A connect that finds a watcher already running is covered by it.
     const netBefore = netWatcher ? null : currentNetFingerprint();
 
+    // Steps that wait on nothing before them start here and run side by side
+    // (plan 02 W9, as main.js); each is awaited — and gated — where its answer
+    // is used: the NIC read under TUN (the "nic" step), asked of the live
+    // tunnel's backend when there is one, else of the backend these settings
+    // choose; the hello check (the "hello" step), beside the process-IP step —
+    // after it only when a held guard is given back first (proxy mode).
+    const early = getSettings();
+    const nicRead = early.tunMode ? (tun || makeTun(early, { quiet: true })).physicalInterface().catch(() => null) : null;
+    // Does the way out read names (helloCut.js)? Not through a tunnel of ours, and a recovery has no time for it.
+    const askHello = !opts.recovery && !opts.holdKillSwitch && !(tun && tun.active);
+    const guardStep = !early.tunMode && !(tun && tun.active);
+    let helloRead = askHello && !guardStep ? askPath() : null;
+
     timing.step('settings');
     let settings = await effectiveSettings(serverId);
     if (stale()) return abandoned;
@@ -2084,24 +2107,8 @@ function createService(opts = {}) {
       if (stale()) return abandoned;
       if (released && released.released) send('log', { line: 'No tunnel in this connection — the adapters’ DNS, held for the last one, is theirs again', level: 'info' });
     }
+    if (askHello && !helloRead) helloRead = askPath();
 
-    timing.step('hello');
-    // Does the way out read names (helloCut.js)? Not through a tunnel of ours, and a recovery has no time for it.
-    if (!opts.recovery && !opts.holdKillSwitch && !(tun && tun.active)) {
-      const reads = await askPath();
-      if (stale()) return abandoned;
-      if (reads !== null && reads !== pathCut) {
-        pathCut = reads;
-        send('log', { line: reads ? 'This network reads the names in TLS hellos on the way out, so a config could reach the real site instead of its own server: hellos are cut from here on' : 'This network no longer reads names on the way out: TLS hellos go whole again', level: 'info' });
-      }
-    }
-
-    timing.step('pins');
-    // allowInsecure is gone from the core: pin the certificate on first use instead.
-    await ensureCertPins(serverId, settings);
-    if (stale()) return abandoned;
-
-    timing.step('lookups');
     // A WireGuard peer's endpoint is a NAME in every .conf a company hands out,
     // and the two cores disagree about who resolves it: the official one asks its
     // own DNS, the patterniha fork asks the OS resolver ("Unable to update bind:
@@ -2112,7 +2119,29 @@ function createService(opts = {}) {
     // bootstraps through the DNS it is itself supposed to carry. The entry
     // servers' names likewise, before the gateway (see withEntryHostIps) — the
     // two side by side: under a held rebuild each can take seconds to fail.
-    const [wgSet, entrySet] = await Promise.all([withWgEndpointIps(serverId, settings), withEntryHostIps(serverId, settings)]);
+    // Started now, beside the hello check and the pins (plan 02 W9): neither
+    // reads what they answer; awaited at "lookups".
+    const lookups = Promise.all([withWgEndpointIps(serverId, settings), withEntryHostIps(serverId, settings)]);
+    lookups.catch(() => {});   // a connect abandoned before it is awaited leaves no unhandled rejection
+
+    timing.step('hello');
+    if (helloRead) {
+      const reads = await helloRead;
+      if (stale()) return abandoned;
+      if (reads !== null && reads !== pathCut) {
+        pathCut = reads;
+        send('log', { line: reads ? 'This network reads the names in TLS hellos on the way out, so a config could reach the real site instead of its own server: hellos are cut from here on' : 'This network no longer reads names on the way out: TLS hellos go whole again', level: 'info' });
+      }
+    }
+
+    timing.step('pins');
+    // allowInsecure is gone from the core: pin the certificate on first use instead.
+    // (after the hello answer: on a path that reads names nothing is learned — ensureCertPins)
+    await ensureCertPins(serverId, settings);
+    if (stale()) return abandoned;
+
+    timing.step('lookups');
+    const [wgSet, entrySet] = await lookups;
     if (stale()) return abandoned;
     settings = Object.assign({}, settings, { wgEndpointIps: wgSet.wgEndpointIps, entryHostIps: entrySet.entryHostIps });
 
@@ -2161,8 +2190,10 @@ function createService(opts = {}) {
     // routes, so asking with the tunnel up is safe; a read that still names
     // nothing usable keeps the name the live tunnel was built with. Never
     // persisted: effectiveSettings() is the source, the store never sees it.
+    // The read started at the top of this connect (plan 02 W9); asked here when
+    // it was not (TUN turned on since).
     if (settings.tunMode) {
-      const phys = await tun.physicalInterface().catch(() => null);
+      const phys = await (nicRead || tun.physicalInterface().catch(() => null));
       if (stale()) return abandoned;
       const name = (phys && phys.name && !isOwnTunInterface(phys.name)) ? phys.name : ((tun.active && liveDirectInterface) || null);
       if (name) settings = Object.assign({}, settings, { directInterface: name });
@@ -2182,8 +2213,10 @@ function createService(opts = {}) {
     livePins = { wgEndpointIps: settings.wgEndpointIps, entryHostIps: settings.entryHostIps };
 
     // a group member set aside lately for not answering stays out (groupEvict.js: kept across a reconnect);
-    // the chain relay's port: every TCP dial through a hop over a loopback socket (configBuilder.relayHopDials)
-    const [apiCtlPort, chainRelayPort] = await getFreePorts(2);
+    // the chain relay's port: every TCP dial through a hop over a loopback socket (configBuilder.relayHopDials).
+    // The last connect's two ports while they are free: the same plan then builds the same bytes and its
+    // `-test` is the cached one (xrayManager.portKeeper; plan 02 W5)
+    const [apiCtlPort, chainRelayPort] = await connectPorts.take(2);
     settings = Object.assign({}, settings, { groupSkip: groupEvict.skip(), apiCtlPort, chainRelayPort });
     // …and an internet over its data cap this period (multiWanMeter.js; a new period has cleared it by now)
     const mwSkip = mwQuota.skip();
@@ -2342,9 +2375,9 @@ function createService(opts = {}) {
     // very intent that was cancelled — and every side effect below would follow it.
     if (stale()) return giveWay();
     timing.step('store');
-    setIfChanged('activeServerId', serverId);
-    setIfChanged('lastServerId', serverId);   // survives a disconnect: "connect to the last server" at launch
-    if (OPENWRT) setIfChanged('connectIntent', serverId);   // the router's "stay like this" (see bootIntent)
+    // One write for all of them, and none when nothing moved (plan 02 W13; on a router every write is flash):
+    // lastServerId survives a disconnect — "connect to the last server" at launch; connectIntent is the router's "stay like this" (see bootIntent)
+    assignIfChanged(Object.assign({ activeServerId: serverId, lastServerId: serverId }, OPENWRT ? { connectIntent: serverId } : {}));
     timing.step('killswitch');
     if (OPENWRT) {
       await syncKillSwitch('connect');   // the VPN is meant to be on from here: armed before the gateway (K2)
@@ -2358,13 +2391,15 @@ function createService(opts = {}) {
     liveRouting = liveRoutingOf({ serverId, plan, profiles: getRoutingProfiles(), chains: getChains(), groups: getGroups() });
 
     timing.step('proxy');
-    if (settings.systemProxy) {
-      try {
-        await setProxy(true, { host: '127.0.0.1', httpPort: settings.httpPort, socksPort: settings.socksPort });
-        send('log', { line: 'System proxy enabled', level: 'info' });
-      } catch (e) { send('log', { line: 'System proxy failed: ' + e.message, level: 'error' }); }
-    }
-    if (stale()) return giveWay();
+    // The system proxy and the tunnel below side by side (plan 02 W9 (4), as
+    // main.js): neither reads what the other writes, and the order that matters
+    // for a leak is inside the tunnel step, unchanged. Awaited before the gate
+    // after the tunnel, which covers both. Never rejects.
+    const proxyStep = settings.systemProxy
+      ? setProxy(true, { host: '127.0.0.1', httpPort: settings.httpPort, socksPort: settings.socksPort })
+        .then(() => send('log', { line: 'System proxy enabled', level: 'info' }),
+          (e) => send('log', { line: 'System proxy failed: ' + e.message, level: 'error' }))
+      : null;
 
     timing.step('tunnel');
     // TUN mode (system-wide tunnel via sing-box, or tun2socks as the fallback —
@@ -2573,6 +2608,8 @@ function createService(opts = {}) {
         send('log', { line: 'UDP block failed: ' + e.message + ' — WebRTC can still reveal your address in proxy mode', level: 'error' });
       }
     }
+    // the system proxy, set beside the tunnel (above): done before this gate decides for both
+    if (proxyStep) await proxyStep;
     // tun.start() is the longest await here (a privileged shell round trip) — the
     // likeliest place for a disconnect to land. Past this line nothing awaits, so
     // this is the last gate before the watchers and the 'connected' status.
@@ -2624,7 +2661,6 @@ function createService(opts = {}) {
     let lan = null;
     if (settings.allowLan) lan = { ip: lanIp(), socksPort: settings.socksPort, httpPort: settings.httpPort };
 
-    stats.setBin(xray.anyBin());
     stats.apiPort = settings.apiPort;
     stats.skipTags = rawServerOf(plan, settings, RAW_OPTS) ? dialerTagsOf(config) : null;
     // the groups it runs, member by member, for the window's live view (groups-ui/design.md §3)
@@ -3243,7 +3279,6 @@ function createService(opts = {}) {
         setTimeout(() => recoverFromDrop('reload-failed'), 0);
       }
     }
-    stats.setBin(xray.anyBin());
     send('log', { line: why || 'Process routes applied (xray reloaded)', level: 'info' });
     return true;
   }
@@ -4537,7 +4572,7 @@ function createService(opts = {}) {
       const names = downloadedFileNames();
       const removed = [];
       for (const n of names) { const p = path.join(userBinDir, n); try { if (fs.existsSync(p)) { fs.rmSync(p, { force: true }); removed.push(n); } } catch {} }
-      xray.binPath = store.get('xrayPath', null); xray.forgetVersions(); stats.setBin(xray.anyBin());
+      xray.binPath = store.get('xrayPath', null); xray.forgetVersions();
       return { ok: true, removed, assets: assetStatus(), xrayReady: xray.binExists(), tunAvailable: makeTun(getSettings(), { quiet: true }).isAvailable() };
     },
 

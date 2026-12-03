@@ -195,7 +195,9 @@ test('desktop: main registers both channels on the shared handlers, refusing whi
 
 test('desktop: after a core changed — a download or a chosen version — the same refresh, sing-box included', () => {
   const after = mainFn('afterCoreChanged');
-  assert.match(after, /if \(component === 'xray'\) xray\.binPath = null;\s*xray\.forgetVersions\(\);\s*stats\.setBin\(xray\.anyBin\(\)\);/);
+  // (plan 02 W19: stats.setBin, a documented no-op, is gone with its calls)
+  assert.match(after, /if \(component === 'xray'\) xray\.binPath = null;\s*xray\.forgetVersions\(\);\s*\}?$/);
+  assert.doesNotMatch(after, /setBin/);
   const dl = sliceBetween('main', "ipcMain.handle('assets:download'", "ipcMain.handle('xray:locate'", { exclusive: true });
   assert.match(dl, /if \(CORE_IDS\.includes\(component\)\) afterCoreChanged\(component\);/);
   assert.doesNotMatch(dl, /xray\.binPath = null/, 'one place says what a core change clears');

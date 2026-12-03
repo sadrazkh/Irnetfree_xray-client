@@ -17,7 +17,7 @@ let answer = null;
 cp.execFile = (cmd, args, opts, cb) => {
   if (typeof opts === 'function') { cb = opts; opts = undefined; }
   if (!answer) return realExecFile(cmd, args, opts, cb);
-  calls.push([cmd, args]);
+  calls.push([cmd, args, opts]);
   let out;
   try { out = answer(cmd, args); } catch (e) { return process.nextTick(() => cb(e, '', e.message)); }
   process.nextTick(() => cb(null, out, ''));
@@ -223,12 +223,30 @@ test('runScriptPrivileged (not root) goes through one osascript admin prompt, pa
 });
 
 test('physicalInterface (win32): default route → adapter friendly name, ifIndex, gateway', async () => {
+  // plan 02 W4: the route's InterfaceAlias is the name — one PowerShell, not two
   canned([
     [/Get-NetRoute -DestinationPrefix/, JSON.stringify([row('192.168.8.1', 12, 'Wi-Fi', 0, 35)]) + '\r\n'],
     [/Get-NetAdapter -InterfaceIndex 12/, 'Wi-Fi\r\n']
   ]);
   assert.deepEqual(await P.physicalInterface('win32'), { name: 'Wi-Fi', ifIndex: '12', gateway: '192.168.8.1' });
+  assert.equal(calls.length, 1, 'the alias came with the route: no second PowerShell');
+  // the alias of the row Windows routes by, not of the first row listed
+  canned([[/Get-NetRoute -DestinationPrefix/, JSON.stringify([row('192.168.10.1', 23, 'Wi-Fi', 0, 55), row('192.168.1.1', 5, 'اترنت', 0, 25)]) + '\r\n']]);
+  assert.deepEqual(await P.physicalInterface('win32'), { name: 'اترنت', ifIndex: '5', gateway: '192.168.1.1' });
+  assert.equal(calls.length, 1);
+  // a row without an alias asks Get-NetAdapter, as every read used to
+  canned([
+    [/Get-NetRoute -DestinationPrefix/, JSON.stringify([row('192.168.8.1', 12, '', 0, 35)]) + '\r\n'],
+    [/Get-NetAdapter -InterfaceIndex 12/, 'Wi-Fi\r\n']
+  ]);
+  assert.deepEqual(await P.physicalInterface('win32'), { name: 'Wi-Fi', ifIndex: '12', gateway: '192.168.8.1' });
+  assert.equal(calls.length, 2);
   assert.match(joined(1), /\(Get-NetAdapter -InterfaceIndex 12 -ErrorAction SilentlyContinue\)\.Name/);
+  canned([
+    [/Get-NetRoute -DestinationPrefix/, JSON.stringify([{ nextHop: '192.168.8.1', ifIndex: 12, routeMetric: 0, ifMetric: 35, state: 'Connected' }]) + '\r\n'],
+    [/Get-NetAdapter -InterfaceIndex 12/, '\r\n']
+  ]);
+  assert.deepEqual(await P.physicalInterface('win32'), { name: null, ifIndex: '12', gateway: '192.168.8.1' }, 'no alias and no adapter: no name, as before');
   canned([[/Get-NetRoute -DestinationPrefix/, '[]\r\n']]);
   assert.deepEqual(await P.physicalInterface('win32'), { name: null, ifIndex: null, gateway: null }, 'nothing found: nulls, no throw');
   canned([[/Get-NetRoute/, () => { throw new Error('powershell is not recognized'); }]]);
@@ -253,4 +271,49 @@ test('isElevated: darwin can always prompt; linux needs root', () => {
   assert.equal(P.isElevated('darwin'), true);
   const root = !!(process.getuid && process.getuid() === 0);
   assert.equal(P.isElevated('linux'), root);
+});
+
+test('the Windows elevation check runs `net session` once per process, with a time limit (plan 02 W1)', () => {
+  const spawns = [];
+  const exec = (answer) => (cmd, args, opts) => { spawns.push([cmd, args, opts]); return answer(); };
+  const yes = P.elevationCheck(exec(() => Buffer.alloc(0)));
+  assert.equal(yes(), true);
+  assert.equal(yes(), true);
+  assert.equal(spawns.length, 1, 'the answer cannot change inside one process');
+  assert.deepEqual(spawns[0].slice(0, 2), ['net', ['session']]);
+  assert.equal(spawns[0][2].timeout, P.ELEVATION_CHECK_MS);
+  assert.ok(P.ELEVATION_CHECK_MS > 0, 'synchronous on the main thread: never without a limit');
+  spawns.length = 0;
+  const no = P.elevationCheck(exec(() => { throw Object.assign(new Error('System error 5 has occurred.'), { status: 2 }); }));
+  assert.equal(no(), false);
+  assert.equal(no(), false);
+  assert.equal(spawns.length, 1, 'a refusal is an answer too');
+  spawns.length = 0;
+  let slow = true;
+  const cut = P.elevationCheck(exec(() => {
+    if (slow) throw Object.assign(new Error('spawnSync net ETIMEDOUT'), { code: 'ETIMEDOUT', signal: 'SIGTERM' });
+    return Buffer.alloc(0);
+  }));
+  assert.equal(cut(), false);
+  slow = false;
+  assert.equal(cut(), true, 'a check cut off by its limit is not remembered');
+  assert.equal(cut(), true);
+  assert.equal(spawns.length, 2);
+});
+
+test('plan 02 W12: every query that only reads the network has a time limit', async () => {
+  assert.ok(P.READ_TIMEOUT_MS > 0);
+  canned([
+    [/Get-NetRoute -DestinationPrefix/, JSON.stringify([row('192.168.8.1', 12, '', 0, 35)]) + '\r\n'],
+    [/Get-NetAdapter -InterfaceIndex 12/, 'Wi-Fi\r\n'],
+    [/Get-NetAdapter -Name 'IRNetFree'.*Status/, 'Up\r\n'],
+    [/^route -n get default$/, ROUTE_GET_DEFAULT],
+    [/^ip route show default$/, 'default via 10.0.0.1 dev eth0\n']
+  ]);
+  await P.physicalInterface('win32');
+  await P.waitForAdapter('IRNetFree', 2000);
+  await P.physicalInterface('darwin');
+  await P.physicalInterface('linux');
+  assert.equal(calls.length, 5);
+  for (const [cmd, args, opts] of calls) assert.equal(opts && opts.timeout, P.READ_TIMEOUT_MS, [cmd, ...args].join(' '));
 });

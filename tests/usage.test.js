@@ -541,3 +541,29 @@ test('clearing a config does not disturb the live sample: the next tick counts f
   m.tick({ proxy: { up: 150, down: 1000 } });
   assert.deepEqual(seen('sv-a'), { up: 50, down: 100 }, 'only the new bytes');
 });
+
+/* ------------- plan 02 W19: the totals of deleted configs go at launch ------------- */
+
+test('W19: what a total may be kept under — servers, groups, named chains, the legacy chain — and the launch prunes the rest, on both hosts', () => {
+  const { usageKeepIds, tagMapFor } = require('../src/main/usage');
+  const keep = usageKeepIds({ servers: [{ id: 'sv-a' }, { id: 'sv-b' }, null], groups: [{ id: 'grp-1' }], chains: [{ id: 'acme' }, {}] });
+  assert.deepEqual([...keep].sort(), ['chain', 'chain:acme', 'grp-1', 'sv-a', 'sv-b']);
+  assert.deepEqual([...usageKeepIds()], ['chain']);
+  // every id a plan files bytes under is one of them (tagMapFor's vocabulary)
+  const srv = (id) => ({ id, outbound: { protocol: 'vless' } });
+  const ids = new Set([
+    ...Object.values(tagMapFor({ mode: 'single', server: srv('sv-a') })),
+    ...Object.values(tagMapFor({ mode: 'chain', chain: [srv('sv-a'), srv('sv-b')] }, 'acme')),
+    ...Object.values(tagMapFor({ mode: 'advanced', serversById: { 'sv-a': srv('sv-a'), 'grp-1': srv('grp-1') }, chainsById: { acme: [srv('sv-a'), srv('sv-b')] }, rules: [{ target: 'chain:acme' }, { target: 'grp-1' }], def: 'sv-a' }))
+  ]);
+  for (const id of ids) assert.ok(id === 'direct' || keep.has(id), id);
+  const m = new UsageMeter({ totals: { 'sv-a': { up: 1, down: 1 }, 'chain:acme': { up: 1, down: 1 }, 'grp-1': { up: 1, down: 1 }, 'sv-gone': { up: 5, down: 5 }, direct: { up: 2, down: 2 } }, now: 0 });
+  assert.equal(m.prune(keep), true);
+  assert.deepEqual(Object.keys(m.totals).sort(), ['chain:acme', 'direct', 'grp-1', 'sv-a']);
+  const { text } = require('./hostSource');
+  for (const host of ['main', 'service']) {
+    assert.match(text(host), /if \(usage\.prune\(usageKeepIds\(\{ servers: store\.get\('servers', \[\]\), groups: getGroups\(\), chains: getChains\(\) \}\)\)\) \{ usageStore\.set\('totals', usage\.totals\); usage\.markSaved\(\); \}/, host);
+    assert.doesNotMatch(text(host), /setBin\(/, `${host}: stats.setBin, a documented no-op, is gone`);
+  }
+  assert.equal(typeof require('../src/main/stats').StatsPoller.prototype.setBin, 'undefined');
+});

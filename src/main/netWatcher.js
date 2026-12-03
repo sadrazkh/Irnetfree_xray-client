@@ -264,4 +264,4 @@ class NetWatcher {
   }
 }
 
-module.exports = { NetWatcher, fingerprint, isHostVirtualInterface };
+module.exports = { NetWatcher, fingerprint };

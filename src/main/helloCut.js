@@ -106,16 +106,21 @@ function certNames(cert, name) {
 /**
  * Does the way out read names? true: proved. false: an address answered as itself. null: nothing answered, so nothing
  * is known and the last answer stands. Asked without a tunnel of ours up: through one it would be about our own server.
+ *
+ * Once one sample has answered as itself, the others get `graceMs` to prove otherwise, not the whole limit (plan 02
+ * W8): on a network that blackholes one of the two addresses every connect used to wait the full 2 s. The answer is
+ * still evidence — an address that answered as itself — never a guess; a proof inside the grace still wins.
  */
-function pathReadsHello({ samples = SAMPLES, timeoutMs = 2000, connect = tls.connect } = {}) {
+function pathReadsHello({ samples = SAMPLES, timeoutMs = 2000, graceMs = 300, connect = tls.connect } = {}) {
   return new Promise((resolve) => {
     if (!samples.length) { resolve(null); return; }
     const open = new Set();
-    let left = samples.length, kept = false, over = false;
+    let left = samples.length, kept = false, over = false, grace = null;
     const finish = (v) => {
       if (over) return;
       over = true;
       clearTimeout(timer);
+      clearTimeout(grace);
       for (const s of open) { try { s.destroy(); } catch { /* gone */ } }
       resolve(v);
     };
@@ -126,7 +131,10 @@ function pathReadsHello({ samples = SAMPLES, timeoutMs = 2000, connect = tls.con
         if (answered) return;
         answered = true;
         if (v === true) { finish(true); return; }
-        if (v === false) kept = true;
+        if (v === false && !kept) {
+          kept = true;
+          if (left > 1) grace = setTimeout(() => finish(false), graceMs);
+        }
         if (--left === 0) finish(kept ? false : null);
       };
       let sock;

@@ -342,6 +342,59 @@ test('the check: when nothing answers nothing is known, and it never waits past 
   assert.equal(await pathReadsHello({ samples: [] }), null);
 });
 
+/** connect() whose samples answer when the test says (`at[host]()`), never on their own. */
+function heldConnect(answers) {
+  const at = {};
+  const connect = ({ host }) => {
+    const s = new EventEmitter();
+    s.destroyed = false;
+    s.destroy = () => { s.destroyed = true; };
+    s.getPeerCertificate = () => answers[host].cert;
+    at[host] = () => s.emit('secureConnect');
+    return s;
+  };
+  return { connect, at };
+}
+
+test('W8: one sample answered as itself — the other gets a short grace, not the whole 2 s; a proof inside the grace still wins', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // the other address is blackholed: the answer comes at the grace, not at the limit
+  let h = heldConnect({ '1.1.1.1': AS_ITSELF, '8.8.8.8': AS_CLOUDFLARE });
+  let answer;
+  let p = pathReadsHello({ connect: h.connect, timeoutMs: 2000, graceMs: 300 }).then((v) => { answer = v; });
+  h.at['1.1.1.1']();
+  t.mock.timers.tick(299);
+  await Promise.resolve();
+  assert.equal(answer, undefined, 'still inside the grace');
+  t.mock.timers.tick(1);
+  await p;
+  assert.equal(answer, false, 'an address that answered as itself: evidence, after 300 ms instead of 2000');
+  // the other one proves it inside the grace: true, as before
+  h = heldConnect({ '1.1.1.1': AS_ITSELF, '8.8.8.8': AS_CLOUDFLARE });
+  answer = undefined;
+  p = pathReadsHello({ connect: h.connect, timeoutMs: 2000, graceMs: 300 }).then((v) => { answer = v; });
+  h.at['1.1.1.1']();
+  t.mock.timers.tick(200);
+  h.at['8.8.8.8']();
+  await p;
+  assert.equal(answer, true, 'one that reads is enough');
+  // nothing answered as itself: no grace — the limit, and nothing known
+  h = heldConnect({ '1.1.1.1': AS_ITSELF, '8.8.8.8': AS_ITSELF });
+  answer = undefined;
+  p = pathReadsHello({ connect: h.connect, timeoutMs: 2000, graceMs: 300 }).then((v) => { answer = v; });
+  t.mock.timers.tick(1999);
+  await Promise.resolve();
+  assert.equal(answer, undefined);
+  t.mock.timers.tick(1);
+  await p;
+  assert.equal(answer, null);
+  // a single sample: its answer is the answer at once (no other to wait for)
+  h = heldConnect({ '1.1.1.1': AS_ITSELF });
+  p = pathReadsHello({ samples: [{ ip: '1.1.1.1', name: 'www.google.com' }], connect: h.connect, graceMs: 300 });
+  h.at['1.1.1.1']();
+  assert.equal(await p, false);
+});
+
 /** The cut dialers in what the fake core was last started with. */
 const dialersOf = (s) => {
   const last = s.state.xray.starts[s.state.xray.starts.length - 1];

@@ -20,7 +20,7 @@ const { resolveHost } = require('./trustedDns');
 const { fetchLeafPin, pinTargets, directServers, staleCertPins, recheckDue, PinWatch } = require('./certPin');
 const { assetStatus: scanAssets, downloadedFileNames } = require('./assets');
 const { geoTokensOf, checkGeoTokens } = require('./geoCheck');
-const { XrayManager, getFreePort, getFreePorts } = require('./xrayManager');
+const { XrayManager, getFreePort, getFreePorts, portKeeper } = require('./xrayManager');
 const { refusalOf } = require('./host/refusal');   // what a connect says when the core did not pass its config (both hosts)
 const { routedWgResolvers } = require('./host/planInfo');   // the "managed DNS off" warning's resolvers (both hosts)
 const { setSystemProxy, useProxyJournal, repairSystemProxy, restoreSystemProxySync } = require('./sysproxy');
@@ -57,8 +57,8 @@ let groupEvictBusy = false;
 let groupEvictWaitSaid = false;
 // the running core's control API (groupLive.js): { port, engine }; null without a group
 let liveApi = null;
-const { UsageMeter, grandTotal } = require('./usage');
-const { Downloader, downloadFile } = require('./downloader');
+const { UsageMeter, grandTotal, usageKeepIds } = require('./usage');
+const { Downloader, downloadFile, fetchJSON } = require('./downloader');
 const { pickUpdateAsset, parseSha256Sums, sha256File } = require('./appUpdate');
 const { listProcesses, collectProcessIps, pruneProcCache, ProcWatcher } = require('./procRouter');
 const { pendingReconnectKeys, snapshotApplied } = require('./settingsMeta');
@@ -202,6 +202,9 @@ let liveDirectInterface = null;
 // The addresses the LIVE connection pinned ({ wgEndpointIps, entryHostIps },
 // see doConnect); rebuildActiveConfig() reuses them for the same reason.
 let livePins = null;
+// The control API's and the chain relay's loopback ports, the same from one
+// connect to the next while they are free (xrayManager.portKeeper; plan 02 W5).
+const connectPorts = portKeeper();
 // The servers the LIVE connection muxes ({ ids, fps }, see muxFor); null when
 // none. rebuildActiveConfig() keeps them; a drop forgets their verdicts.
 let liveMux = null;
@@ -578,9 +581,11 @@ async function autostartRepoint() {
 // those ports, so other devices can't connect — we add allow rules here.
 const LAN_RULES = { socks: 'IRNetFree LAN SOCKS', http: 'IRNetFree LAN HTTP' };
 
-function netsh(args) {
+// `timeout` only for a netsh that reads (killRulePresent; plan 02 W12): a kill
+// halfway through an add or a delete of a firewall rule is worse than a wait.
+function netsh(args, { timeout = 0 } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('netsh', args, { windowsHide: true }, (err, so, se) => {
+    execFile('netsh', args, { windowsHide: true, timeout }, (err, so, se) => {
       if (err) return reject(new Error((se || err.message || '').toString().trim()));
       resolve((so || '').toString());
     });
@@ -686,9 +691,12 @@ async function armKillSwitch() {
   }
 }
 
-/** Whether the kill-switch rule exists (netsh fails "No rules match" when not) — the blanket rule, or the scoped block's IPv4 rule. */
+/**
+ * Whether the kill-switch rule exists (netsh fails "No rules match" when not) — the blanket rule, or the scoped block's IPv4 rule.
+ * A read, so bounded (plan 02 W12); one that runs out answers "not there", and the caller arms again: never a missing block.
+ */
 function killRulePresent() {
-  return netsh(showArgs(killScope ? KILL_RULES.v4[killScope.slot] : KILL_RULE)).then(() => true, () => false);
+  return netsh(showArgs(killScope ? KILL_RULES.v4[killScope.slot] : KILL_RULE), { timeout: tunPlatform.READ_TIMEOUT_MS }).then(() => true, () => false);
 }
 
 /**
@@ -1609,6 +1617,23 @@ async function connectOnce(serverId, opts = {}) {
     if (stale()) return abandoned;
     send('killswitch', { engaged: false });
   }
+  // Steps that wait on nothing before them start here and run side by side
+  // (plan 02 W9); each is awaited — and gated — where its answer is used:
+  //  - the NIC read under TUN (the "nic" step below): a route query. Asked of
+  //    the live tunnel's backend when there is one — the instance the step
+  //    below asks — else of the backend these settings choose, built quietly as
+  //    the status paths build one; every backend asks the same shared helper;
+  //  - the hello check (the "hello" step): two public addresses dialled by
+  //    number, beside the process-IP step — after it only when that step is
+  //    followed by giving a held guard back (proxy mode), so the check never
+  //    meets that guard's firewall.
+  const early = getSettings();
+  const nicRead = early.tunMode ? (tun || makeTun(early, { quiet: true })).physicalInterface().catch(() => null) : null;
+  // Does the way out read names (helloCut.js)? Not through a tunnel of ours, and a recovery has no time for it.
+  const askHello = !opts.recovery && !opts.holdKillSwitch && !(tun && tun.active);
+  const guardStep = !early.tunMode && !(tun && tun.active);
+  let helloRead = askHello && !guardStep ? pathReadsHello() : null;
+
   timing.step('settings');
   let settings = await effectiveSettings(serverId);
   if (stale()) return abandoned;
@@ -1626,24 +1651,8 @@ async function connectOnce(serverId, opts = {}) {
     if (stale()) return abandoned;
     if (released && released.released) send('log', { line: 'No tunnel in this connection — the adapters’ DNS, held for the last one, is theirs again', level: 'info' });
   }
+  if (askHello && !helloRead) helloRead = pathReadsHello();
 
-  timing.step('hello');
-  // Does the way out read names (helloCut.js)? Not through a tunnel of ours, and a recovery has no time for it.
-  if (!opts.recovery && !opts.holdKillSwitch && !(tun && tun.active)) {
-    const reads = await pathReadsHello();
-    if (stale()) return abandoned;
-    if (reads !== null && reads !== pathCut) {
-      pathCut = reads;
-      send('log', { line: reads ? 'This network reads the names in TLS hellos on the way out, so a config could reach the real site instead of its own server: hellos are cut from here on' : 'This network no longer reads names on the way out: TLS hellos go whole again', level: 'info' });
-    }
-  }
-
-  timing.step('pins');
-  // allowInsecure is gone from the core: pin the certificate on first use instead.
-  await ensureCertPins(serverId, settings);
-  if (stale()) return abandoned;
-
-  timing.step('lookups');
   // A WireGuard peer's endpoint is a NAME in every .conf a company hands out,
   // and the two cores disagree about who resolves it: the official one asks its
   // own DNS, the patterniha fork asks the OS resolver ("Unable to update bind:
@@ -1654,8 +1663,29 @@ async function connectOnce(serverId, opts = {}) {
   // bootstraps through the DNS it is itself supposed to carry. The entry
   // servers' names likewise, before the tunnel and the guard (see
   // withEntryHostIps) — the two side by side: under a held rebuild each can
-  // take seconds to fail.
-  const [wgSet, entrySet] = await Promise.all([withWgEndpointIps(serverId, settings), withEntryHostIps(serverId, settings)]);
+  // take seconds to fail. Started now, beside the hello check and the pins
+  // (plan 02 W9): neither reads what they answer; awaited at "lookups".
+  const lookups = Promise.all([withWgEndpointIps(serverId, settings), withEntryHostIps(serverId, settings)]);
+  lookups.catch(() => {});   // a connect abandoned before it is awaited leaves no unhandled rejection
+
+  timing.step('hello');
+  if (helloRead) {
+    const reads = await helloRead;
+    if (stale()) return abandoned;
+    if (reads !== null && reads !== pathCut) {
+      pathCut = reads;
+      send('log', { line: reads ? 'This network reads the names in TLS hellos on the way out, so a config could reach the real site instead of its own server: hellos are cut from here on' : 'This network no longer reads names on the way out: TLS hellos go whole again', level: 'info' });
+    }
+  }
+
+  timing.step('pins');
+  // allowInsecure is gone from the core: pin the certificate on first use instead.
+  // (after the hello answer: on a path that reads names nothing is learned — ensureCertPins)
+  await ensureCertPins(serverId, settings);
+  if (stale()) return abandoned;
+
+  timing.step('lookups');
+  const [wgSet, entrySet] = await lookups;
   if (stale()) return abandoned;
   settings = Object.assign({}, settings, { wgEndpointIps: wgSet.wgEndpointIps, entryHostIps: entrySet.entryHostIps });
 
@@ -1694,8 +1724,10 @@ async function connectOnce(serverId, opts = {}) {
   // routes, so asking with the tunnel up is safe; a read that still names
   // nothing usable keeps the name the live tunnel was built with. Never
   // persisted: effectiveSettings() is the source, the store never sees it.
+  // The read started at the top of this connect (plan 02 W9); asked here when
+  // it was not (TUN turned on since).
   if (settings.tunMode) {
-    const phys = await tun.physicalInterface().catch(() => null);
+    const phys = await (nicRead || tun.physicalInterface().catch(() => null));
     if (stale()) return abandoned;
     const name = (phys && phys.name && !isOwnTunInterface(phys.name)) ? phys.name : ((tun.active && liveDirectInterface) || null);
     if (name) settings = Object.assign({}, settings, { directInterface: name });
@@ -1710,8 +1742,10 @@ async function connectOnce(serverId, opts = {}) {
 
   timing.step('build');
   // a group member set aside lately for not answering stays out (groupEvict.js: kept across a reconnect);
-  // the chain relay's port: every TCP dial through a hop over a loopback socket (configBuilder.relayHopDials)
-  const [apiCtlPort, chainRelayPort] = await getFreePorts(2);
+  // the chain relay's port: every TCP dial through a hop over a loopback socket (configBuilder.relayHopDials).
+  // The last connect's two ports while they are free: the same plan then builds the same bytes and its
+  // `-test` is the cached one (xrayManager.portKeeper; plan 02 W5)
+  const [apiCtlPort, chainRelayPort] = await connectPorts.take(2);
   settings = Object.assign({}, settings, { groupSkip: groupEvict.skip(), apiCtlPort, chainRelayPort });
   // …and an internet over its data cap this period (multiWanMeter.js; a new period has cleared it by now)
   const mwSkip = mwQuota ? mwQuota.skip() : [];
@@ -1852,10 +1886,10 @@ async function connectOnce(serverId, opts = {}) {
   if (stale()) return giveWay();
 
   timing.step('store');
-  store.set('activeServerId', serverId);
-  // `activeServerId` is cleared by a disconnect; this one survives it, for
-  // "connect to the last server" at the next launch.
-  store.set('lastServerId', serverId);
+  // `activeServerId` is cleared by a disconnect; `lastServerId` survives it,
+  // for "connect to the last server" at the next launch. One write for both:
+  // each save serialises the whole store, fsyncs and renames, synchronously (plan 02 W13).
+  store.assign({ activeServerId: serverId, lastServerId: serverId });
   pinWatch.setLive(directServers(plan));
   // Everything below is a connect-time side effect, so from here on the live
   // tunnel matches these settings exactly — record what it was built from.
@@ -1866,15 +1900,19 @@ async function connectOnce(serverId, opts = {}) {
   liveRouting = liveRoutingOf({ serverId, plan, profiles: getRoutingProfiles(), chains: getChains(), groups: getGroups() });
 
   timing.step('proxy');
-  if (settings.systemProxy) {
-    try {
-      await setSystemProxy(true, { host: '127.0.0.1', httpPort: settings.httpPort, socksPort: settings.socksPort });
-      send('log', { line: 'System proxy enabled', level: 'info' });
-    } catch (e) {
-      send('log', { line: 'System proxy failed: ' + e.message, level: 'error' });
-    }
-  }
-  if (stale()) return giveWay();
+  // The system proxy and the tunnel below side by side (plan 02 W9 (4)): one
+  // writes the registry and tells WinINet, the other brings up the adapter,
+  // its routes and its DNS — neither reads what the other writes. The order
+  // that matters for a leak is inside the tunnel step and unchanged: the
+  // switch's block before a live tunnel is replaced, the guard after the new
+  // one is up. Awaited before the gate after the tunnel, which covers both; a
+  // disconnect landing meanwhile restores the proxy after this enable
+  // (sysproxy runs one operation at a time). Never rejects.
+  const proxyStep = settings.systemProxy
+    ? setSystemProxy(true, { host: '127.0.0.1', httpPort: settings.httpPort, socksPort: settings.socksPort })
+      .then(() => send('log', { line: 'System proxy enabled', level: 'info' }),
+        (e) => send('log', { line: 'System proxy failed: ' + e.message, level: 'error' }))
+    : null;
 
   updateTray(true, label);
 
@@ -2094,6 +2132,8 @@ async function connectOnce(serverId, opts = {}) {
       send('log', { line: 'UDP block failed: ' + e.message + ' — WebRTC can still reveal your address in proxy mode', level: 'error' });
     }
   }
+  // the system proxy, set beside the tunnel (above): done before this gate decides for both
+  if (proxyStep) await proxyStep;
   // tun.start() is the longest await here (a PowerShell round trip on Windows, a
   // password prompt on macOS) — the likeliest place for a disconnect to land.
   if (stale()) {
@@ -2153,7 +2193,6 @@ async function connectOnce(serverId, opts = {}) {
 
   timing.step('finish');
   // Start live traffic stats
-  stats.setBin(xray.anyBin());
   stats.apiPort = settings.apiPort;
   stats.skipTags = rawServerOf(plan, settings, RAW_OPTS) ? dialerTagsOf(config) : null;
   // the groups it runs, member by member, for the window's live view (groups-ui/design.md §3)
@@ -2756,7 +2795,6 @@ async function rebuildActiveConfig(why) {
   // NOTE: appliedSettings is deliberately left alone. This path rebuilds only the
   // xray config; the connect-time side effects (system proxy, TUN, LAN firewall)
   // are untouched, so a pending change to those is still genuinely pending.
-  stats.setBin(xray.anyBin());
   send('log', { line: why || 'Process routes applied (xray reloaded)', level: 'info' });
   return true;
 }
@@ -3597,7 +3635,6 @@ async function repairNetwork() {
 function afterCoreChanged(component) {
   if (component === 'xray') xray.binPath = null;
   xray.forgetVersions();
-  stats.setBin(xray.anyBin());
 }
 
 /**
@@ -4097,12 +4134,19 @@ function registerIpc() {
 
   /* ------------------------- traffic by site (siteUsage.js) ------------------------- */
   // The Logs page's third tab: sites:get (range) → how much went where, or why nothing is being recorded.
+  // A file of its own, as the service's (plan 02 W15): the table rode usage.json, so every save of either
+  // rewrote both. Read from the old key once — a table saved there before — and the old key goes with the
+  // first save here.
+  const siteStore = new Store(path.join(app.getPath('userData'), 'site-usage.json'), {});
   siteUsage = createSiteUsage({
     enabled: () => !!getSettings().siteUsage,
     connected: () => !!(xray && xray.running) && !!store.get('activeServerId', null),
     tun: () => (tun && tun.active ? tun : null),
-    load: () => usageStore.get('siteUsage', null),
-    save: (v) => usageStore.setLazy('siteUsage', v)
+    load: () => siteStore.get('usage', null) || usageStore.get('siteUsage', null),
+    save: (v) => {
+      siteStore.set('usage', v);
+      if (usageStore.get('siteUsage', undefined) !== undefined) usageStore.set('siteUsage', undefined);
+    }
   });
   siteUsage.start();
   ipcMain.handle('sites:get', (e, req) => siteUsage.report(req));
@@ -4320,7 +4364,8 @@ function registerIpc() {
   ipcMain.handle('app:checkUpdate', async () => {
     const current = app.getVersion();
     try {
-      const rel = await getJSON(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
+      // the strict reader (plan 02 W12): a time limit, a size cap, GitHub’s own error words
+      const rel = await fetchJSON(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
       const latest = String(rel.tag_name || '').replace(/^v/i, '').trim();
       if (!latest) return { ok: false, current, error: 'no release found' };
       const asset = pickUpdateAsset(rel.assets);
@@ -4491,13 +4536,11 @@ function registerIpc() {
     // re-resolve xray (falls back to a user-located path or bundled bin if any)
     xray.binPath = store.get('xrayPath', null);
     xray.forgetVersions();
-    stats.setBin(xray.anyBin());
     send('log', { line: 'Removed downloaded files: ' + (removed.join(', ') || '(none)'), level: 'info' });
     return { ok: true, removed, assets: assetStatus(), xrayReady: xray.binExists(), tunAvailable: makeTun(getSettings(), { quiet: true }).isAvailable() };
   });
 }
 
-/** Minimal redirect-following JSON GET (GitHub API). */
 /** Redirect-following GET returning the body as text (GitHub API and release assets). */
 function getBody(url, depth = 0) {
   return new Promise((resolve, reject) => {
@@ -4513,9 +4556,6 @@ function getBody(url, depth = 0) {
       res.on('end', () => resolve(body));
     }).on('error', reject);
   });
-}
-function getJSON(url) {
-  return getBody(url).then((body) => JSON.parse(body));
 }
 
 // cmpVersion lives in assetUpdater.js now (the weekly check needs it too).
@@ -4626,6 +4666,8 @@ app.whenReady().then(() => {
   // Lifetime traffic per config, in its own small file (see the declaration).
   usageStore = new Store(path.join(dir, 'usage.json'), { totals: {} });
   usage = new UsageMeter({ totals: usageStore.get('totals', {}) });
+  // the totals of configs deleted since (plan 02 W19): once, at launch — a delete can still be undone while the app runs
+  if (usage.prune(usageKeepIds({ servers: store.get('servers', []), groups: getGroups(), chains: getChains() }))) { usageStore.set('totals', usage.totals); usage.markSaved(); }
   // Several internets: each one's bytes this period, its cap, the ones set
   // aside for it (multiWanMeter.js). Caps are read from the settings as they
   // are now; whether the running core uses several internets at all, from the
@@ -4654,7 +4696,7 @@ app.whenReady().then(() => {
     onLog: (line, level) => {
       send('log', { line, level });
       healCertPin(line);
-      const hop = wgHops.onLine(line, getSettings().lang);
+      const hop = wgHops.onLine(line, () => getSettings().lang);   // the settings asked only for a line it answers (plan 02 W18)
       if (hop) send('log', hop);
     },
     onStatus: (state, info) => {
@@ -4743,7 +4785,7 @@ app.whenReady().then(() => {
     setCheckedAt: (t) => store.set('assetsCheckedAt', t),
     download: async (c) => {
       await downloader.download(c);
-      if (c !== 'geo') { if (c === 'xray') xray.binPath = null; xray.forgetVersions(); stats.setBin(xray.anyBin()); }
+      if (c !== 'geo') { if (c === 'xray') xray.binPath = null; xray.forgetVersions(); }
     },
     installed: (id) => !!assetStatus()[id],
     currentVersion: (id) => xray.version(id),

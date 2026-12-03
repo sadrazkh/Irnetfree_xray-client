@@ -192,3 +192,77 @@ test('aggregateProcesses: an entry with no exe answers its own name, so a caller
     { name: 'firefox', exe: 'firefox', pid: 7, count: 1 }
   ]);
 });
+
+/* ------------------- one enumeration for every routed app (plan 02 W2) ------------------- */
+
+const { collectProcessIps, ipsOfProcess, ProcWatcher, PROC_CACHE_RESTAMP_MS } = require('../src/main/procRouter');
+
+const CONNS = [
+  { name: 'chrome', pid: 1, remote: '203.0.113.10', exe: 'chrome.exe' },
+  { name: 'Chrome', pid: 2, remote: '203.0.113.11', exe: 'chrome.exe' },
+  { name: 'chrome', pid: 1, remote: '127.0.0.1', exe: 'chrome.exe' },
+  { name: 'Telegram', pid: 3, remote: '2001:db8::7', exe: 'Telegram.exe' },
+  { name: 'Telegram', pid: 3, remote: 'fe80::1', exe: 'Telegram.exe' },
+  { name: 'steam', pid: 4, remote: '198.51.100.4', exe: 'steam.exe' }
+];
+
+test('collectProcessIps enumerates the connections once for all the names, and answers each name as before', async () => {
+  let enumerations = 0;
+  const source = async () => { enumerations++; return CONNS; };
+  const cache = { Telegram: { ips: ['2001:db8::1'], ts: 1 } };
+  const r = await collectProcessIps(['chrome', 'Telegram', 'discord'], cache, source);
+  assert.equal(enumerations, 1, 'one PowerShell for three routed apps, not three');
+  assert.deepEqual(r.ips, {
+    chrome: ['203.0.113.10', '203.0.113.11'],
+    Telegram: ['2001:db8::1', '2001:db8::7'],
+    discord: []
+  });
+  assert.equal(r.grew, true);
+  // what the per-name enumeration answered before (resolveProcessIps, gone: plan 02 W19): the same filter, one list
+  for (const name of ['chrome', 'Telegram', 'steam', 'nobody']) {
+    assert.deepEqual(ipsOfProcess(CONNS, name), [...new Set(CONNS.filter((c) => c.name.toLowerCase() === name.toLowerCase()
+      && !/^(127\.|fe80|::1$)/.test(c.remote)).map((c) => c.remote))], name);
+  }
+  assert.deepEqual(ipsOfProcess(CONNS, ''), []);
+  const again = await collectProcessIps(['chrome'], cache, source);
+  assert.equal(again.grew, false, 'nothing new: no growth');
+  assert.equal(enumerations, 2);
+  assert.deepEqual(await collectProcessIps([], {}, source), { ips: {}, grew: false });
+  assert.equal(enumerations, 2, 'no names: no enumeration');
+  const failing = await collectProcessIps(['chrome'], { chrome: { ips: ['203.0.113.10'], ts: 1 } }, async () => { throw new Error('powershell gone'); });
+  assert.deepEqual(failing, { ips: { chrome: ['203.0.113.10'] }, grew: false }, 'a failed enumeration: the cache stands');
+});
+
+/* ------------- the watcher writes the cache only when it says something new (plan 02 W14) ------------- */
+
+test('ProcWatcher saves the cache when it grew, when the prune dropped an entry, or when the stamps are an hour old — not every tick', async () => {
+  let clock = 1_000_000;
+  let grows = false;
+  const saves = [];
+  let stored = {};
+  const w = new ProcWatcher({
+    getNames: () => ['chrome'],
+    loadCache: () => stored,
+    saveCache: (c) => { saves.push(clock); stored = c; },
+    collect: async (names, cache) => { cache.chrome = { ips: ['203.0.113.10'], ts: Date.now() }; return { ips: {}, grew: grows }; },
+    onGrow: async () => {},
+    now: () => clock
+  });
+  await w.tick();
+  assert.equal(saves.length, 1, 'the first tick writes (nothing written yet)');
+  clock += 20000; await w.tick();
+  clock += 20000; await w.tick();
+  assert.equal(saves.length, 1, 'two quiet ticks: the store is not rewritten for a timestamp');
+  grows = true;
+  clock += 20000; await w.tick();
+  assert.equal(saves.length, 2, 'a new address is written');
+  grows = false;
+  stored.gone = { ips: ['198.51.100.9'], ts: 1 };   // last seen long ago: the prune drops it
+  clock += 20000; await w.tick();
+  assert.equal(saves.length, 3, 'an entry pruned is written');
+  assert.equal('gone' in stored, false);
+  clock += PROC_CACHE_RESTAMP_MS - 1; await w.tick();
+  assert.equal(saves.length, 3);
+  clock += 1; await w.tick();
+  assert.equal(saves.length, 4, 'an hour on, the stamps are written once');
+});

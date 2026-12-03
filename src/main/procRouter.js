@@ -244,14 +244,13 @@ async function listProcesses() {
   return aggregateProcesses(await connections());
 }
 
-/** Current routable remote IPs for one process name (case-insensitive). */
-async function resolveProcessIps(name) {
+/** The routable remote IPs of one process name (case-insensitive) in a connection list. Pure. */
+function ipsOfProcess(conns, name) {
   if (!name) return [];
   const want = String(name).toLowerCase();
-  const conns = await connections();
   const set = new Set();
-  for (const c of conns) {
-    if (String(c.name).toLowerCase() !== want) continue;
+  for (const c of (conns || [])) {
+    if (!c || String(c.name).toLowerCase() !== want) continue;
     if (isRoutable(c.remote)) set.add(c.remote);
   }
   return [...set];
@@ -262,13 +261,19 @@ const MAX_IPS_PER_PROC = 512;
 /**
  * Merge live IPs for each name into the cache (monotonic union, TTL-stamped).
  * Mutates `cache`. Returns { ips: {name:[...]}, grew }.
+ *
+ * The connections are enumerated ONCE for every name (plan 02 W2): on Windows
+ * each enumeration is a whole Get-NetTCPConnection | Get-Process PowerShell,
+ * and it ran per routed app on every connect, every reload and every 20 s
+ * while connected. `source` is the enumeration (injected by the tests).
  */
-async function collectProcessIps(names, cache) {
+async function collectProcessIps(names, cache, source = connections) {
   const result = {};
   let grew = false;
+  let conns = [];
+  if (names.length) { try { conns = await source(); } catch { conns = []; } }
   for (const name of names) {
-    let live = [];
-    try { live = await resolveProcessIps(name); } catch { live = []; }
+    const live = ipsOfProcess(conns, name);
     const entry = cache[name] || { ips: [], ts: 0 };
     const set = new Set(entry.ips);
     const before = set.size;
@@ -295,6 +300,14 @@ function pruneProcCache(cache, ttlMs = 24 * 3600 * 1000) {
 }
 
 /**
+ * How stale the stored "last seen" stamps may get when nothing else changed
+ * (plan 02 W14). The watcher's tick re-stamps every routed process, and saving
+ * that every 20 s rewrote the whole store for a timestamp; the stamp only
+ * decides the 24-hour prune, so an hour behind is nothing to it.
+ */
+const PROC_CACHE_RESTAMP_MS = 3600 * 1000;
+
+/**
  * Periodically re-resolves routed processes; when the IP set grows, calls
  * onGrow() (debounced via the busy flag) so the host can rebuild + restart xray.
  */
@@ -306,8 +319,11 @@ class ProcWatcher {
     this.onGrow = opts.onGrow || (async () => {});
     this.onLog = opts.onLog || (() => {});
     this.intervalMs = opts.intervalMs || 20000;
+    this.now = opts.now || Date.now;
+    this.collect = opts.collect || collectProcessIps;   // (names, cache) → { ips, grew } (injected by the tests)
     this.timer = null;
     this.busy = false;
+    this.savedAt = null;   // when this watcher last wrote the cache (null: not yet)
   }
 
   start() {
@@ -326,9 +342,16 @@ class ProcWatcher {
     const names = [...new Set((this.getNames() || []).filter(Boolean))];
     if (!names.length) return;
     const cache = this.loadCache();
+    const before = Object.keys(cache).length;
     pruneProcCache(cache);
-    const { grew } = await collectProcessIps(names, cache);
-    this.saveCache(cache);
+    const pruned = Object.keys(cache).length < before;
+    const { grew } = await this.collect(names, cache);
+    // Written only when it says something new: an address, an entry gone, or stamps an hour old (W14)
+    const now = this.now();
+    if (grew || pruned || this.savedAt === null || now - this.savedAt >= PROC_CACHE_RESTAMP_MS) {
+      this.saveCache(cache);
+      this.savedAt = now;
+    }
     if (!grew) return;
     this.busy = true;
     try {
@@ -344,10 +367,11 @@ class ProcWatcher {
 
 module.exports = {
   listProcesses,
-  resolveProcessIps,
   collectProcessIps,
   pruneProcCache,
   ProcWatcher,
+  ipsOfProcess,
+  PROC_CACHE_RESTAMP_MS,
   // pure, and exported for the tests: the OS output → the two names
   exeNameOf,
   parseWinConnections,

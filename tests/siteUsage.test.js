@@ -561,3 +561,36 @@ test('the desktop quit and the service shutdown both flush the traffic by site',
   assert.ok(shutdown.indexOf('siteUsage.flush()') < shutdown.indexOf("usageStore.set('totals'"), 'before the totals, as on the desktop');
   assert.match(text('main'), /try \{ if \(siteUsage\) siteUsage\.flush\(\); \} catch \{\}/);
 });
+
+/* ------------- plan 02 W15: off, the timer idles; the desktop's table has a file of its own ------------- */
+
+test('W15: while the feature is off the timer looks every 10 s, not every second; on, it reads at its own pace', () => {
+  let on = false;
+  const desk = S.createSiteUsage({ enabled: () => on });
+  assert.equal(desk.nextDelay(), S.IDLE_MS);
+  assert.equal(S.IDLE_MS, 10000);
+  on = true;
+  assert.equal(desk.nextDelay(), S.POLL_MS, 'on — connected or not — the reads keep their pace');
+  const router = S.createSiteUsage({ router: true, limits: S.ROUTER_LIMITS, enabled: () => false });
+  assert.equal(router.nextDelay(), S.IDLE_MS);
+});
+
+test('W15: the desktop keeps the table in site-usage.json, reads the old usage.json key once, and drops it at the first save', () => {
+  const { text, sliceBetween } = require('./hostSource');
+  const site = sliceBetween('main', "const siteStore = new Store(path.join(app.getPath('userData'), 'site-usage.json'), {});", 'siteUsage.start();');
+  assert.match(site, /load: \(\) => siteStore\.get\('usage', null\) \|\| usageStore\.get\('siteUsage', null\),/);
+  assert.match(site, /siteStore\.set\('usage', v\);\n\s*if \(usageStore\.get\('siteUsage', undefined\) !== undefined\) usageStore\.set\('siteUsage', undefined\);/);
+  assert.doesNotMatch(text('main'), /usageStore\.setLazy\('siteUsage'/, 'no longer rewritten with the totals');
+  // the service has had a file of its own: the same name, the same key
+  assert.match(text('service'), /const siteStore = new Store\(path\.join\(dataDir, 'site-usage\.json'\), \{\}\);/);
+  // and what a Store does with an undefined value: the key is gone from the file
+  const { Store } = require('../src/main/store');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'irnf-site-'));
+  try {
+    const f = path.join(dir, 'usage.json');
+    fs.writeFileSync(f, JSON.stringify({ totals: { a: 1 }, siteUsage: { days: {} } }));
+    const st = new Store(f, { totals: {} });
+    st.set('siteUsage', undefined);
+    assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { totals: { a: 1 } });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

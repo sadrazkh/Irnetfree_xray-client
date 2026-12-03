@@ -51,6 +51,8 @@ const TUN_ADDR4 = '172.19.0.1/30', TUN_PEER4 = '172.19.0.2';
 const TUN_ADDR6 = 'fdfe:dcba:9876::1/126', TUN_PEER6 = 'fdfe:dcba:9876::2';
 const FAIL_FAST_MS = 400;      // a process that dies this fast had a bad config / missing dll
 const ADAPTER_WAIT_MS = 12000;
+// Windows: how long Node's own interface list is watched alone before the PowerShell poll joins it (W6)
+const ADAPTER_FALLBACK_MS = 1000;
 const STOP_WAIT_MS = 3000;
 
 /** ip → ip/32 or ip/128; an entry that already carries a prefix is kept. */
@@ -421,6 +423,9 @@ class TunSingbox {
     this.onUnexpectedExit = opts.onUnexpectedExit || (() => {});
     this.macOwnerKey = this.userData ? path.resolve(this.userData) : this;
     this.probe = opts.probe || macOwner.defaultProbe;   // who owns a journal / is a pid alive (macSessionOwner.js)
+    // Windows: the adapter wait's cheap look (tunPlatform.waitForAdapterListed) — injected by the tests
+    this.listInterfaces = opts.listInterfaces || (() => os.networkInterfaces());
+    this.adapterFallbackMs = opts.adapterFallbackMs != null ? opts.adapterFallbackMs : ADAPTER_FALLBACK_MS;
   }
 
   /** Pick the message in the user's language (fa default). */
@@ -685,8 +690,15 @@ class TunSingbox {
     }
 
     // 3) wait for the adapter to actually be ready (present AND up) — or for
-    //    the process to die trying
-    const ready = await Promise.race([platform.waitForAdapter(TUN_IF, ADAPTER_WAIT_MS), this.exited.then(() => false)]);
+    //    the process to die trying. Node's interface list first, PowerShell
+    //    after a second should it never show there (plan 02 W6).
+    const proc = this.proc;
+    const ready = await Promise.race([
+      platform.waitForAdapterListed(TUN_IF, ADAPTER_WAIT_MS, {
+        list: this.listInterfaces, fallbackAfterMs: this.adapterFallbackMs, slow: platform.waitForAdapter, cancelled: () => this.proc !== proc
+      }),
+      this.exited.then(() => false)
+    ]);
     if (!ready) {
       const gone = !this.proc;
       await this.stop();
@@ -700,11 +712,15 @@ class TunSingbox {
     // 4) DNS through the tunnel: the adapter's resolver is the tunnel peer (or
     //    what the caller asked for), so every query the OS sends there enters
     //    the TUN. validate=no: the peer answers only once the tunnel is up.
-    await platform.run('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${TUN_IF}`, 'static', dns.v4[0], 'primary', 'validate=no'])
-      .catch(e => this.onLog('set dns: ' + e.message, 'warn'));
-    if (dns.v4[1]) {
-      await platform.run('netsh', ['interface', 'ip', 'add', 'dnsservers', `name=${TUN_IF}`, dns.v4[1], 'index=2', 'validate=no']).catch(() => {});
-    }
+    //    The two families side by side (plan 02 W6): each pair stays in its
+    //    order (set, then add index=2), and neither touches the other's list.
+    const setV4 = async () => {
+      await platform.run('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${TUN_IF}`, 'static', dns.v4[0], 'primary', 'validate=no'])
+        .catch(e => this.onLog('set dns: ' + e.message, 'warn'));
+      if (dns.v4[1]) {
+        await platform.run('netsh', ['interface', 'ip', 'add', 'dnsservers', `name=${TUN_IF}`, dns.v4[1], 'index=2', 'validate=no']).catch(() => {});
+      }
+    };
     // No v6 resolver of ours (no hijack: managed DNS off, or a sing-box-format
     // core) is not "leave v6 alone": sing-tun has already set the peer there
     // under auto_route, and without the hijack nothing answers it — a dead
@@ -712,11 +728,14 @@ class TunSingbox {
     // hold: a query there fails in milliseconds. Not a delete, which Windows
     // may fill with its fec0:0:0:ffff::1-3 placeholders — dead the same way.
     const v6 = dns.v6.length ? dns.v6 : ['::1'];
-    await platform.run('netsh', ['interface', 'ipv6', 'set', 'dnsservers', `name=${TUN_IF}`, 'static', v6[0], 'primary', 'validate=no'])
-      .catch(e => this.onLog('set dns (v6): ' + e.message, 'warn'));
-    if (v6[1]) {
-      await platform.run('netsh', ['interface', 'ipv6', 'add', 'dnsservers', `name=${TUN_IF}`, v6[1], 'index=2', 'validate=no']).catch(() => {});
-    }
+    const setV6 = async () => {
+      await platform.run('netsh', ['interface', 'ipv6', 'set', 'dnsservers', `name=${TUN_IF}`, 'static', v6[0], 'primary', 'validate=no'])
+        .catch(e => this.onLog('set dns (v6): ' + e.message, 'warn'));
+      if (v6[1]) {
+        await platform.run('netsh', ['interface', 'ipv6', 'add', 'dnsservers', `name=${TUN_IF}`, v6[1], 'index=2', 'validate=no']).catch(() => {});
+      }
+    };
+    await Promise.all([setV4(), setV6()]);
     // sing-box can die during the netsh awaits above: its exit found `active`
     // still false and said nothing, and a dead tunnel must not be marked live.
     if (!this.proc) {
