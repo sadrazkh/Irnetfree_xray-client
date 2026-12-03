@@ -1,0 +1,16 @@
+{
+  "_about": "The core versions this release pins, in one place (plan 06 task F4). tests/corePins.test.js holds them against SUGGESTED in src/main/coreVersions.js, the tags in android/scripts/fetch-libs.sh and the sing-box matrix of .github/workflows/test.yml. Bump a core here and in every one of those, in the same change. Versions are written without the leading v; the Android tags carry it.",
+  "xray": "26.11.9",
+  "xray-pattn": "26.11.1",
+  "sing-box": "1.14.3",
+  "_geoTag": "Loyalsoldier/v2ray-rules-dat release bundled in the APK (fetch-libs.sh GEO_TAG). The desktop has no pin: it downloads releases/latest. Bumping it per release or adding an in-app refresh is owner decision OQ-30.",
+  "geoTag": "202609152354",
+  "waivers": {
+    "sing-box-android": {
+      "ki": "KI-008",
+      "reason": "Android bundles sing-box 1.13.14 while the desktop suggests 1.14.3; whether that is intended is open (OQ-5). Held here at both values so a change on either side fails the test until this waiver is updated or removed.",
+      "desktop": "1.14.3",
+      "android": "1.13.14"
+    }
+  }
+}
