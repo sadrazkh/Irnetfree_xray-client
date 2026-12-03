@@ -81,14 +81,16 @@ Probes that create TUN adapters or touch routes must not run on a machine whose 
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `test.yml` | Every push and PR | `test` (3 OSes), `cores`, `tun-dns`, `sni-spoof`, `multiwan`, `lan-users`, `android`, `openwrt` |
-| `release.yml` | Tag `v*` or `x.y.z`; manual builds only | Desktop on 3 OSes, Android, OpenWrt; publishes to GitHub Releases; a tag with a suffix is a pre-release |
+| `test.yml` | Every push and PR; called by `release.yml` on a tag | `changes` ("what changed"), `test` (3 OSes, always), then only where their part changed: `cores`, `tun-dns`, `sni-spoof`, `multiwan`, `lan-users` (`src/`, `scripts/`, `tests/fixtures/`), `android-unit` and `android` (`android/`, `tests/fixtures/`), `openwrt` (`src/`, `openwrt/`, `assets/`). This workflow and `package.json` count for all; a tag, a new branch or a manual run runs everything. A newer push cancels the older run, except on `main` |
+| `release.yml` | Tag `v*` or `x.y.z`; manual builds only | The whole of `test.yml`, desktop on 3 OSes, Android, OpenWrt; then one `publish` job attaches everything to the GitHub Release, only if all of them passed (D-033); a tag with a suffix is a pre-release |
 | `native-macos.yml` | PRs touching native or main code; manual | Swift validation and packaging, x64 and arm64 |
 | `pages.yml` | Push to `main` touching `site/**`, `docs/readme/**`, the logo or `scripts/build-site.js`; every finished Build & Release (`workflow_run`); manual | Builds the site with `scripts/build-site.js --require-release` and deploys it to GitHub Pages |
 
 Secrets the release uses: `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, and the keystore [V: `release.yml` step names and `env`].
 
-Release flow [V: `release.yml`]: tag → `npm version` syncs to the tag → build → `SHA256SUMS-<os>.txt` → release. The workflow sets no release body; `docs/releases/` holds notes per version.
+Release flow [V: `release.yml`, since v1.48.0]: tag → the tests and the builds run side by side (`npm version` syncs each build to the tag; `SHA256SUMS-<os>.txt`, `SHA256SUMS-android.txt`, `SHA256SUMS-openwrt.txt`; the APK is checked for its tunnel, cores and geo files, its certificate and its versionCode) → when all passed, `publish` attaches every file in one step. A failure publishes nothing. The workflow sets no release body; `docs/releases/` holds notes per version.
+
+Reading a failure without a GitHub login: job logs need a sign-in, annotations do not. The Android unit-test job names its failed tests (or the Kotlin compiler's errors) and the OpenWrt job the last lines of its smoke run as annotations: `GET https://api.github.com/repos/sadrazkh/Irnetfree_xray-client/check-runs/<job id>/annotations`.
 
 ## Website (GitHub Pages)
 

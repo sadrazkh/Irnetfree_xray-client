@@ -14,6 +14,25 @@ Base: `main` at v1.47.5 (`c04e45b`). Seven plans, one per area, each self-contai
 
 خلاصهٔ فارسی: این هفت فایل نتیجهٔ یک بازبینیِ فقط‌خواندنی از کل کد در نسخهٔ v1.47.5 است، با دو هدف: «کجا می‌شود سریع‌تر و سبک‌تر شد» و «کجا چیزها قاطی شده‌اند» (کد تکراری، رفتار متفاوت بین ویندوز و اندروید و سرویسِ روتر، فایل‌های خیلی بزرگ). هر فایل تسک‌های کوچک دارد با شاهد (فایل و خط)، تغییرِ پیشنهادی، تست و درجهٔ سختی. هیچ‌چیز اجرا یا اندازه‌گیری نشده: هر عددِ «چقدر سریع‌تر می‌شود» فرض است تا وقتی روی دستگاه واقعی اندازه گرفته شود. ترتیب پیشنهادی: اول موج ۰ (زیرساخت تست و CI)، بعد موج ۱ (باگ‌های رفتاری)، بعد موج ۲ (سرعت)، و در آخر شکستن فایل‌های بزرگ. تصمیم‌هایی که فقط با خودِ شماست در بخش «Owner decisions» آمده (OQ-21 تا OQ-31).
 
+## Phases, as the owner approved them (2026-12-03)
+
+The work is done in ten phases, one after the other. **Each phase starts only when the owner approves it.** Each ends merged into `main` and tagged as a **pre-release** of 1.48.0 (`v1.48.0-beta.N`): the release workflow builds and publishes it, but the in-app updaters, the router installer, the headless installer and the website all read `releases/latest`, which never names a pre-release, so no user receives it unless they download it on purpose. Only after phase 10 is `v1.48.0` tagged as the release. The owner decides each phase's open questions (the table below) when approving that phase.
+
+| Phase | Pre-release | Theme | Tasks | Status |
+|---|---|---|---|---|
+| 1 | v1.48.0-beta.1 | Release safety, CI, test foundations (no change in app behaviour) | 07 B1, B2, B3, B5 (interim: install the latest release), B7, B8, B10, B11, B12, B13, B18; 01 step 0; 03 U12, U14; 04 C6; 06 F4; 02 W0. Also: `main`'s CI, red since v1.47.5, made green | in progress |
+| 2 | beta.2 | Android: behaviour that is wrong today | 06 O1, I4, O2, O3, O6, O7, O9, I2, S1; 05 A1; 04 R4, C5, C11; 06 F1–F3 | — |
+| 3 | beta.3 | Desktop and router service: behaviour that is wrong today | 01 A1–A14; 06 O5, I7, I3, I5; 07 B5 (rest), B6 | — |
+| 4 | beta.4 | Windows connect speed | 02 W1–W19 | — |
+| 5 | beta.5 | Renderer and router web UI speed | 03 U1–U11, U15–U17 | — |
+| 6 | beta.6 | Android runtime and core speed | 04 R1–R18, C1–C4, C8, C9, C12–C14 | — |
+| 7 | beta.7 | Android UI, and the smaller parity items | 05 A2–A17; 06 O8, O10–O16, I1, I6, I8–I16, G1 | — |
+| 8 | beta.8 | Desktop structure | 01 Part B; 03 Part C, U13 | — |
+| 9 | beta.9 | Android structure | 04 `XrayVpnService.kt` split, C7, C10, R15; 05 `MainActivity.kt` split | — |
+| 10 | beta.10, then **v1.48.0** | Package size | 07 B4, B9, B14, B15, B16a–c, B17 | — |
+
+B9 (a cache for the cores CI downloads) moved from phase 1 to phase 10: the downloads come from GitHub's own CDN in seconds, and five tests pin the text of those steps.
+
 ## How the audit was done, and how far to trust it
 
 Nine read-only passes over the repository on 2026-12-03, one per slice (Android UI, Android runtime, Android `core/`, desktop main process on Windows, renderer, `main.js` against `service.js`, Android against desktop on the input side, the same on the output side, build and CI). **Nothing was compiled, run, timed or tried on a device.** No Kotlin was compiled. No change was made to code.
@@ -42,7 +61,7 @@ About sixty of the claims carry [V], most of them on the wave 1 and wave 2 tasks
 - **Do not touch a developer's network:** no real TUN, firewall, route or proxy change from a test or a local run. Real-TUN probes are for CI namespaces.
 - **Say what was run and what was not** in each release note; do not report a device behaviour as working unless it ran there.
 - **Public repository:** no real hostnames, IP addresses, server or subscription names, keys or tokens in code, tests, fixtures, commits or docs.
-- **Versions:** third number for fixes and improvements, second for a new capability (D-026). Keep `package.json` and the `versionName` fallback in `android/app/build.gradle.kts` in step. Each release adds `docs/releases/v<version>.md` and one line in `docs/CHANGELOG.md`.
+- **Versions:** this round is 1.48.0, published as `v1.48.0-beta.1` … `beta.10` and then `v1.48.0` (see "Phases"). Keep `package.json`, `package-lock.json` and the `versionName` fallback in `android/app/build.gradle.kts` in step. Each tag adds `docs/releases/v<tag>.md` and one line in `docs/CHANGELOG.md`.
 - **Commit or push only when the owner asks.** Work on the branch each plan names.
 
 ## Order
