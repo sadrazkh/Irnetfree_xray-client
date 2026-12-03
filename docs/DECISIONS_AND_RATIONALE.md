@@ -267,7 +267,7 @@ Status values follow the rules: **Verified in code** means the current code does
 - **Alternatives considered:** Rerun the job from the Actions tab (the state before: a release tag published nothing until someone did). A retry of the whole job in the workflow (rejected: it would rerun a real test failure too, and a second 20-minute smoke does not fit the 40-minute limit). Only longer waits (rejected alone: a QEMU that hangs or dies at boot is not cured by waiting; they are in as well).
 - **Consequences / limitations:** A boot that fails every time still fails the job, after two tries, with both reasons in its last lines. A run that needs the retry takes up to 9 minutes more. A hiccup inside `guest-smoke.sh` (a feed download, say) is not retried here; the guest script retries those itself.
 - **Do not change without reconsidering:** Nothing after the start of `guest-smoke.sh` is retried. Two boots plus the slowest smoke seen fit the run's budget, and that budget fits the job's limit (`tests/qemuSmoke.test.js` reads it from `test.yml`).
-- **Status:** Verified in code (`tests/qemuSmoke.test.js`). [A] That it holds in CI: QEMU was not run for this change.
+- **Status:** Verified in code (`tests/qemuSmoke.test.js`) and in CI: both OpenWrt jobs passed at 3298da7 (run 47188838069, 2026-12-03). [A] That it holds over many runs: one green run so far.
 
 ## D-035: Android's "proxy" target stays, and means the first server everywhere  (2026-12-03)
 - **Context:** Android's stored rules and advanced default use the literal target `proxy` (`Models.kt`, `routeDefault = "proxy"`); the desktop has no such target. ConfigBuilder, Mux and the self-check resolved it to the first server with an outbound, while engine choice and pin learning skipped it (KI-061).
