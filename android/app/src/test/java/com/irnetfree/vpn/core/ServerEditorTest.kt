@@ -140,8 +140,15 @@ class ServerEditorTest {
     /* The record is what the save really changed — not what the form said. */
     @Test fun whatASaveDidNotChangeIsNotRecorded() {
         val s = LinkParser.parseLink("vless://u@h.example:443?type=ws&path=%2Fws&host=cdn.example&security=tls&sni=cdn.example#w")
-        val spaced = save(s) { it.port = " 8443" }            // not a number to apply: the port stays 443
-        assertEquals(443, spaced.port); assertEquals(emptyList<String>(), spaced.edited)
+        val notANumber = save(s) { it.port = "x8443" }        // not a number to apply: the port stays 443
+        assertEquals(443, notANumber.port); assertEquals(emptyList<String>(), notANumber.edited)
+        val outOfRange = save(s) { it.port = "70000" }        // no core takes it: the port stays 443 (KI-049 i)
+        assertEquals(443, outOfRange.port); assertEquals(emptyList<String>(), outOfRange.edited)
+        // Spaces around a number are trimmed (ServerEditor.apply, since v1.47.5), as the
+        // desktop's parseInt reads them. This test said " 8443" was no number and
+        // failed in CI from v1.47.5 on: the code was right, the example was stale.
+        val spaced = save(s) { it.port = " 8443 " }
+        assertEquals(8443, spaced.port); assertTrue("port" in spaced.edited)
         val wg = LinkParser.parseLink("wireguard://PRIV@vpn.acme.example:51821?publickey=PUB&address=10.66.10.42&mtu=1420#corp")
         val mtu = save(wg) { it.wgMtu = "auto" }              // likewise: the MTU stays 1420
         assertEquals(1420, mtu.outbound.getJSONObject("settings").getInt("mtu")); assertEquals(emptyList<String>(), mtu.edited)
