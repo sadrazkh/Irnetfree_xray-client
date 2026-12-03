@@ -210,24 +210,34 @@ test('Gradle gets more heap than the build that ran out of it', () => {
   assert.ok(mb >= 3072, `-Xmx${m[1]}${m[2]} is not more than the 2048m that ran out of heap`);
 });
 
+/** The text of the release workflow's job `id` (two-space key), up to the next job. */
+function releaseJob(id) {
+  const yml = YML.replace(/\r\n/g, '\n');   // the checkout may be CRLF on Windows
+  const at = yml.indexOf(`\n  ${id}:\n`);
+  assert.ok(at >= 0, `release.yml has a ${id} job`);
+  const rest = yml.slice(at + 1);
+  const next = rest.slice(1).search(/\n {2}[\w-]+:\n/);
+  return next < 0 ? rest : rest.slice(0, next + 1);
+}
+
 /**
  * The OpenWrt package rides the release (v1.13.0): its own job, the version
- * synced to the tag like the desktop build, the ipk and its checksum published
- * — and, unlike the desktop artefacts, a MISSING ipk fails the job: there is
- * nothing to fall back to.
+ * synced to the tag like the desktop build, the ipk and its checksum kept —
+ * and, unlike the desktop artefacts, a MISSING ipk fails: there is nothing to
+ * fall back to. Since v1.48.0 the publish job attaches it, with everything
+ * else, once every build and the tests passed.
  */
 test('the release workflow builds and publishes the OpenWrt package', () => {
-  const yml = YML.replace(/\r\n/g, '\n');   // the checkout may be CRLF on Windows
-  const at = yml.indexOf('\n  openwrt:\n');
-  assert.ok(at >= 0, 'release.yml has an openwrt job');
-  const job = yml.slice(at);
+  const job = releaseJob('openwrt');
   assert.match(job, /name: Build OpenWrt package/);
   assert.match(job, /npm version --no-git-tag-version --allow-same-version "\$\{GITHUB_REF_NAME#v\}"/, 'the ipk carries the tag version');
   assert.match(job, /node openwrt\/build-ipk\.js dist/);
   assert.match(job, /sha256sum irnetfree_\*_all\.ipk > SHA256SUMS-openwrt\.txt/);
-  assert.match(job, /uses: softprops\/action-gh-release@v2/);
-  assert.match(job, /dist\/irnetfree_\*_all\.ipk/);
-  assert.match(job, /fail_on_unmatched_files: true/, 'no ipk, no green release');
+  assert.match(job, /name: IRNetFree-OpenWrt\n[\s\S]*dist\/irnetfree_\*_all\.ipk[\s\S]*if-no-files-found: error/, 'no ipk, no green job');
+  const publish = releaseJob('publish');
+  assert.match(publish, /name: IRNetFree-OpenWrt\n/, 'the publish job takes the package');
+  assert.match(publish, /release\/irnetfree_\*_all\.ipk/);
+  assert.match(publish, /fail_on_unmatched_files: true/, 'no ipk, no release');
 });
 
 /** The openwrt job's `- name: Build ipk` step: its keys and its `run: |` script. */
@@ -398,12 +408,24 @@ test("the APK's certificate is pinned to IRNetFree's release key", () => {
   assert.match(run, /sort -u\)"/, 'two different certificates can never pass as one');
   assert.match(run, /^\s*echo "\$out"\s*$/m, 'apksigner\'s whole answer is in the log');
   assert.match(run, /exit 1/);
-  const lines = YML.split(/\r?\n/);
-  const verify = lines.findIndex(l => l.includes("- name: Verify the APK's certificate"));
-  const upload = lines.findIndex(l => l.includes('- name: Upload APK artifact'));
-  const publish = lines.findIndex(l => l.includes('- name: Publish APK to GitHub Release'));
-  assert.ok(verify > 0 && verify < upload && verify < publish, 'checked before anything is uploaded or published');
+  assertBeforeUploadAndPublish("- name: Verify the APK's certificate");
 });
+
+/**
+ * A check of the APK counts only if nothing leaves the android job before it:
+ * the APK is uploaded after it, and the publish job (the only one that
+ * publishes, since v1.48.0) takes the APK from that upload and waits for the job.
+ */
+function assertBeforeUploadAndPublish(stepLine) {
+  const android = releaseJob('android');
+  const verify = android.indexOf(stepLine);
+  const upload = android.indexOf('- name: Upload APK artifact');
+  assert.ok(verify > 0 && upload > verify, 'checked before the APK is uploaded');
+  assert.doesNotMatch(android, /action-gh-release/, 'the android job publishes nothing itself');
+  const publish = releaseJob('publish');
+  assert.match(publish, /needs: \[[^\]]*\bandroid\b[^\]]*\]/, 'the publish job waits for the android job');
+  assert.match(publish, /name: IRNetFree-Android\n/, 'and publishes the APK that was uploaded after the checks');
+}
 
 /*
  * The APK's versionCode.
@@ -506,13 +528,225 @@ test("both workflows read the built APK's versionCode, the release before it upl
   const { run } = androidStep("Verify the APK's versionCode");
   assert.match(run, /if \[ "\$\{GITHUB_REF_TYPE:-\}" = "tag" \]; then want="\$\{GITHUB_REF_NAME#v\}"; fi/, "a tag's APK must be the tag's version");
   assert.ok(run.includes('bash scripts/check-version-code.sh "$GITHUB_WORKSPACE/${{ steps.apk.outputs.file }}" "$want"'), 'the APK that is published is the one read');
-  const lines = YML.split(/\r?\n/);
-  const verify = lines.findIndex(l => l.includes("- name: Verify the APK's versionCode"));
-  const upload = lines.findIndex(l => l.includes('- name: Upload APK artifact'));
-  const publish = lines.findIndex(l => l.includes('- name: Publish APK to GitHub Release'));
-  assert.ok(verify > 0 && verify < upload && verify < publish, 'checked before anything is uploaded or published');
+  assertBeforeUploadAndPublish("- name: Verify the APK's versionCode");
   // the test workflow is the only place Gradle runs before a tag: the release variant, against package.json
   const tests = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8');
   assert.ok(tests.includes('bash scripts/check-version-code.sh "$(ls app/build/outputs/apk/release/*.apk | head -n1)" "$(node -p "require(\'../package.json\').version")"'),
     'test.yml checks the release APK it built against package.json\'s version');
+});
+
+/*
+ * The release is whole or not at all, and only after the tests (v1.48.0; plan 07
+ * of the 2026-12-03 audit, B3 and B13; KI-065).
+ *
+ * Until then each build job published its own files as it finished, a tag never
+ * ran test.yml, and v1.47.5 went out with the Android unit tests failing. Now one
+ * job publishes everything, after the whole test workflow and every build passed,
+ * and it is the only job that can write to the repository.
+ */
+test('one job publishes the release, after the tests and every build, and only it can write', () => {
+  const yml = YML.replace(/\r\n/g, '\n');
+  assert.match(yml, /^permissions:\n {2}contents: read\n/m, 'read-only by default');
+  const tests = releaseJob('tests');
+  assert.match(tests, /uses: \.\/\.github\/workflows\/test\.yml/, 'a tag runs the whole test workflow');
+  const testYml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(testYml, /^ {2}workflow_call:/m, 'test.yml can be called by the release');
+  const publish = releaseJob('publish');
+  assert.match(publish, /needs: \[tests, build, android, openwrt\]/);
+  assert.match(publish, /if: startsWith\(github\.ref, 'refs\/tags\/'\)/);
+  assert.match(publish, /permissions:\n {6}contents: write/);
+  assert.match(publish, /prerelease: \$\{\{ contains\(github\.ref_name, '-'\) \}\}/, 'a tag with a suffix stays a pre-release');
+  assert.match(publish, /fail_on_unmatched_files: true/, 'every kind of file, or no release');
+  for (const glob of ['*.exe', '*.dmg', '*.zip', '*.AppImage', '*.deb', 'IRNetFree-*.apk', 'irnetfree_*_all.ipk', 'SHA256SUMS-*.txt']) {
+    assert.ok(publish.includes('release/' + glob), `the release carries ${glob}`);
+  }
+  // by name: the test workflow's own untagged package must never ride along
+  for (const name of ['IRNetFree-windows-latest', 'IRNetFree-macos-latest', 'IRNetFree-ubuntu-latest', 'IRNetFree-Android', 'IRNetFree-OpenWrt']) {
+    assert.match(publish, new RegExp(`name: ${name}\\n`), `the publish job downloads ${name}`);
+  }
+  assert.doesNotMatch(publish, /^ +pattern:/m, 'no download by pattern');
+  // nothing else publishes or writes
+  assert.equal((yml.match(/action-gh-release/g) || []).length, 1, 'one publishing step in the whole workflow');
+  assert.equal((yml.match(/contents: write/g) || []).length, 1, 'one job with write access');
+  for (const job of ['build', 'android', 'openwrt']) {
+    assert.match(releaseJob(job), /if-no-files-found: error/, `${job}: a job that built nothing fails, instead of leaving its files out`);
+  }
+});
+
+test('the build logs stay with the run, and the APK has a checksum file', () => {
+  const android = releaseJob('android');
+  assert.match(android, /name: android-build-logs\n[\s\S]*android\/build-log\.txt[\s\S]*android\/hev-build\.txt/);
+  assert.match(android, /sha256sum IRNetFree-\*\.apk > SHA256SUMS-android\.txt/);
+  assert.match(android, /path: \|\n\s+android\/IRNetFree-\*\.apk\n\s+android\/SHA256SUMS-android\.txt/);
+});
+
+test('no checkout leaves the token behind, and the signing job runs third-party actions by commit', () => {
+  const yml = YML.replace(/\r\n/g, '\n');
+  const checkouts = yml.split('uses: actions/checkout@').length - 1;
+  const kept = (yml.match(/uses: actions\/checkout@v4\n {8}with:\n(?: {10}#[^\n]*\n)* {10}persist-credentials: false/g) || []).length;
+  assert.equal(kept, checkouts, 'every checkout says persist-credentials: false');
+  const android = releaseJob('android');
+  for (const action of ['android-actions/setup-android', 'gradle/actions/setup-gradle', 'nttld/setup-ndk']) {
+    assert.match(android, new RegExp(`uses: ${action.replace(/\//g, '\\/')}@[0-9a-f]{40} # v\\d`), `${action} is pinned to a commit in the job that holds the release key`);
+  }
+  assert.match(releaseJob('publish'), /uses: softprops\/action-gh-release@[0-9a-f]{40} # v2/);
+});
+
+test('every job has a time limit (a hang once ran for an hour)', () => {
+  for (const name of ['release.yml', 'test.yml', 'native-macos.yml']) {
+    const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', name), 'utf8').replace(/\r\n/g, '\n');
+    const jobs = yml.slice(yml.indexOf('\njobs:\n') + 7).split(/\n(?= {2}[\w-]+:\n)/);
+    for (const job of jobs) {
+      const id = job.trim().split(':')[0];
+      if (/^ {4}uses: \.\//m.test(job)) continue;   // a call of another workflow: its own jobs carry the limits
+      assert.match(job, /^ {4}timeout-minutes: \d+$/m, `${name}: job ${id} has no timeout-minutes`);
+    }
+  }
+});
+
+test('the tests cancel a superseded run, except on main', () => {
+  const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(yml, /^concurrency:\n {2}group: tests-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m);
+});
+
+/*
+ * The long jobs run only when what they test changed; a tag runs them all.
+ * Run for real: the "what changed" step's script, with `gh` replaced by a
+ * function that answers the changed files.
+ */
+function changesStep() {
+  const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const lines = yml.split('\n');
+  const start = lines.findIndex(l => /^ {6}- name: Changed paths$/.test(l));
+  assert.ok(start >= 0, 'test.yml has a "Changed paths" step');
+  const run = [];
+  let inRun = false;
+  for (let i = start + 1; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^ {6}- /.test(l) || /^ {0,5}\S/.test(l)) break;
+    if (inRun) {
+      if (l.trim() === '' || /^ {10}/.test(l)) { run.push(l.slice(10)); continue; }
+      inRun = false;
+    }
+    if (/^ {8}run: \|$/.test(l)) inRun = true;
+  }
+  return run.join('\n');
+}
+
+function runChanges(bash, t, env, files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-chg-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const out = path.join(dir, 'out');
+  fs.writeFileSync(out, '');
+  const prelude = files === null
+    ? 'gh() { return 1; }'
+    : 'gh() { printf \'%s\\n\' ' + files.map(f => `'${f}'`).join(' ') + '; }';
+  const file = path.join(dir, 'step.sh');
+  fs.writeFileSync(file, prelude + '\n' + changesStep());
+  const r = spawnSync(bash, ['--noprofile', '--norc', '-eo', 'pipefail', file], {
+    encoding: 'utf8',
+    env: Object.assign({}, process.env, { GITHUB_OUTPUT: out, REPO: 'o/r', SHA: 'b'.repeat(40), PR: '', BEFORE: '', EVENT: 'push', REF: 'refs/heads/x' }, env)
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const got = {};
+  for (const l of fs.readFileSync(out, 'utf8').split(/\r?\n/)) {
+    const m = /^(\w+)=(\w+)$/.exec(l);
+    if (m) got[m[1]] = m[2];
+  }
+  return got;
+}
+
+test('a docs change runs the unit tests only; a tag, a new branch or an unreadable list runs everything', (t) => {
+  const bash = findBash();
+  if (!bash) return t.skip('no bash here');
+  const push = { EVENT: 'push', BEFORE: 'a'.repeat(40) };
+  const none = { android: 'false', cores: 'false', openwrt: 'false' };
+  const all = { android: 'true', cores: 'true', openwrt: 'true' };
+  assert.deepEqual(runChanges(bash, t, push, ['docs/ROADMAP.md', 'README.md']), none);
+  assert.deepEqual(runChanges(bash, t, push, ['android/app/src/main/java/com/irnetfree/vpn/core/Store.kt']), { android: 'true', cores: 'false', openwrt: 'false' });
+  assert.deepEqual(runChanges(bash, t, push, ['src/main/configBuilder.js']), { android: 'false', cores: 'true', openwrt: 'true' });
+  assert.deepEqual(runChanges(bash, t, push, ['tests/fixtures/json/a.json']), { android: 'true', cores: 'true', openwrt: 'false' });
+  assert.deepEqual(runChanges(bash, t, push, ['openwrt/files/irnetfree.init']), { android: 'false', cores: 'false', openwrt: 'true' });
+  assert.deepEqual(runChanges(bash, t, push, ['.github/workflows/test.yml']), all);
+  assert.deepEqual(runChanges(bash, t, push, ['package.json']), all);
+  assert.deepEqual(runChanges(bash, t, { REF: 'refs/tags/v1.48.0-beta.1' }, ['docs/x.md']), all, 'a tag runs everything');
+  assert.deepEqual(runChanges(bash, t, { EVENT: 'push', BEFORE: '0'.repeat(40) }, ['docs/x.md']), all, 'a new branch has nothing to compare with');
+  assert.deepEqual(runChanges(bash, t, { EVENT: 'workflow_dispatch' }, ['docs/x.md']), all);
+  assert.deepEqual(runChanges(bash, t, push, null), all, 'an API error runs everything');
+  assert.deepEqual(runChanges(bash, t, { EVENT: 'pull_request', PR: '7' }, ['docs/a.md']), none);
+});
+
+test('every long job waits for "what changed" and runs only when its part changed', () => {
+  const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const job = (id) => {
+    const at = yml.indexOf(`\n  ${id}:\n`);
+    assert.ok(at >= 0, `test.yml has a ${id} job`);
+    const rest = yml.slice(at + 1);
+    const next = rest.slice(1).search(/\n {2}[\w-]+:\n/);
+    return next < 0 ? rest : rest.slice(0, next + 1);
+  };
+  const want = { cores: 'cores', 'tun-dns': 'cores', 'sni-spoof': 'cores', multiwan: 'cores', 'lan-users': 'cores', 'android-unit': 'android', android: 'android', openwrt: 'openwrt' };
+  for (const [id, part] of Object.entries(want)) {
+    const text = job(id);
+    assert.match(text, /^ {4}needs: changes$/m, `${id} waits for the change list`);
+    assert.match(text, new RegExp(`^ {4}if: needs\\.changes\\.outputs\\.${part} == 'true'$`, 'm'), `${id} runs when ${part} changed`);
+  }
+  assert.doesNotMatch(job('test'), /needs: changes/, 'the unit tests always run');
+});
+
+/*
+ * KI-020: an APK without its tunnel. android/scripts/check-apk-contents.sh reads
+ * the built APK; run here over a stand-in for `unzip` that lists what a "file"
+ * holds (each file's content is its own listing).
+ */
+const CHECK_APK = path.join(__dirname, '..', 'android', 'scripts', 'check-apk-contents.sh');
+const FULL_APK = [
+  'AndroidManifest.xml', 'classes.dex', 'assets/geoip.dat', 'assets/geosite.dat',
+  'lib/arm64-v8a/libhev-socks5-tunnel.so', 'lib/armeabi-v7a/libhev-socks5-tunnel.so', 'lib/x86_64/libhev-socks5-tunnel.so',
+  'lib/arm64-v8a/libsingbox.so', 'lib/arm64-v8a/libxraypattn.so',
+  'lib/arm64-v8a/libgojni.so', 'lib/armeabi-v7a/libgojni.so', 'lib/x86_64/libgojni.so'
+];
+const AAR = ['AndroidManifest.xml', 'classes.jar', 'jni/arm64-v8a/libgojni.so', 'jni/armeabi-v7a/libgojni.so', 'jni/x86/libgojni.so', 'jni/x86_64/libgojni.so'];
+
+function checkApk(bash, t, { apk, aar, mode }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-apk-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const unix = p => p.replace(/\\/g, '/');
+  const unzip = path.join(dir, 'unzip');
+  fs.writeFileSync(unzip, '#!/bin/sh\n[ "$1" = "-Z1" ] && cat "$2"\n', { mode: 0o755 });
+  const apkFile = path.join(dir, 'app.apk');
+  fs.writeFileSync(apkFile, apk.join('\n') + '\n');
+  const aarFile = path.join(dir, 'libv2ray.aar');
+  if (aar) fs.writeFileSync(aarFile, aar.join('\n') + '\n');
+  const script = path.join(dir, 'check.sh');
+  fs.writeFileSync(script, fs.readFileSync(CHECK_APK, 'utf8').replace(/\r\n/g, '\n'));
+  const env = Object.assign({}, process.env, { UNZIP: unix(unzip) });
+  delete env.GITHUB_STEP_SUMMARY;
+  const r = spawnSync(bash, ['--noprofile', '--norc', unix(script), unix(apkFile), unix(aarFile), mode || ''], { encoding: 'utf8', env });
+  return { status: r.status, text: String(r.stdout) + String(r.stderr) };
+}
+
+test('a tag refuses an APK that lacks its tunnel, a core or the geo files', (t) => {
+  const bash = findBash();
+  if (!bash) return t.skip('no bash here');
+  const whole = checkApk(bash, t, { apk: FULL_APK, aar: AAR, mode: 'tag' });
+  assert.equal(whole.status, 0, whole.text);
+  assert.match(whole.text, /carries all 10 native pieces/, 'x86 in the aar is not asked for: the APK is not built for it');
+  for (const gone of ['lib/armeabi-v7a/libhev-socks5-tunnel.so', 'assets/geosite.dat', 'lib/arm64-v8a/libsingbox.so', 'lib/x86_64/libgojni.so']) {
+    const r = checkApk(bash, t, { apk: FULL_APK.filter(f => f !== gone), aar: AAR, mode: 'tag' });
+    assert.notEqual(r.status, 0, `a tag with ${gone} missing must fail`);
+    assert.match(r.text, new RegExp(`::error::the APK lacks 1 native piece\\(s\\): ${gone.replace(/\./g, '\\.')}`));
+    const off = checkApk(bash, t, { apk: FULL_APK.filter(f => f !== gone), aar: AAR });
+    assert.equal(off.status, 0, 'off a tag it is a warning');
+    assert.match(off.text, /::warning::/);
+  }
+  const noCore = checkApk(bash, t, { apk: FULL_APK, aar: null, mode: 'tag' });
+  assert.notEqual(noCore.status, 0, 'no libv2ray.aar fetched: the tunnel has no core');
+  assert.match(noCore.text, /libv2ray\.aar was not fetched/);
+});
+
+test('the release reads the APK it built before anything leaves the job', () => {
+  const { text } = androidStep('Verify the APK carries its tunnel');
+  assert.ok(text.includes('bash scripts/check-apk-contents.sh "$GITHUB_WORKSPACE/$APK" app/libs/libv2ray.aar "${GITHUB_REF_TYPE:-}"'));
+  assertBeforeUploadAndPublish('- name: Verify the APK carries its tunnel');
 });

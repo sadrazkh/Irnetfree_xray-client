@@ -1,14 +1,21 @@
 name: Build & Release
 
-# Builds IRNetFree for Windows, macOS (Intel + Apple Silicon) and Linux, then
-# attaches every installer to the GitHub Release for the pushed tag.
+# Builds IRNetFree for Windows, macOS (Intel + Apple Silicon) and Linux, the
+# Android APK and the OpenWrt package, runs the whole test workflow, and only
+# when all of that passed attaches every file to the GitHub Release for the
+# pushed tag, in one step.
 #
 # Trigger: push a version tag, e.g.
 #   git tag v0.5.0
 #   git push origin v0.5.0
 # A tag with a suffix (v0.5.0-beta.1) is published as a PRE-release.
-# (You can also run it manually from the Actions tab — it will only build,
-#  without publishing, when there is no tag.)
+# (You can also run it manually from the Actions tab — it will only build and
+#  test, without publishing, when there is no tag.)
+#
+# Until v1.48.0 each build job published its own files as it finished, and
+# nothing waited for the tests (tags never ran test.yml): v1.47.5 went out with
+# the Android unit tests failing, and one failed leg would have left a public
+# release missing a platform (plan 07 of the 2026-12-03 audit, B3; KI-065).
 
 on:
   push:
@@ -17,13 +24,26 @@ on:
       - '[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
 
+# Read-only by default; only the publish job, which runs no build tool and holds
+# no signing key, can write to the repository (B13).
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  tests:
+    # The same workflow every push runs, every job of it: a tag runs everything
+    # (its "what changed" job says so), and nothing is published unless it passed.
+    name: Tests
+    uses: ./.github/workflows/test.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
   build:
     name: Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # A desktop build takes four to eight minutes (the v1.44 to v1.47 tags).
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +58,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # nothing here pushes: the token is not left in .git/config for
+          # `npm install` and the build tools to find
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -71,7 +95,7 @@ jobs:
         # `--publish never` flag is parsed consistently on every runner shell.
         # `--publish never` is REQUIRED: on a tag build electron-builder would
         # otherwise try to auto-publish and fail because no GH_TOKEN is set
-        # here (publishing is handled by the dedicated step below).
+        # here (publishing is handled by the publish job below).
         run: ${{ matrix.build }}
 
       # The app verifies an in-app update against these before it opens the
@@ -100,6 +124,8 @@ jobs:
           cat "$out"
 
       - name: Upload build artifacts
+        # The publish job takes the files from here. A leg that built nothing
+        # fails now, instead of leaving its platform out of the release.
         uses: actions/upload-artifact@v4
         with:
           name: IRNetFree-${{ matrix.os }}
@@ -110,35 +136,22 @@ jobs:
             dist/*.AppImage
             dist/*.deb
             dist/SHA256SUMS-*.txt
-          if-no-files-found: ignore
-
-      - name: Publish to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          # A tag with a suffix (v1.18.0-beta.1) is a pre-release: the in-app
-          # update checks ask for releases/latest, which never names one, so
-          # only those who download it on purpose get it. Every job says the
-          # same, whichever creates the release first.
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.zip
-            dist/*.AppImage
-            dist/*.deb
-            dist/SHA256SUMS-*.txt
-          fail_on_unmatched_files: false
+          if-no-files-found: error
 
   android:
     name: Build Android APK
     runs-on: ubuntu-latest
+    # The APK takes about five minutes (the v1.44 to v1.47 tags); NDK and Gradle downloads vary.
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: android
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # this job is handed the release key: no repository token left in .git/config
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -146,8 +159,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # The third-party actions of this job are pinned to a commit: they run in
+      # the job that is later handed the release key, and a moved tag would run
+      # new code there unseen (B13). The comment names the version pinned.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # An explicit package list, because the action's default is
           # `tools platform-tools` and Google removed the deprecated `tools`
@@ -159,12 +175,12 @@ jobs:
           packages: platform-tools
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           gradle-version: '8.7'
 
       - name: Set up NDK
-        uses: nttld/setup-ndk@v1
+        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
         with:
           ndk-version: r27c
           add-to-path: true
@@ -240,20 +256,18 @@ jobs:
           gradle --no-daemon --stacktrace --continue \
             assembleDebug assembleRelease 2>&1 | tee build-log.txt || true
 
-      - name: Upload build log to Release (diagnostics)
-        if: always() && startsWith(github.ref, 'refs/tags/')
+      - name: Keep the build logs (an artifact, not a release asset)
+        # Until v1.48.0 these two logs were attached to every public release.
+        # They are for whoever debugs the build, so they stay with the run.
+        if: always()
         continue-on-error: true
-        uses: softprops/action-gh-release@v2
+        uses: actions/upload-artifact@v4
         with:
-          # A tag with a suffix (v1.18.0-beta.1) is a pre-release: the in-app
-          # update checks ask for releases/latest, which never names one, so
-          # only those who download it on purpose get it. Every job says the
-          # same, whichever creates the release first.
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
+          name: android-build-logs
+          path: |
             android/build-log.txt
             android/hev-build.txt
-          fail_on_unmatched_files: false
+          if-no-files-found: ignore
 
       - name: Collect APK
         id: apk
@@ -292,6 +306,16 @@ jobs:
             echo "APK: release variant, $(du -h "$out" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Verify the APK carries its tunnel
+        # KI-020: fetch-libs.sh treats a failed download as a warning and the hev
+        # build above is continue-on-error, so a tag could ship an APK whose
+        # tunnel cannot start, or which has no geo rules, without a word. Every
+        # native piece is read out of the built APK: on a tag a missing one fails
+        # the job (nothing is published), off a tag it is a warning.
+        env:
+          APK: ${{ steps.apk.outputs.file }}
+        run: bash scripts/check-apk-contents.sh "$GITHUB_WORKSPACE/$APK" app/libs/libv2ray.aar "${GITHUB_REF_TYPE:-}"
+
       - name: Verify the APK's certificate (release key)
         if: steps.keystore.outputs.path != ''
         env:
@@ -327,33 +351,33 @@ jobs:
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then want="${GITHUB_REF_NAME#v}"; fi
           bash scripts/check-version-code.sh "$GITHUB_WORKSPACE/${{ steps.apk.outputs.file }}" "$want"
 
+      - name: APK checksum
+        # Like the desktop installers' SHA256SUMS-<os>.txt: anyone who downloads
+        # the APK by hand can check it (B11).
+        run: |
+          sha256sum IRNetFree-*.apk > SHA256SUMS-android.txt
+          cat SHA256SUMS-android.txt
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: IRNetFree-Android
-          path: android/IRNetFree-*.apk
+          path: |
+            android/IRNetFree-*.apk
+            android/SHA256SUMS-android.txt
           if-no-files-found: error
-
-      - name: Publish APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          # A tag with a suffix (v1.18.0-beta.1) is a pre-release: the in-app
-          # update checks ask for releases/latest, which never names one, so
-          # only those who download it on purpose get it. Every job says the
-          # same, whichever creates the release first.
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: android/IRNetFree-*.apk
-          fail_on_unmatched_files: false
 
   openwrt:
     # The router package: architecture `all` (nothing compiled), built by
     # openwrt/build-ipk.js from the same checkout as the desktop installers.
     name: Build OpenWrt package
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -391,16 +415,65 @@ jobs:
             dist/SHA256SUMS-openwrt.txt
           if-no-files-found: error
 
-      - name: Publish package to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+  publish:
+    # The only job that writes to the repository, and the only one that
+    # publishes: after the tests and every build passed, all files at once.
+    name: Publish the release
+    needs: [tests, build, android, openwrt]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      # By name, not by a pattern: the test workflow, run inside this one, keeps
+      # an untagged OpenWrt package of its own (IRNetFree-OpenWrt-dev).
+      - name: Download the Windows build
+        uses: actions/download-artifact@v4
+        with:
+          name: IRNetFree-windows-latest
+          path: release
+      - name: Download the macOS build
+        uses: actions/download-artifact@v4
+        with:
+          name: IRNetFree-macos-latest
+          path: release
+      - name: Download the Linux build
+        uses: actions/download-artifact@v4
+        with:
+          name: IRNetFree-ubuntu-latest
+          path: release
+      - name: Download the APK
+        uses: actions/download-artifact@v4
+        with:
+          name: IRNetFree-Android
+          path: release
+      - name: Download the OpenWrt package
+        uses: actions/download-artifact@v4
+        with:
+          name: IRNetFree-OpenWrt
+          path: release
+
+      - name: What is published
+        run: |
+          ls -la release
+          cat release/SHA256SUMS-*.txt
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           # A tag with a suffix (v1.18.0-beta.1) is a pre-release: the in-app
           # update checks ask for releases/latest, which never names one, so
-          # only those who download it on purpose get it. Every job says the
-          # same, whichever creates the release first.
+          # only those who download it on purpose get it.
           prerelease: ${{ contains(github.ref_name, '-') }}
+          # Every kind of file must be there: a release is whole or not at all.
           files: |
-            dist/irnetfree_*_all.ipk
-            dist/SHA256SUMS-openwrt.txt
+            release/*.exe
+            release/*.dmg
+            release/*.zip
+            release/*.AppImage
+            release/*.deb
+            release/IRNetFree-*.apk
+            release/irnetfree_*_all.ipk
+            release/SHA256SUMS-*.txt
           fail_on_unmatched_files: true
