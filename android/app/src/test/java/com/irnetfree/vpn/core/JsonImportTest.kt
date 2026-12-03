@@ -121,6 +121,30 @@ class JsonImportTest {
         assertEquals("trojan", JsonImport.applyEdits(r.servers[1], r.servers[1].name, JsonImport.MODE_FULL, JsonText.pretty(r.servers[1].json)).protocol)
     }
 
+    /*
+     * The catch-all rule as the desktop reads it (jsonImport.js isCatchAll /
+     * catchAllRule), from the main-outbound-* fixtures its test reads too: the
+     * fourteen matchers, `port: 0-65535` as no matcher, `network` as none, and
+     * the last rule for TCP and UDP both first. Eight matchers and "a
+     * `network: tcp,udp` rule is a catch-all whatever else it names" imported
+     * the same config as another server here (KI-075).
+     */
+    @Test fun mainOutbound_theDesktopsCatchAllRule_sharedFixtures() {
+        val dir = File("../../tests/fixtures/json")
+        val files = (dir.listFiles() ?: emptyArray<File>())
+            .filter { f: File -> f.name.startsWith("main-outbound-") && f.name.endsWith(".json") }
+            .sortedBy { f: File -> f.name }
+        assertTrue("the shared main-outbound-* fixtures (looked in ${dir.absolutePath})", files.size >= 4)
+        for (f in files) {
+            val fx = JSONObject(f.readText(Charsets.UTF_8))
+            val config = fx.getJSONObject("config")
+            assertEquals(f.name + ": " + fx.optString("about"), JsonImport.MainChoice(listOf(fx.getString("main"))), JsonImport.mainOutboundTag(config))
+            val r = JsonImport.importJson(config.toString()) ?: throw AssertionError("${f.name} was not read as JSON")
+            assertEquals(f.name, emptyList<JsonImport.Problem>(), r.errors)
+            assertEquals(f.name, listOf(fx.getString("address")), r.servers.map { s: ServerConfig -> s.address })
+        }
+    }
+
     @Test fun wireguard_anObjectWithNoRouting() {
         val s = imp("xray-wireguard.json").servers.single()
         assertEquals("wireguard", s.protocol)

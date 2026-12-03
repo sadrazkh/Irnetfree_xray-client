@@ -1,0 +1,83 @@
+{
+  "about": "each of the desktop's fourteen matchers makes a rule no catch-all (the phone knew eight: source, sourceIP, localIP, localPort, process and vlessRoute rules caught everything there)",
+  "main": "b",
+  "address": "b.example.com",
+  "config": {
+    "remarks": "main outbound: every matcher",
+    "outbounds": [
+      {
+        "tag": "a",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "a.example.com",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-4000-8000-0000000000e7",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "a.example.com"
+          }
+        }
+      },
+      {
+        "tag": "b",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "b.example.com",
+              "port": 443,
+              "users": [
+                {
+                  "id": "00000000-0000-4000-8000-0000000000e8",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "b.example.com"
+          }
+        }
+      },
+      {
+        "tag": "direct",
+        "protocol": "freedom"
+      }
+    ],
+    "routing": {
+      "rules": [
+        { "type": "field", "outboundTag": "b" },
+        { "type": "field", "domain": ["domain:example.org"], "outboundTag": "a" },
+        { "type": "field", "ip": ["192.0.2.0/24"], "outboundTag": "a" },
+        { "type": "field", "port": "443", "outboundTag": "a" },
+        { "type": "field", "sourcePort": "1000-2000", "outboundTag": "a" },
+        { "type": "field", "source": ["198.51.100.0/24"], "outboundTag": "a" },
+        { "type": "field", "sourceIP": ["198.51.100.0/24"], "outboundTag": "a" },
+        { "type": "field", "localIP": ["203.0.113.1"], "outboundTag": "a" },
+        { "type": "field", "localPort": "10808", "outboundTag": "a" },
+        { "type": "field", "protocol": ["bittorrent"], "outboundTag": "a" },
+        { "type": "field", "inboundTag": ["socks-in"], "outboundTag": "a" },
+        { "type": "field", "user": ["user@example.com"], "outboundTag": "a" },
+        { "type": "field", "attrs": { ":path": "/placeholder" }, "outboundTag": "a" },
+        { "type": "field", "process": ["self/"], "outboundTag": "a" },
+        { "type": "field", "vlessRoute": "1-100", "outboundTag": "a" }
+      ]
+    }
+  }
+}
