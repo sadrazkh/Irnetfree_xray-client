@@ -221,27 +221,41 @@ test('both mirrors count an edit of a server the live connection dials as a pend
 
 /* --------------- v1.18: ECH asked of an official Xray too old to know it --------------- */
 
+// Plan 01 A7: the words a connect says for a check the core did not pass live
+// in one place, host/refusal.js (refusalOf, driven case by case in
+// tests/refusal.test.js), and both mirrors throw what it answers — after the
+// line that keeps the core's own words in the log. The router throws a
+// refusal (its boot loop and recovery hold it) unless the check never ran.
+const REFUSAL = text('host/refusal.js');
+const { refusalOf } = require('../src/main/host/refusal');
+const LOGGED = "send('log', { line: 'Config rejected by xray: ' + check.error, level: 'error' });";
+function bothThrowRefusalOf() {
+  for (const [label, body] of Object.entries(CONNECT)) {
+    const said = body.indexOf("const said = refusalOf(check, settings.lang === 'en' ? 'en' : 'fa');");
+    assert.ok(body.indexOf('if (!check.ok) {') < said && said < body.indexOf(LOGGED), `${label}: inside the refused check, before its log line`);
+    assert.ok(body.indexOf(LOGGED) < body.indexOf('said.message', body.indexOf(LOGGED)), `${label}: the core’s own words are still in the log`);
+  }
+  assert.match(CONNECT['main.js'], /send\('log', \{ line: 'Config rejected by xray: ' \+ check\.error, level: 'error' \}\);\n\s*throw new Error\(said\.message\);/);
+  assert.match(CONNECT['service.js'], /send\('log', \{ line: 'Config rejected by xray: ' \+ check\.error, level: 'error' \}\);\n(?:\s*\/\/[^\n]*\n)*\s*throw said\.refused \? refusal\(said\.message\) : new Error\(said\.message\);/);
+}
+
 test('ECH on an official Xray older than 25.8.3, no Xray-PattN: both mirrors refuse the connect in the same plain words — the router as a refusal', () => {
   // xrayManager.validateWithFallback answers { echUnsupported, coreVersion }:
   // the old core would pass the config and connect WITHOUT the ECH it asks for
   const EN = '`This server uses ECH, which Xray ${check.coreVersion} does not know (it would connect without it) — update Xray under Settings → Required files`';
   const FA = '`این سرور از ECH استفاده می‌کند و Xray ${check.coreVersion} آن را نمی‌شناسد (بدون ECH وصل می‌شد) — از تنظیمات ← فایل‌های موردنیاز، Xray را به‌روز کن`';
-  const LOGGED = "send('log', { line: 'Config rejected by xray: ' + check.error, level: 'error' });";
-  for (const [label, body] of Object.entries(CONNECT)) {
-    const at = body.indexOf('if (check.echUnsupported) {');
-    assert.notEqual(at, -1, `${label}: an official core too old for ECH is not refused`);
-    const branch = body.slice(at, body.indexOf('\n', body.indexOf(FA, at)));
-    assert.ok(branch.includes(EN), `${label}: the English words`);
-    assert.ok(branch.includes(FA), `${label}: the Persian words`);
-    assert.match(branch, /settings\.lang === 'en'\s*\n\s*\? `This server uses ECH/, `${label}: in the user’s language`);
-    // inside the refused check, after its log line: the core’s error is still in the log
-    assert.ok(body.indexOf('if (!check.ok) {') < body.indexOf(LOGGED) && body.indexOf(LOGGED) < at, `${label}: after the log line of a refused check`);
-  }
-  assert.match(CONNECT['main.js'], /if \(check\.echUnsupported\) \{\n\s*throw new Error\(settings\.lang === 'en'/);
+  const at = REFUSAL.indexOf('if (check.echUnsupported) {');
+  assert.notEqual(at, -1, 'an official core too old for ECH is not refused');
+  const branch = REFUSAL.slice(at, REFUSAL.indexOf('\n', REFUSAL.indexOf(FA, at)));
+  assert.ok(branch.includes(EN), 'the English words');
+  assert.ok(branch.includes(FA), 'the Persian words');
+  assert.match(branch, /return refused\(en\s*\n\s*\? `This server uses ECH/, 'in the user’s language, as a refusal');
+  bothThrowRefusalOf();
   // the router: a refusal (the boot loop and the recovery do not hammer a core that cannot learn ECH by retrying), before the Xray-PattN one
-  const service = CONNECT['service.js'];
-  assert.match(service, /if \(check\.echUnsupported\) \{\n\s*throw refusal\(settings\.lang === 'en'/);
-  assert.ok(service.indexOf('if (check.echUnsupported) {') < service.indexOf('if (check.pattnNeeded) {'));
+  const said = refusalOf({ ok: false, echUnsupported: true, pattnNeeded: true, coreVersion: '25.1.30', error: 'xray 25.1.30 does not know ECH' }, 'en');
+  assert.equal(said.refused, true);
+  assert.match(said.message, /^This server uses ECH, which Xray 25\.1\.30 does not know/);
+  assert.ok(at < REFUSAL.indexOf('if (check.pattnNeeded) {'));
 });
 
 /* --------------- v1.25: MASQUE asked of a core too old to know it --------------- */
@@ -251,24 +265,20 @@ test('MASQUE on a core older than it (26.9.30; WARP 26.10.10), no other core new
   // the old core refuses the config in words that name no version, or dials WARP without its key
   const EN = '`This MASQUE server needs Xray ${check.need} or newer — update it under Settings → Required files`';
   const FA = '`این سرور MASQUE است و به Xray نسخهٔ ≥ ${check.need} نیاز دارد — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن`';
-  const LOGGED = "send('log', { line: 'Config rejected by xray: ' + check.error, level: 'error' });";
-  for (const [label, body] of Object.entries(CONNECT)) {
-    const at = body.indexOf('if (check.masqueUnsupported) {');
-    assert.notEqual(at, -1, `${label}: a core too old for MASQUE is not refused`);
-    const branch = body.slice(at, body.indexOf('\n', body.indexOf(FA, at)));
-    assert.ok(branch.includes(EN), `${label}: the English words`);
-    assert.ok(branch.includes(FA), `${label}: the Persian words`);
-    assert.match(branch, /settings\.lang === 'en'\s*\n\s*\? `This MASQUE server needs Xray/, `${label}: in the user’s language`);
-    // inside the refused check, after its log line: the core’s own words are still in the log
-    assert.ok(body.indexOf('if (!check.ok) {') < body.indexOf(LOGGED) && body.indexOf(LOGGED) < at, `${label}: after the log line of a refused check`);
-    // before the generic "Config error" the hint-less refusal would otherwise say
-    assert.ok(at < body.indexOf('const hint = check.plaintextRejected'), `${label}: before the generic config error`);
-  }
-  assert.match(CONNECT['main.js'], /if \(check\.masqueUnsupported\) \{\n\s*throw new Error\(settings\.lang === 'en'/);
+  const at = REFUSAL.indexOf('if (check.masqueUnsupported) {');
+  assert.notEqual(at, -1, 'a core too old for MASQUE is not refused');
+  const branch = REFUSAL.slice(at, REFUSAL.indexOf('\n', REFUSAL.indexOf(FA, at)));
+  assert.ok(branch.includes(EN), 'the English words');
+  assert.ok(branch.includes(FA), 'the Persian words');
+  assert.match(branch, /return refused\(en\s*\n\s*\? `This MASQUE server needs Xray/, 'in the user’s language, as a refusal');
+  // before the generic "Config error" the hint-less refusal would otherwise say
+  assert.ok(at < REFUSAL.indexOf('const hint = check.plaintextRejected'), 'before the generic config error');
+  bothThrowRefusalOf();
   // the router: a refusal (the boot loop and the recovery do not hammer a core that cannot learn MASQUE by retrying), before the Xray-PattN one
-  const service = CONNECT['service.js'];
-  assert.match(service, /if \(check\.masqueUnsupported\) \{\n\s*throw refusal\(settings\.lang === 'en'/);
-  assert.ok(service.indexOf('if (check.masqueUnsupported) {') < service.indexOf('if (check.pattnNeeded) {'));
+  const said = refusalOf({ ok: false, masqueUnsupported: true, coreVersion: '25.1.30', need: '26.9.30', error: 'xray 25.1.30 does not know MASQUE' }, 'fa');
+  assert.equal(said.refused, true);
+  assert.equal(said.message, 'این سرور MASQUE است و به Xray نسخهٔ ≥ 26.9.30 نیاز دارد — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن');
+  assert.ok(at < REFUSAL.indexOf('if (check.pattnNeeded) {'));
 });
 
 /* ---------------- v1.18: mux, decided per server by a test (spec §4) ---------------- */

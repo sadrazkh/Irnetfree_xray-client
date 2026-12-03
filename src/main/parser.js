@@ -309,10 +309,13 @@ function parseVless(link) {
   const q = parseQuery(qIdx === -1 ? '' : main.slice(qIdx + 1));
 
   const atIdx = beforeQ.lastIndexOf('@');
+  // no `@`: the whole of it read as the host, and an empty user id the core
+  // refuses at load — the whole config, over one line (Android refuses it too)
+  if (atIdx === -1) throw linkError('VLESS: the user id is missing (uuid@host:port)', 'imp.vlessNoId');
   const uuid = beforeQ.slice(0, atIdx);
   const hostPort = beforeQ.slice(atIdx + 1);
   const [address, portStr] = splitHostPort(hostPort);
-  const port = parseInt(portStr, 10) || 443;
+  const port = portOf(portStr, 443);
 
   const stream = buildStreamSettings(q);
 
@@ -351,7 +354,7 @@ function parseVmess(link) {
   try { v = JSON.parse(json); } catch { throw new Error('VMess: invalid base64/JSON'); }
 
   const address = v.add;
-  const port = parseInt(v.port, 10) || 443;
+  const port = portOf(v.port, 443);
   const net = (v.net || 'tcp').toLowerCase();
   const security = (v.tls || 'none').toLowerCase() === 'tls' ? 'tls' : (v.tls || 'none');
 
@@ -422,9 +425,11 @@ function parseTrojan(link) {
   const q = parseQuery(qIdx === -1 ? '' : main.slice(qIdx + 1));
 
   const atIdx = beforeQ.lastIndexOf('@');
+  // no `@`: no password to send (see VLESS above)
+  if (atIdx === -1) throw linkError('Trojan: the password is missing (password@host:port)', 'imp.trojanNoPassword');
   const password = safeDecodeURIComponent(beforeQ.slice(0, atIdx));
   const [address, portStr] = splitHostPort(beforeQ.slice(atIdx + 1));
-  const port = parseInt(portStr, 10) || 443;
+  const port = portOf(portStr, 443);
 
   if (!q.security) q.security = 'tls'; // trojan defaults to tls
   const stream = buildStreamSettings(q);
@@ -489,7 +494,7 @@ function parseShadowsocks(link) {
     password = userInfo.slice(ci + 1);
     [address, port] = splitHostPort(hostPart);
   }
-  port = parseInt(port, 10) || 443;
+  port = portOf(port, 443);
 
   const outbound = {
     protocol: 'shadowsocks',
@@ -575,7 +580,7 @@ function parseHysteria2(link) {
   const auth = atIdx === -1 ? String(q.auth || '') : safeDecodeURIComponent(beforeQ.slice(0, atIdx));
   const [address, portSpec] = splitHostPort(atIdx === -1 ? beforeQ : beforeQ.slice(atIdx + 1));
   const spec = String(portSpec || '').trim();
-  const port = parseInt(spec, 10) || 443;
+  const port = portOf(spec, 443);
   const hop = hopPorts(q.mport || q.ports || (/[,-]/.test(spec) ? spec : ''));
   const srv = mkServer(name || address, 'hysteria2', address, port, link,
     buildHysteria2Outbound(Object.assign({}, q, { address, port, auth, mport: hop })));
@@ -773,7 +778,7 @@ function splitProxyLink(link, scheme) {
   const atIdx = beforeQ.lastIndexOf('@');
   const [address, portStr] = splitHostPort(atIdx === -1 ? beforeQ : beforeQ.slice(atIdx + 1));
   if (!address) throw new Error(`${scheme.replace('://', '')}: no server address in the link`);
-  return { name, userinfo: atIdx === -1 ? '' : beforeQ.slice(0, atIdx), address, port: parseInt(portStr, 10) || 443, q };
+  return { name, userinfo: atIdx === -1 ? '' : beforeQ.slice(0, atIdx), address, port: portOf(portStr, 443), q };
 }
 
 function parseTuic(link) {
@@ -917,7 +922,7 @@ function parseProxyLink(link, proto) {
       [address, portStr] = splitHostPort(main);
     }
   }
-  const port = parseInt(portStr, 10) || (proto === 'http' ? 8080 : 1080);
+  const port = portOf(portStr, proto === 'http' ? 8080 : 1080);
   const outbound = buildProxyOutbound(proto, address, port, safeDecodeURIComponent(user), safeDecodeURIComponent(pass));
   return mkServer(name || address, proto, address, port, link, outbound);
 }
@@ -1111,7 +1116,7 @@ function parseWireguard(link) {
   const privateKey = safeDecodeURIComponent(atIdx === -1 ? '' : beforeQ.slice(0, atIdx));
   const hostPort = atIdx === -1 ? beforeQ : beforeQ.slice(atIdx + 1);
   const [address, portStr] = splitHostPort(hostPort);
-  const port = parseInt(portStr, 10) || 51820;
+  const port = portOf(portStr, 51820);
 
   const outbound = buildWireguardOutbound({
     privateKey,
@@ -1845,6 +1850,32 @@ function rebuildStream(ob, f) {
 }
 
 /* ------------------------------ helpers ------------------------------ */
+
+/**
+ * A link refused by name, with what the window needs to say it in the user's
+ * language (plan 06 I7): parseMany carries `key` and `vars` beside the
+ * English `error` — an i18n key (i18n.js) and what fills its `{…}`.
+ */
+function linkError(message, key, vars) {
+  return Object.assign(new Error(message), { key, vars: vars || {} });
+}
+
+/**
+ * The port a link names — its leading digits, as parseInt reads "2053/" —
+ * else `def`. Past 65535 (or too long to be a number) the link is refused,
+ * naming the port: written as it was, the core refused the whole config at
+ * load — every server of a group, a pool or a profile with it — over one line
+ * of a subscription (plan 06 I7; Android's LinkParser.portOf, word for word).
+ */
+function portOf(s, def) {
+  const m = /^\s*(\d+)/.exec(String(s == null ? '' : s));
+  if (!m) return def;
+  const n = m[1].replace(/^0+/, '') || '0';
+  if (n.length > 5 || parseInt(n, 10) > 65535) throw linkError(`port ${m[1]} is out of range (1–65535)`, 'imp.badPort', { port: m[1] });
+  const v = parseInt(n, 10);
+  return v > 0 ? v : def;
+}
+
 function splitHostPort(hp) {
   // supports [ipv6]:port and host:port
   if (hp.startsWith('[')) {
@@ -2002,7 +2033,8 @@ function parseMany(text) {
         servers.push(parseLink(line));
         for (const k of unreadLinkKeys(line)) unread[k] = (unread[k] || 0) + 1;
       } catch (e) {
-        errors.push({ line, error: e.message });
+        // a refusal by name (linkError) carries its i18n key: the window says it in the user's language
+        errors.push(Object.assign({ line, error: e.message }, e && e.key ? { key: e.key, vars: e.vars || {} } : {}));
       }
       continue;
     }

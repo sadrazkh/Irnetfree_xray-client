@@ -531,6 +531,19 @@ async function fetchSubscription(url, subId) {
   return { servers, errors, usage, unread: unread || {} };
 }
 
+/**
+ * `all` with `subId`'s servers replaced by `servers`, in the place the
+ * subscription's servers had: a refresh does not move a list to the end
+ * (plan 06 I5; Android's SubRefresh.replace). Everything before the first of
+ * them is someone else's and stays before; a subscription that had none
+ * (its first refresh, or every server of it deleted) goes at the end, as before.
+ */
+function replaceSubServers(all, subId, servers) {
+  const at = all.findIndex((s) => s && s.subId === subId);
+  const rest = all.filter((s) => !(s && s.subId === subId));
+  return at < 0 ? rest.concat(servers) : rest.slice(0, at).concat(servers, rest.slice(at));
+}
+
 class SubscriptionManager {
   /**
    * @param {object} opts
@@ -595,11 +608,11 @@ class SubscriptionManager {
     const sub = subs.find(s => s.id === subId);
     if (!sub) throw new Error('subscription not found');
 
-    // keep manually-added servers (no subId) + servers from OTHER subs
+    // keep manually-added servers (no subId) + servers from OTHER subs — and this
+    // subscription's where they were in the list (replaceSubServers)
     const all = this.opts.getServers();
-    const others = all.filter(s => s.subId !== subId);
     const fresh = reconcileServers(all.filter(s => s.subId === subId), parsed);
-    this.opts.setServers(others.concat(fresh));
+    this.opts.setServers(replaceSubServers(all, subId, fresh));
 
     sub.lastUpdated = Date.now();
     sub.serverCount = fresh.length;
@@ -668,4 +681,4 @@ function hostnameOf(url) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
 
-module.exports = { SubscriptionManager, fetchSubscription, reconcileServers, fetchUrl, redirectTarget, MAX_BODY_BYTES, serverIdentity };
+module.exports = { SubscriptionManager, fetchSubscription, reconcileServers, replaceSubServers, fetchUrl, redirectTarget, MAX_BODY_BYTES, serverIdentity };

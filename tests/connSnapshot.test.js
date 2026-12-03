@@ -70,6 +70,69 @@ test('S1: a connect by hand that fails leaves the snapshot on error with the rea
   assert.equal(conn.since, null);
 });
 
+/**
+ * The desktop's twin (main.js needs Electron, so its own noteStatus, send,
+ * connSnapshot and doConnect are compiled over fakes): `connect(id, opts,
+ * { send })` is what connectOnce does.
+ */
+function desktopConn(connect) {
+  const { sliceBetween } = require('./hostSource');
+  const slice = (a, b) => sliceBetween('main', a, b);
+  const make = new Function('env', `
+    let recovering = false, connGen = 0, disconnectGen = 0, killEngaged = false, lastStatus = 'disconnected';
+    const mainWindow = null;
+    const refreshTray = () => {};
+    const getSettings = () => ({ killSwitch: false });
+    const routeWatch = { notice: () => null };
+    const connectsInFlight = new Set();
+    const releaseGuardAfterFailedConnect = async () => null;
+    const connectOnce = (id, opts) => { connGen++; return env.connect(id, opts, { send }); };
+    ${slice('const conn = {', '\n')}
+    ${slice('function noteStatus(p) {', '\n}')}
+    ${slice('function connSnapshot() {', '\n}')}
+    ${slice('function send(channel, payload) {', '\n}')}
+    ${slice('function doConnect(serverId, opts) {', '\n}')}
+    return {
+      doConnect, connSnapshot, lastStatus: () => lastStatus,
+      recovering: (v) => { recovering = v; },
+      disconnect: () => { connGen++; disconnectGen = connGen; }
+    };
+  `);
+  return make({ connect });
+}
+
+test('S1 (desktop, plan 01 A4): a Connect that throws leaves the snapshot and the tray on error with the reason — never on connecting', async () => {
+  // main.js only gave the guard back: the tray still offered "Cancel
+  // connecting", the core picker refused installs as busy, and a window
+  // reload seeded "connecting" — for a connect long since refused.
+  const refused = async (id, opts, { send }) => { send('status', { state: 'connecting', serverId: id }); throw new Error('Config error: something the core refuses'); };
+  const h = desktopConn(refused);
+  await assert.rejects(h.doConnect('srv-1'), /Config error/);
+  const conn = h.connSnapshot();
+  assert.equal(conn.state, 'error');
+  assert.equal(conn.reason, 'Config error: something the core refuses');
+  assert.equal(conn.since, null);
+  assert.equal(h.lastStatus(), 'error', 'the tray’s Disconnect is no longer the Cancel of a connect');
+
+  // a recovery's attempt: "reconnecting" stays — runRecovery says what comes next
+  const rec = desktopConn(refused);
+  rec.recovering(true);
+  await assert.rejects(rec.doConnect('srv-1', { recovery: true }));
+  assert.equal(rec.connSnapshot().state, 'reconnecting');
+
+  // a Cancel that overtook it: the disconnect's own status is the last word
+  let cancel = null;
+  const cancelled = desktopConn(async (id, opts, { send }) => { send('status', { state: 'connecting', serverId: id }); cancel(); throw new Error('xray exited on startup'); });
+  cancel = cancelled.disconnect;
+  await assert.rejects(cancelled.doConnect('srv-1'));
+  assert.equal(cancelled.connSnapshot().state, 'connecting', 'no error over the Cancel (doDisconnect says disconnected)');
+
+  // a throw before anything was said (the plan cannot be built): the caller hears it, the state is not touched
+  const early = desktopConn(async () => { throw new Error('Server not found'); });
+  await assert.rejects(early.doConnect('gone'));
+  assert.equal(early.connSnapshot().state, 'disconnected');
+});
+
 test('S1: the headless server sends the snapshot as the first event of every /events response', async (t) => {
   const dir = child.tempDir();
   const srv = await child.startServer(dir, ['--token', 'tok-0123456789abcdef']);

@@ -179,10 +179,15 @@ test('the editor’s Example: the post’s outbound, and the ECH value it goes w
 
 test('the connect says what to update when the core is too old for it — desktop and router, in the user’s language', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  // the words live in host/refusal.js since plan 01 A7, and both hosts throw what it answers
+  const src = read('src/main/host/refusal.js');
+  assert.match(src, /if \(check\.echOutboundUnsupported\) \{/);
+  assert.match(src, /This server's ECH outbound needs Xray \$\{check\.need\} or newer/);
+  assert.match(src, /خروجی ECH این سرور به Xray نسخهٔ ≥ \$\{check\.need\} نیاز دارد/);
   for (const f of ['src/main/main.js', 'src/server/service.js']) {
-    const src = read(f);
-    assert.match(src, /if \(check\.echOutboundUnsupported\) \{/, f);
-    assert.match(src, /This server's ECH outbound needs Xray \$\{check\.need\} or newer/, f);
-    assert.match(src, /خروجی ECH این سرور به Xray نسخهٔ ≥ \$\{check\.need\} نیاز دارد/, f);
+    assert.match(read(f), /const said = refusalOf\(check, settings\.lang === 'en' \? 'en' : 'fa'\);/, f);
   }
+  const { refusalOf } = require('../src/main/host/refusal');
+  assert.equal(refusalOf({ ok: false, echOutboundUnsupported: true, need: '26.10.10', error: 'x' }, 'en').message,
+    "This server's ECH outbound needs Xray 26.10.10 or newer — update it under Settings → Required files");
 });

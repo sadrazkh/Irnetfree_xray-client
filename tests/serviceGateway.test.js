@@ -650,6 +650,47 @@ test('a connect by hand whose core dies before its port opens: no "rebuilding" f
   assert.equal(s.state.xray.starts.length, 1);
 });
 
+test('A2: a core that dies while the gateway is being built fails the connect — the gateway is undone, nothing says connected', async (t) => {
+  // The core only had to survive start()'s grace and open its port; the
+  // gateway takes seconds more on a router. The desktop refused "connected"
+  // over a core that died in between; the service said it, and a recovery
+  // took it for done with the LAN routed into a port nobody answers.
+  const s = start();
+  t.after(() => s.service.shutdown());
+  let open = null;
+  s.state.gatewayGate = new Promise((r) => { open = r; });
+  const first = s.service.invoke('connect', SERVER.id);
+  await until(() => gatewayStarts(s) === 1, 'the gateway start, held');
+  s.state.xray.crash(['panic: the core went']);
+  s.state.gatewayGate = null;
+  open();
+  await assert.rejects(first, /^Error: The core exited while the connection was being set up$/);
+  await sleep(100);
+  assert.equal(connectedCount(s), 0, JSON.stringify(s.statuses.map(x => x.state)));
+  assert.ok(s.statuses.some(x => x.state === 'error' && x.message === 'The core exited while the connection was being set up'), 'every open panel hears it');
+  assert.ok(!s.state.inners.some(i => i.active), 'the gateway is not left routing into the dead port');
+  assert.equal(s.state.xray.starts.length, 1, 'a first connect by hand that failed is not rebuilt behind the user’s back');
+  assert.equal((await s.service.invoke('app:init')).activeServerId, null);
+});
+
+test('A2: …and a recovery’s rebuild whose core dies the same way is retried after its backoff — once, not by the drop as well', async (t) => {
+  const s = start({}, withTiming({ routerBackoffMs: [150, 150, 150] }));
+  t.after(() => s.service.shutdown());
+  await s.service.invoke('connect', SERVER.id);
+  let open = null;
+  s.state.gatewayGate = new Promise((r) => { open = r; });
+  s.state.xray.crash();                                   // the drop: its rebuild's gateway start is held
+  await until(() => gatewayStarts(s) === 2, 'the rebuild’s gateway start, held');
+  s.state.xray.crash();                                   // …and the rebuilt core dies under it
+  await sleep(0);
+  s.state.gatewayGate = null;
+  open();
+  await until(() => connectedCount(s) === 2, 'the retry after the wait', RETRIES_MS);
+  assert.equal(s.state.xray.starts.length, 3, 'the connect, the rebuild that failed, one retry');
+  assert.ok(s.statuses.some(x => x.state === 'reconnecting' && x.retryInMs === 150), 'the retry waited its turn');
+  assert.equal(s.state.inners.filter(i => i.active).length, 1, 'one gateway');
+});
+
 test('a drop that lands inside a connect which then comes up whole is not rebuilt', async (t) => {
   // a sing-box that died while the connect was still building the gateway, which that connect then rebuilt
   //
@@ -972,7 +1013,8 @@ test('the give-up of a crash loop says whether the proxy is still up', () => {
   // Reached only on the desktop (a router never gives up) and only after 2+5+15 s of
   // waits, so pinned as text: a tunnel that keeps dying over a live core leaves the proxy up.
   const body = require('./hostSource').sliceBetween('service', 'function recoverFromDrop(reason, seq = null) {', 'async function recoverFromNetworkChange(', { exclusive: true });
-  assert.match(body, /send\('status', \{ state: 'reconnect-failed', reason, proxyUp: !!\(xray && xray\.running\), tunError: null \}\);/);
+  // (through reportReconnectFailed since plan 01 A9, which says whether the guard still holds too: serviceHeadless.test.js)
+  assert.match(body, /reportReconnectFailed\(reason, \{ ok: !!\(xray && xray\.running\) \}\);/);
 });
 
 /* ----------------------------- a shutdown ends what is in flight (KI-045) ----------------------------- */

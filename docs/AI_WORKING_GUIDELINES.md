@@ -15,7 +15,7 @@ Project-specific rules. Evidence is in brackets; rules marked **[R]** are recomm
 
 | If you touch | Also check |
 |---|---|
-| `main.js` connect or settings logic | The matching code in `service.js` (D-005, KI-001) |
+| `main.js` connect or settings logic | The matching code in `service.js` (D-005, KI-001); what both hosts already share lives in `src/main/host/` (since v1.48.0: `refusal.js`, `planInfo.js`) — change it there, once |
 | `preload.js` | `src/server/web-api.js`, `service.js` `handlers`; `tests/bridgeParity.test.js` holds the one allowed difference between the two bridges |
 | `parser.js`, `configBuilder.js`, `dnsBuilder.js`, `engineChoice.js`, `groups.js`, `sniffRules.js`, `helloCut.js`, `mux.js` | The Kotlin twin in `android/.../core` and its test |
 | `serverFields.js` or editor strings | Run `node scripts/gen-android-server-fields.js` (`tests/serverFieldsAndroid.test.js` fails when stale) |

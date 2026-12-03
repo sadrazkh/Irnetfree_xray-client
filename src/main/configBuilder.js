@@ -33,6 +33,8 @@ const lanUsers = require('../modules/lanUsers/xray');
 // per-app configs under the sing-box TUN: a loopback inbound per app's config (main.js builds `appRoutes`)
 const appTargets = require('./tunAppTargets');
 const { applyDirectPorts } = require('./directPorts');
+// what a core can read of an IP or port rule's values (plan 06 O5; RuleValues.kt is its Android twin)
+const RuleValues = require('../renderer/ruleValues');
 
 /**
  * Private / reserved IPv4+IPv6 ranges. Used INSTEAD of `geoip:private` so that
@@ -1226,6 +1228,9 @@ function buildConfig(planArg, settings) {
       if (r.type === 'ip') {
         // drop geoip:* tokens when geo files are absent (xray would crash)
         if (!geo) vals = vals.filter(v => !/^geoip:/i.test(v));
+        // one value the core cannot read refuses the whole config: left out
+        // (ruleValues.js), said at connect (unreadableRuleNote) and in the editor
+        vals = RuleValues.usable('ip', vals);
         if (!vals.length) continue;
         field = 'ip'; value = vals;
       } else if (r.type === 'domain') {
@@ -1235,7 +1240,10 @@ function buildConfig(planArg, settings) {
         // nothing a core can read: a rule with an empty field would make it refuse the whole config
         if (!value.length) continue;
       } else if (r.type === 'port') {
-        field = 'port'; value = vals.join(',');
+        // the same for a port the core cannot read ("port": "" is refused as well)
+        const ports = RuleValues.usable('port', vals);
+        if (!ports.length) continue;
+        field = 'port'; value = ports.join(',');
       } else continue;
 
       // A rule to a target that no longer exists is left out: its traffic
@@ -2055,15 +2063,57 @@ function normalizeCustomRules(custom, geo) {
       d = normalizeDomains(d);
       if (d.length) rule.domain = d;
     }
+    // An IP or port value the core cannot read refuses the whole config: left
+    // out (ruleValues.js), said at connect (unreadableRuleNote). A field left
+    // with none takes its rule with it — its other fields alone would match
+    // more than the rule was written for.
     if (r.ip) {
       let ip = splitList(r.ip);
       if (geo === false) ip = ip.filter(v => !/^geoip:/i.test(v));
-      if (ip.length) rule.ip = ip;
+      const readable = RuleValues.usable('ip', ip);
+      if (ip.length && !readable.length) continue;
+      if (readable.length) rule.ip = readable;
     }
-    if (r.port) rule.port = String(r.port);
+    if (r.port) {
+      // as written when the core reads all of it (the config is then byte for byte as before)
+      const port = String(r.port);
+      if (RuleValues.unusable('port', port).length) {
+        const readable = RuleValues.usable('port', port);
+        if (!readable.length) continue;
+        rule.port = readable.join(',');
+      } else rule.port = port;
+    }
     if (rule.domain || rule.ip || rule.port) out.push(rule);
   }
   return out;
+}
+
+/**
+ * The IP and port values of the rules a plan's config is built from that a
+ * core cannot read — buildConfig leaves them out — as one line for the
+ * connect's log, or null (plan 06 O5; Android's TunnelSetup.routingNotes says
+ * the same). Advanced routing's rules for an advanced plan, the custom rules
+ * for a single server or a chain; a pool uses neither. Without it the rule
+ * just seemed not to work.
+ */
+function unreadableRuleNote(plan, s) {
+  const dropped = [];
+  const add = (type, v) => { for (const x of RuleValues.unusable(type, v)) if (!dropped.includes(x)) dropped.push(x); };
+  const mode = plan && plan.mode;
+  if (mode === 'advanced') {
+    for (const r of plan.rules || []) if (r && (r.type === 'ip' || r.type === 'port')) add(r.type, r.value);
+  } else if (mode === 'single' || mode === 'chain') {
+    for (const r of (s && s.customRules) || []) {
+      if (!r || !r.outboundTag) continue;
+      if (r.ip) add('ip', r.ip);
+      if (r.port) add('port', String(r.port));
+    }
+  }
+  if (!dropped.length) return null;
+  return {
+    line: `Routing: ${dropped.length} value(s) in your rules are not an IP or a port a core can read, and are left out: ${dropped.slice(0, 5).join(', ')}${dropped.length > 5 ? ', …' : ''} — fix them in the rule editor`,
+    level: 'warn'
+  };
 }
 
 /**
@@ -2274,4 +2324,4 @@ function fragRange(v, def, floor) {
   return min + '-' + max;
 }
 
-module.exports = { pinnedEntryIps, isSplitTunnelWg, targetServer, applyEchOutbounds, expandGroups, groupMemberKey, relayHopDials, buildConfig, buildPoolConfig, buildTestConfig, buildMultiTestConfig, buildRoutingRules, buildChainOutbounds, resolverBypassIps, resolverBypassIpsOf, echResolverIpsOf, echQueryOf, wgResolvers, wgEndpointHosts, wgResolverAddresses, entryHosts, withHosts, serverAddressOf, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, isRawJson, rawApplies, dialerTagsOf };
+module.exports = { unreadableRuleNote, pinnedEntryIps, isSplitTunnelWg, targetServer, applyEchOutbounds, expandGroups, groupMemberKey, relayHopDials, buildConfig, buildPoolConfig, buildTestConfig, buildMultiTestConfig, buildRoutingRules, buildChainOutbounds, resolverBypassIps, resolverBypassIpsOf, echResolverIpsOf, echQueryOf, wgResolvers, wgEndpointHosts, wgResolverAddresses, entryHosts, withHosts, serverAddressOf, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, isRawJson, rawApplies, dialerTagsOf };

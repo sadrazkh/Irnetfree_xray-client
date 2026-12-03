@@ -580,6 +580,7 @@ function applySettingsToUI() {
   $('#optAutoUpdate').checked = s.autoUpdateSubs !== false;
   $('#autoInterval').value = s.autoUpdateInterval || 60;
   $('#customRules').value = customRulesToText(s.customRules || []);
+  sayCustomRulesUnreadable();
 
   $$('#routingSeg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === (s.routingMode || 'global')));
   renderSettingCards();   // the cards mirror the selects, so they follow every load
@@ -1674,6 +1675,27 @@ function renderRemotePointer() {
     text.slice(g + guide.length));
 }
 
+/**
+ * The custom rules' IP and port values no core reads — left out of the
+ * config (ruleValues.js) — said under the box as they are typed, as the
+ * advanced editor says them under each rule.
+ */
+function sayCustomRulesUnreadable() {
+  const box = $('#customRules');
+  const note = $('#customRulesBad');
+  if (!box || !note) return;
+  const RV = typeof RuleValues === 'object' && RuleValues ? RuleValues : null;
+  const rules = RV ? textToCustomRules(box.value || '') : [];
+  const ips = [].concat(...rules.filter((r) => r.ip).map((r) => RV.unusable('ip', r.ip)));
+  const ports = [].concat(...rules.filter((r) => r.port).map((r) => RV.unusable('port', r.port)));
+  const said = [];
+  if (ips.length) said.push(t('adv.badIps').replace('{list}', ips.slice(0, 3).join(', ')));
+  if (ports.length) said.push(t('adv.badPorts').replace('{list}', ports.slice(0, 3).join(', ')));
+  note.hidden = !said.length;
+  note.textContent = said.join(' · ');
+}
+if ($('#customRules')) $('#customRules').addEventListener('input', sayCustomRulesUnreadable);
+
 $('#btnSaveRules').onclick = async () => {
   const rules = textToCustomRules($('#customRules').value);
   await saveSettings({ customRules: rules });
@@ -2187,13 +2209,18 @@ const GROUP_FRESH_MS = 3 * 60 * 1000;
 /**
  * The fastest tested server — of `ids` when given (a group's ⚡), else of every
  * server: real delay first (it proves the tunnel carries traffic), the TCP
- * handshake as the fallback for servers that only have that. null when nothing
- * in it has been tested — the caller runs the test first.
+ * handshake as the fallback for servers that only have that. A real delay
+ * that was tried and FAILED is no candidate at all (plan 06 I3, as Android's
+ * Fastest.score): it fell back to the handshake, and when every real test
+ * failed ⚡ connected to the quickest handshake — a server it had just
+ * measured as carrying nothing. null when nothing in it has been tested, or
+ * nothing answered — the caller runs the test first, or says so.
  */
 function bestServerId(ids) {
   const pool = ids ? ids.map(srvById).filter(Boolean) : state.servers;
   const scored = pool.map((s) => {
     const p = state.pings[s.id] || {};
+    if (p.real && !p.real.ok) return { id: s.id, key: null };
     const real = p.real && p.real.ok ? p.real.ms : null;
     const tcp = p.tcp && p.tcp.ok ? p.tcp.ms : null;
     return { id: s.id, key: real != null ? real : (tcp != null ? 100000 + tcp : null) };
@@ -2643,7 +2670,11 @@ function looksLikeJsonText(text) {
 /** The first import error's reason, short enough for a toast ('' when there is none). */
 function importErrorReason(errors) {
   const e = (errors || [])[0];
-  const why = e ? String((e && e.error) || (typeof e === 'string' ? e : '')) : '';
+  let why = e ? String((e && e.error) || (typeof e === 'string' ? e : '')) : '';
+  // a link refused by name (parser.js linkError) carries its i18n key: said in the user's language
+  if (e && typeof e === 'object' && e.key && t(e.key) !== e.key) {
+    why = Object.entries(e.vars || {}).reduce((s, [k, v]) => s.split('{' + k + '}').join(String(v)), t(e.key));
+  }
   return why.length > 140 ? why.slice(0, 137) + '…' : why;
 }
 
@@ -8774,9 +8805,28 @@ function renderAdvanced() {
       else renderAdvanced();
     };
     const valEl = row.querySelector('.adv-value');
+    // An IP or port value no core reads is left out of the config
+    // (ruleValues.js) — said here, where it can be fixed, as it is typed: a
+    // type changed from domain to IP keeps its value, and example.com is no IP.
+    // The note is made only when there is something to say (below the row).
+    let unreadable = null;
+    const unreadableText = () => {
+      // (ruleValues.js sets the global RuleValues; a page without it says nothing)
+      const list = typeof RuleValues === 'object' && RuleValues ? RuleValues.unusable(rules[idx].type, rules[idx].value) : [];
+      return list.length ? t(rules[idx].type === 'port' ? 'adv.badPorts' : 'adv.badIps').replace('{list}', list.slice(0, 3).join(', ')) : '';
+    };
+    const sayUnreadable = () => {
+      const said = unreadableText();
+      if (!unreadable && said) {
+        unreadable = document.createElement('div');
+        unreadable.className = 'adv-warn';
+        row.insertAdjacentElement('afterend', unreadable);
+      }
+      if (unreadable) { unreadable.hidden = !said; unreadable.textContent = said; }
+    };
     // the flow tree follows the value as it is typed (its rules are the draft)
     if (r.type === 'process') valEl.onchange = (e) => { rules[idx].value = e.target.value; if (prof) renderFlowSoon(); };
-    else valEl.oninput = (e) => { rules[idx].value = e.target.value; if (prof) renderFlowSoon(); };
+    else valEl.oninput = (e) => { rules[idx].value = e.target.value; sayUnreadable(); if (prof) renderFlowSoon(); };
     const refresh = row.querySelector('.adv-proc-refresh');
     if (refresh) refresh.onclick = () => loadProcList();
     // searchable target dropdown (handles long config lists)
@@ -8796,6 +8846,13 @@ function renderAdvanced() {
     }
     row.querySelector('.adv-del').onclick = () => { rules.splice(idx, 1); renderAdvanced(); };
     wrap.appendChild(row);
+    const unreadableNow = unreadableText();
+    if (unreadableNow) {
+      unreadable = document.createElement('div');
+      unreadable.className = 'adv-warn';
+      unreadable.textContent = unreadableNow;
+      wrap.appendChild(unreadable);
+    }
     // a target or a base that is gone: the rule says so, in the danger colour
     const why = prof ? ruleProblem(r, prof) : '';
     if (why) {

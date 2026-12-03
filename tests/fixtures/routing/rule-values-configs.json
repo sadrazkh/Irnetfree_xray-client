@@ -1,0 +1,999 @@
+{
+  "about": "Configs built with every IP and port value valid, by the configBuilder from BEFORE plan 06 O5 (RuleValues): the check that leaving out what a core cannot read changes nothing when there is nothing to leave out. tests/ruleValues.test.js builds each case again and compares it byte for byte.",
+  "cases": [
+    {
+      "name": "advanced: a chain target, a target through the base, the default through it",
+      "plan": {
+        "mode": "advanced",
+        "profileId": "p1",
+        "defVia": "inherit",
+        "base": "sv-a",
+        "serversById": {
+          "sv-a": {
+            "id": "sv-a",
+            "name": "base-a",
+            "protocol": "socks",
+            "address": "192.0.2.10",
+            "port": 1080,
+            "raw": "socks://192.0.2.10:1080",
+            "outbound": {
+              "protocol": "socks",
+              "settings": {
+                "servers": [
+                  {
+                    "address": "192.0.2.10",
+                    "port": 1080
+                  }
+                ]
+              },
+              "streamSettings": {
+                "network": "tcp"
+              }
+            }
+          },
+          "sv-b": {
+            "id": "sv-b",
+            "name": "target-b",
+            "protocol": "http",
+            "address": "192.0.2.11",
+            "port": 8080,
+            "raw": "http://192.0.2.11:8080",
+            "outbound": {
+              "protocol": "http",
+              "settings": {
+                "servers": [
+                  {
+                    "address": "192.0.2.11",
+                    "port": 8080
+                  }
+                ]
+              },
+              "streamSettings": {
+                "network": "tcp"
+              }
+            }
+          },
+          "sv-c": {
+            "id": "sv-c",
+            "name": "vless-c",
+            "protocol": "vless",
+            "address": "edge.example.com",
+            "port": 443,
+            "raw": "vless://00000000-0000-4000-8000-000000000001@edge.example.com:443?security=tls&type=ws&host=edge.example.com&path=%2Fws&sni=edge.example.com#vless-c",
+            "outbound": {
+              "protocol": "vless",
+              "settings": {
+                "vnext": [
+                  {
+                    "address": "edge.example.com",
+                    "port": 443,
+                    "users": [
+                      {
+                        "id": "00000000-0000-4000-8000-000000000001",
+                        "encryption": "none",
+                        "flow": ""
+                      }
+                    ]
+                  }
+                ]
+              },
+              "streamSettings": {
+                "network": "ws",
+                "security": "tls",
+                "wsSettings": {
+                  "path": "/ws",
+                  "headers": {
+                    "Host": "edge.example.com"
+                  }
+                },
+                "tlsSettings": {
+                  "serverName": "edge.example.com",
+                  "allowInsecure": false,
+                  "fingerprint": "chrome"
+                }
+              }
+            }
+          },
+          "sv-d": {
+            "id": "sv-d",
+            "name": "hop-d",
+            "protocol": "socks",
+            "address": "198.51.100.20",
+            "port": 1081,
+            "raw": "socks://198.51.100.20:1081",
+            "outbound": {
+              "protocol": "socks",
+              "settings": {
+                "servers": [
+                  {
+                    "address": "198.51.100.20",
+                    "port": 1081
+                  }
+                ]
+              },
+              "streamSettings": {
+                "network": "tcp"
+              }
+            }
+          }
+        },
+        "chainsById": {
+          "c1": [
+            {
+              "id": "sv-d",
+              "name": "hop-d",
+              "protocol": "socks",
+              "address": "198.51.100.20",
+              "port": 1081,
+              "raw": "socks://198.51.100.20:1081",
+              "outbound": {
+                "protocol": "socks",
+                "settings": {
+                  "servers": [
+                    {
+                      "address": "198.51.100.20",
+                      "port": 1081
+                    }
+                  ]
+                },
+                "streamSettings": {
+                  "network": "tcp"
+                }
+              }
+            },
+            {
+              "id": "sv-b",
+              "name": "target-b",
+              "protocol": "http",
+              "address": "192.0.2.11",
+              "port": 8080,
+              "raw": "http://192.0.2.11:8080",
+              "outbound": {
+                "protocol": "http",
+                "settings": {
+                  "servers": [
+                    {
+                      "address": "192.0.2.11",
+                      "port": 8080
+                    }
+                  ]
+                },
+                "streamSettings": {
+                  "network": "tcp"
+                }
+              }
+            }
+          ]
+        },
+        "chain": [],
+        "rules": [
+          {
+            "type": "ip",
+            "value": "10.0.0.0/8, 198.51.100.0/24",
+            "target": "chain:c1",
+            "via": "none"
+          },
+          {
+            "type": "port",
+            "value": "8443,1000-2000",
+            "target": "sv-b"
+          },
+          {
+            "type": "domain",
+            "value": "example.com|example.org",
+            "target": "chain:c1"
+          },
+          {
+            "type": "ip",
+            "value": "geoip:private,2001:db8::/32",
+            "target": "direct"
+          }
+        ],
+        "def": "sv-c"
+      },
+      "settings": {
+        "blockAds": false
+      },
+      "expect": {
+        "log": {
+          "loglevel": "warning"
+        },
+        "metrics": {
+          "tag": "metrics",
+          "listen": "127.0.0.1:30085"
+        },
+        "stats": {},
+        "policy": {
+          "levels": {
+            "0": {
+              "statsUserUplink": true,
+              "statsUserDownlink": true
+            }
+          },
+          "system": {
+            "statsInboundUplink": true,
+            "statsInboundDownlink": true,
+            "statsOutboundUplink": true,
+            "statsOutboundDownlink": true
+          }
+        },
+        "dns": {
+          "tag": "dns-internal",
+          "queryStrategy": "UseIPv4",
+          "servers": [
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ]
+        },
+        "inbounds": [
+          {
+            "tag": "socks-in",
+            "port": 30808,
+            "listen": "127.0.0.1",
+            "protocol": "socks",
+            "settings": {
+              "auth": "noauth",
+              "udp": true
+            },
+            "sniffing": {
+              "enabled": true,
+              "destOverride": [
+                "http",
+                "tls",
+                "quic"
+              ],
+              "routeOnly": false,
+              "ipsExcluded": [
+                "0.0.0.0/8",
+                "10.128.0.0/9",
+                "10.64.0.0/10",
+                "10.32.0.0/11",
+                "10.16.0.0/12",
+                "10.0.0.0/13",
+                "10.12.0.0/14",
+                "10.8.0.0/15",
+                "10.11.0.0/16",
+                "10.10.128.0/17",
+                "10.10.64.0/18",
+                "10.10.0.0/19",
+                "10.10.48.0/20",
+                "10.10.40.0/21",
+                "10.10.36.0/22",
+                "10.10.32.0/23",
+                "10.10.35.0/24",
+                "10.10.34.128/25",
+                "10.10.34.64/26",
+                "10.10.34.0/27",
+                "10.10.34.48/28",
+                "10.10.34.40/29",
+                "100.64.0.0/10",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "::1/128",
+                "fc00::/7",
+                "fe80::/10",
+                "198.51.100.0/24",
+                "2001:db8::/32"
+              ]
+            }
+          },
+          {
+            "tag": "http-in",
+            "port": 30809,
+            "listen": "127.0.0.1",
+            "protocol": "http",
+            "settings": {},
+            "sniffing": {
+              "enabled": true,
+              "destOverride": [
+                "http",
+                "tls",
+                "quic"
+              ],
+              "routeOnly": false,
+              "ipsExcluded": [
+                "0.0.0.0/8",
+                "10.128.0.0/9",
+                "10.64.0.0/10",
+                "10.32.0.0/11",
+                "10.16.0.0/12",
+                "10.0.0.0/13",
+                "10.12.0.0/14",
+                "10.8.0.0/15",
+                "10.11.0.0/16",
+                "10.10.128.0/17",
+                "10.10.64.0/18",
+                "10.10.0.0/19",
+                "10.10.48.0/20",
+                "10.10.40.0/21",
+                "10.10.36.0/22",
+                "10.10.32.0/23",
+                "10.10.35.0/24",
+                "10.10.34.128/25",
+                "10.10.34.64/26",
+                "10.10.34.0/27",
+                "10.10.34.48/28",
+                "10.10.34.40/29",
+                "100.64.0.0/10",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "::1/128",
+                "fc00::/7",
+                "fe80::/10",
+                "198.51.100.0/24",
+                "2001:db8::/32"
+              ]
+            }
+          }
+        ],
+        "outbounds": [
+          {
+            "protocol": "socks",
+            "settings": {
+              "servers": [
+                {
+                  "address": "198.51.100.20",
+                  "port": 1081
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp"
+            },
+            "tag": "out-chain-c1-h0"
+          },
+          {
+            "protocol": "http",
+            "settings": {
+              "servers": [
+                {
+                  "address": "192.0.2.11",
+                  "port": 8080
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "sockopt": {
+                "dialerProxy": "out-chain-c1-h0"
+              }
+            },
+            "tag": "out-chain-c1"
+          },
+          {
+            "protocol": "socks",
+            "settings": {
+              "servers": [
+                {
+                  "address": "192.0.2.10",
+                  "port": 1080
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp"
+            },
+            "tag": "base-sv-a"
+          },
+          {
+            "protocol": "http",
+            "settings": {
+              "servers": [
+                {
+                  "address": "192.0.2.11",
+                  "port": 8080
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "sockopt": {
+                "dialerProxy": "base-sv-a"
+              }
+            },
+            "tag": "out-sv-b@sv-a"
+          },
+          {
+            "protocol": "socks",
+            "settings": {
+              "servers": [
+                {
+                  "address": "198.51.100.20",
+                  "port": 1081
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "sockopt": {
+                "dialerProxy": "base-sv-a"
+              }
+            },
+            "tag": "out-chain-c1@sv-a-h0"
+          },
+          {
+            "protocol": "http",
+            "settings": {
+              "servers": [
+                {
+                  "address": "192.0.2.11",
+                  "port": 8080
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "sockopt": {
+                "dialerProxy": "out-chain-c1@sv-a-h0"
+              }
+            },
+            "tag": "out-chain-c1@sv-a"
+          },
+          {
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "edge.example.com",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000001",
+                      "encryption": "none",
+                      "flow": ""
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "ws",
+              "security": "tls",
+              "wsSettings": {
+                "path": "/ws",
+                "headers": {
+                  "Host": "edge.example.com"
+                }
+              },
+              "tlsSettings": {
+                "serverName": "edge.example.com",
+                "fingerprint": "chrome"
+              },
+              "sockopt": {
+                "dialerProxy": "base-sv-a"
+              }
+            },
+            "tag": "out-sv-c@sv-a"
+          },
+          {
+            "tag": "direct",
+            "protocol": "freedom",
+            "settings": {
+              "domainStrategy": "UseIPv4"
+            }
+          },
+          {
+            "tag": "block",
+            "protocol": "blackhole",
+            "settings": {
+              "response": {
+                "type": "http"
+              }
+            }
+          },
+          {
+            "tag": "dns-out",
+            "protocol": "dns",
+            "settings": {
+              "rules": [
+                {
+                  "action": "return",
+                  "rCode": 5,
+                  "qType": "0,2-27,29-65535"
+                }
+              ]
+            }
+          }
+        ],
+        "routing": {
+          "domainStrategy": "IPOnDemand",
+          "rules": [
+            {
+              "type": "field",
+              "inboundTag": [
+                "dns-internal"
+              ],
+              "outboundTag": "out-sv-c@sv-a"
+            },
+            {
+              "type": "field",
+              "port": "53",
+              "network": "tcp,udp",
+              "outboundTag": "dns-out"
+            },
+            {
+              "type": "field",
+              "outboundTag": "out-chain-c1",
+              "ip": [
+                "10.0.0.0/8",
+                "198.51.100.0/24"
+              ]
+            },
+            {
+              "type": "field",
+              "outboundTag": "out-sv-b@sv-a",
+              "port": "8443,1000-2000"
+            },
+            {
+              "type": "field",
+              "outboundTag": "out-chain-c1@sv-a",
+              "domain": [
+                "domain:example.com",
+                "domain:example.org"
+              ]
+            },
+            {
+              "type": "field",
+              "outboundTag": "direct",
+              "ip": [
+                "geoip:private",
+                "2001:db8::/32"
+              ]
+            },
+            {
+              "type": "field",
+              "ip": [
+                "0.0.0.0/8",
+                "10.0.0.0/8",
+                "100.64.0.0/10",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "224.0.0.0/4",
+                "240.0.0.0/4",
+                "::1/128",
+                "fc00::/7",
+                "fe80::/10"
+              ],
+              "outboundTag": "direct"
+            },
+            {
+              "type": "field",
+              "network": "udp",
+              "port": "443",
+              "domain": [
+                "regexp:."
+              ],
+              "outboundTag": "out-sv-c@sv-a"
+            },
+            {
+              "type": "field",
+              "network": "udp",
+              "port": "443",
+              "outboundTag": "block"
+            },
+            {
+              "type": "field",
+              "port": "0-65535",
+              "outboundTag": "out-sv-c@sv-a"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simple: custom IP, port and domain rules",
+      "plan": {
+        "mode": "single",
+        "server": {
+          "id": "sv-c",
+          "name": "vless-c",
+          "protocol": "vless",
+          "address": "edge.example.com",
+          "port": 443,
+          "raw": "vless://00000000-0000-4000-8000-000000000001@edge.example.com:443?security=tls&type=ws&host=edge.example.com&path=%2Fws&sni=edge.example.com#vless-c",
+          "outbound": {
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "edge.example.com",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000001",
+                      "encryption": "none",
+                      "flow": ""
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "ws",
+              "security": "tls",
+              "wsSettings": {
+                "path": "/ws",
+                "headers": {
+                  "Host": "edge.example.com"
+                }
+              },
+              "tlsSettings": {
+                "serverName": "edge.example.com",
+                "allowInsecure": false,
+                "fingerprint": "chrome"
+              }
+            }
+          }
+        }
+      },
+      "settings": {
+        "routingMode": "bypass-ir",
+        "customRules": [
+          {
+            "ip": [
+              "10.0.0.0/8",
+              "192.0.2.4"
+            ],
+            "outboundTag": "direct"
+          },
+          {
+            "port": "8443",
+            "outboundTag": "proxy"
+          },
+          {
+            "port": "1000-2000",
+            "outboundTag": "direct"
+          },
+          {
+            "domain": [
+              "example.com"
+            ],
+            "outboundTag": "block"
+          }
+        ]
+      },
+      "expect": {
+        "log": {
+          "loglevel": "warning"
+        },
+        "metrics": {
+          "tag": "metrics",
+          "listen": "127.0.0.1:30085"
+        },
+        "stats": {},
+        "policy": {
+          "levels": {
+            "0": {
+              "statsUserUplink": true,
+              "statsUserDownlink": true
+            }
+          },
+          "system": {
+            "statsInboundUplink": true,
+            "statsInboundDownlink": true,
+            "statsOutboundUplink": true,
+            "statsOutboundDownlink": true
+          }
+        },
+        "dns": {
+          "tag": "dns-internal",
+          "queryStrategy": "UseIPv4",
+          "servers": [
+            {
+              "address": "178.22.122.100",
+              "domains": [
+                "geosite:category-ir",
+                "regexp:.*\\.ir$"
+              ],
+              "expectedIPs": [
+                "geoip:ir"
+              ],
+              "skipFallback": true
+            },
+            {
+              "address": "185.51.200.2",
+              "domains": [
+                "geosite:category-ir",
+                "regexp:.*\\.ir$"
+              ],
+              "expectedIPs": [
+                "geoip:ir"
+              ],
+              "skipFallback": true
+            },
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query"
+          ]
+        },
+        "inbounds": [
+          {
+            "tag": "socks-in",
+            "port": 30808,
+            "listen": "127.0.0.1",
+            "protocol": "socks",
+            "settings": {
+              "auth": "noauth",
+              "udp": true
+            },
+            "sniffing": {
+              "enabled": true,
+              "destOverride": [
+                "http",
+                "tls",
+                "quic"
+              ],
+              "routeOnly": false,
+              "ipsExcluded": [
+                "0.0.0.0/8",
+                "10.128.0.0/9",
+                "10.64.0.0/10",
+                "10.32.0.0/11",
+                "10.16.0.0/12",
+                "10.0.0.0/13",
+                "10.12.0.0/14",
+                "10.8.0.0/15",
+                "10.11.0.0/16",
+                "10.10.128.0/17",
+                "10.10.64.0/18",
+                "10.10.0.0/19",
+                "10.10.48.0/20",
+                "10.10.40.0/21",
+                "10.10.36.0/22",
+                "10.10.32.0/23",
+                "10.10.35.0/24",
+                "10.10.34.128/25",
+                "10.10.34.64/26",
+                "10.10.34.0/27",
+                "10.10.34.48/28",
+                "10.10.34.40/29",
+                "100.64.0.0/10",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "::1/128",
+                "fc00::/7",
+                "fe80::/10",
+                "192.0.2.4"
+              ]
+            }
+          },
+          {
+            "tag": "http-in",
+            "port": 30809,
+            "listen": "127.0.0.1",
+            "protocol": "http",
+            "settings": {},
+            "sniffing": {
+              "enabled": true,
+              "destOverride": [
+                "http",
+                "tls",
+                "quic"
+              ],
+              "routeOnly": false,
+              "ipsExcluded": [
+                "0.0.0.0/8",
+                "10.128.0.0/9",
+                "10.64.0.0/10",
+                "10.32.0.0/11",
+                "10.16.0.0/12",
+                "10.0.0.0/13",
+                "10.12.0.0/14",
+                "10.8.0.0/15",
+                "10.11.0.0/16",
+                "10.10.128.0/17",
+                "10.10.64.0/18",
+                "10.10.0.0/19",
+                "10.10.48.0/20",
+                "10.10.40.0/21",
+                "10.10.36.0/22",
+                "10.10.32.0/23",
+                "10.10.35.0/24",
+                "10.10.34.128/25",
+                "10.10.34.64/26",
+                "10.10.34.0/27",
+                "10.10.34.48/28",
+                "10.10.34.40/29",
+                "100.64.0.0/10",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "::1/128",
+                "fc00::/7",
+                "fe80::/10",
+                "192.0.2.4"
+              ]
+            }
+          }
+        ],
+        "outbounds": [
+          {
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "edge.example.com",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000001",
+                      "encryption": "none",
+                      "flow": ""
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "ws",
+              "security": "tls",
+              "wsSettings": {
+                "path": "/ws",
+                "headers": {
+                  "Host": "edge.example.com"
+                }
+              },
+              "tlsSettings": {
+                "serverName": "edge.example.com",
+                "fingerprint": "chrome"
+              }
+            },
+            "tag": "proxy"
+          },
+          {
+            "tag": "direct",
+            "protocol": "freedom",
+            "settings": {
+              "domainStrategy": "UseIPv4"
+            }
+          },
+          {
+            "tag": "block",
+            "protocol": "blackhole",
+            "settings": {
+              "response": {
+                "type": "http"
+              }
+            }
+          },
+          {
+            "tag": "dns-out",
+            "protocol": "dns",
+            "settings": {
+              "rules": [
+                {
+                  "action": "return",
+                  "rCode": 5,
+                  "qType": "0,2-27,29-65535"
+                }
+              ]
+            }
+          }
+        ],
+        "routing": {
+          "domainStrategy": "IPOnDemand",
+          "rules": [
+            {
+              "type": "field",
+              "inboundTag": [
+                "dns-internal"
+              ],
+              "ip": [
+                "178.22.122.100",
+                "185.51.200.2"
+              ],
+              "port": "53",
+              "outboundTag": "direct"
+            },
+            {
+              "type": "field",
+              "inboundTag": [
+                "dns-internal"
+              ],
+              "outboundTag": "proxy"
+            },
+            {
+              "type": "field",
+              "port": "53",
+              "network": "tcp,udp",
+              "outboundTag": "dns-out"
+            },
+            {
+              "type": "field",
+              "domain": [
+                "geosite:category-ads-all"
+              ],
+              "outboundTag": "block"
+            },
+            {
+              "type": "field",
+              "ip": [
+                "0.0.0.0/8",
+                "10.0.0.0/8",
+                "100.64.0.0/10",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "224.0.0.0/4",
+                "240.0.0.0/4",
+                "::1/128",
+                "fc00::/7",
+                "fe80::/10"
+              ],
+              "outboundTag": "direct"
+            },
+            {
+              "type": "field",
+              "domain": [
+                "geosite:category-ir",
+                "regexp:.*\\.ir$"
+              ],
+              "outboundTag": "direct"
+            },
+            {
+              "type": "field",
+              "ip": [
+                "geoip:ir"
+              ],
+              "outboundTag": "direct"
+            },
+            {
+              "type": "field",
+              "outboundTag": "direct",
+              "ip": [
+                "10.0.0.0/8",
+                "192.0.2.4"
+              ]
+            },
+            {
+              "type": "field",
+              "outboundTag": "proxy",
+              "port": "8443"
+            },
+            {
+              "type": "field",
+              "outboundTag": "direct",
+              "port": "1000-2000"
+            },
+            {
+              "type": "field",
+              "outboundTag": "block",
+              "domain": [
+                "domain:example.com"
+              ]
+            },
+            {
+              "type": "field",
+              "network": "udp",
+              "port": "443",
+              "domain": [
+                "regexp:."
+              ],
+              "outboundTag": "proxy"
+            },
+            {
+              "type": "field",
+              "network": "udp",
+              "port": "443",
+              "outboundTag": "block"
+            },
+            {
+              "type": "field",
+              "port": "0-65535",
+              "outboundTag": "proxy"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

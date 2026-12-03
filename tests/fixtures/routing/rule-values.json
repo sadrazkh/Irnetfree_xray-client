@@ -1,0 +1,18 @@
+{
+  "about": "What a core reads of an IP or port rule's values (plan 06 O5): src/renderer/ruleValues.js and android/.../core/RuleValues.kt are both held to this table. ip/port: ok and bad values as typed; usable: a rule's values split the way configBuilder.js splits them (',' and '|'), what is kept and what is left out, in order.",
+  "ip": {
+    "ok": ["192.0.2.4", "10.0.0.0/8", "0.0.0.0/0", "203.0.113.0/24", "2001:db8::1", "2001:db8::/32", "::/0", "::ffff:192.0.2.4", "geoip:ir", "GEOIP:private", "geoip:!ir", "ext:geo.dat:ir", "ext-ip:geo.dat:ir", " 198.51.100.7 "],
+    "bad": ["example.com", "192.0.2.4/33", "2001:db8::/129", "192.0.2", "256.1.1.1", "01.2.3.4", "192.0.2.4/", "192.0.2.4/x", "geoip:", "ext:", "", "*.ir", "fe80::1%eth0", "2001:db8::1::2", "192.0.2.4/۲۴"]
+  },
+  "port": {
+    "ok": ["443", "0", "65535", "0-65535", "1000-2000", " 53 ", "80-80"],
+    "bad": ["abc", "70000", "65536", "80-", "-80", "2000-1000", "1-2-3", "", "99999999999", "۴۴۳", "443.0"]
+  },
+  "usable": [
+    { "type": "ip", "value": "192.0.2.4, example.com|10.0.0.0/8", "usable": ["192.0.2.4", "10.0.0.0/8"], "unusable": ["example.com"] },
+    { "type": "ip", "value": "example.com", "usable": [], "unusable": ["example.com"] },
+    { "type": "port", "value": "443,80-,1000-2000|70000", "usable": ["443", "1000-2000"], "unusable": ["80-", "70000"] },
+    { "type": "domain", "value": "example.com,not a domain", "usable": ["example.com", "not a domain"], "unusable": [] },
+    { "type": "process", "value": "app.exe", "usable": ["app.exe"], "unusable": [] }
+  ]
+}

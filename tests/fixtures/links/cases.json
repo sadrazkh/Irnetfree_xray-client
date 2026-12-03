@@ -1,0 +1,85 @@
+{
+  "about": "Share links the parsers refuse, and the boundary of what they accept (plan 06 I7). parser.js (tests/parser.test.js) and android/.../core/LinkParser.kt (LinkParserParityTest.kt is to read it) are both held to it. refused: the line is refused on its own, with this English error; key: the i18n key the desktop window says it by. accepted: the port the record carries.",
+  "refused": [
+    {
+      "link": "vless://h.example:443?security=none#v",
+      "error": "VLESS: the user id is missing (uuid@host:port)",
+      "key": "imp.vlessNoId"
+    },
+    {
+      "link": "trojan://h.example:443#t",
+      "error": "Trojan: the password is missing (password@host:port)",
+      "key": "imp.trojanNoPassword"
+    },
+    {
+      "link": "vless://00000000-0000-4000-8000-000000000001@h.example:99999?security=none#v",
+      "error": "port 99999 is out of range (1–65535)",
+      "key": "imp.badPort"
+    },
+    {
+      "link": "trojan://pw@h.example:65536#t",
+      "error": "port 65536 is out of range (1–65535)",
+      "key": "imp.badPort"
+    },
+    {
+      "link": "vless://00000000-0000-4000-8000-000000000001@h.example:4430000000?security=none#v",
+      "error": "port 4430000000 is out of range (1–65535)",
+      "key": "imp.badPort"
+    },
+    {
+      "link": "vmess://eyJ2IjoiMiIsInBzIjoibSIsImFkZCI6ImguZXhhbXBsZSIsInBvcnQiOiI3MDAwMCIsImlkIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiYWlkIjoiMCIsIm5ldCI6InRjcCIsInR5cGUiOiJub25lIiwidGxzIjoiIn0=",
+      "error": "port 70000 is out of range (1–65535)",
+      "key": "imp.badPort"
+    },
+    {
+      "link": "ss://YWVzLTEyOC1nY206cHc@h.example:70000#s",
+      "error": "port 70000 is out of range (1–65535)",
+      "key": "imp.badPort"
+    },
+    {
+      "link": "socks://h.example:99999#s",
+      "error": "port 99999 is out of range (1–65535)",
+      "key": "imp.badPort"
+    },
+    {
+      "link": "hy2://pw@h.example:70000?sni=h.example#h",
+      "error": "port 70000 is out of range (1–65535)",
+      "key": "imp.badPort"
+    },
+    {
+      "link": "wireguard://PRIV@w.example:99999?publickey=PUB&address=172.16.0.2/32#w",
+      "error": "port 99999 is out of range (1–65535)",
+      "key": "imp.badPort"
+    }
+  ],
+  "accepted": [
+    {
+      "link": "vless://00000000-0000-4000-8000-000000000001@h.example:65535?security=none#v",
+      "port": 65535
+    },
+    {
+      "link": "vless://00000000-0000-4000-8000-000000000001@h.example:0000443?security=none#v",
+      "port": 443
+    },
+    {
+      "link": "vless://00000000-0000-4000-8000-000000000001@h.example:0?security=none#v",
+      "port": 443
+    },
+    {
+      "link": "trojan://pw@h.example#t",
+      "port": 443
+    },
+    {
+      "link": "vmess://eyJ2IjoiMiIsInBzIjoibSIsImFkZCI6ImguZXhhbXBsZSIsInBvcnQiOiI4NDQzIiwiaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJhaWQiOiIwIiwibmV0IjoidGNwIiwidHlwZSI6Im5vbmUiLCJ0bHMiOiIifQ==",
+      "port": 8443
+    },
+    {
+      "link": "socks://h.example:1080#s",
+      "port": 1080
+    },
+    {
+      "link": "hy2://pw@h.example:443,8443-8500?sni=h.example#h",
+      "port": 443
+    }
+  ]
+}

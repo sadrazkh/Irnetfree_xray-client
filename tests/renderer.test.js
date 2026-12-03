@@ -790,7 +790,8 @@ test('the mux select shows what is stored — off unless auto or on — and Save
   const ctx = vm.createContext({
     state: { settings: {}, platform: 'win32' }, $, $$: () => [],
     renderSettingCards() {}, syncPreset() {}, updateGuardRows() {}, updateTunAppRows() {}, renderDirectPorts() {},
-    customRulesToText: () => '', listFromInput: () => [], readTunApps: () => []
+    customRulesToText: () => '', listFromInput: () => [], readTunApps: () => [],
+    sayCustomRulesUnreadable() {}   // the custom rules' unreadable values (plan 06 O5)
   });
   vm.runInContext([fnSource('applySettingsToUI'), fnSource('readSettingsForm')].join('\n'), ctx);
   for (const [stored, shown] of [[undefined, 'off'], ['auto', 'auto'], ['on', 'on'], ['off', 'off'], ['always', 'off'], [true, 'off']]) {
