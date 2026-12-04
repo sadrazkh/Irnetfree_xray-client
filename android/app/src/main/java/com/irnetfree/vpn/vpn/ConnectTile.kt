@@ -9,6 +9,7 @@ import android.service.quicksettings.TileService
 import com.irnetfree.vpn.core.Store
 import com.irnetfree.vpn.core.t
 import com.irnetfree.vpn.ui.MainActivity
+import com.irnetfree.vpn.ui.doConnect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,8 +19,8 @@ import kotlinx.coroutines.launch
 /**
  * The Quick Settings tile: lit while connected (or on its way), and a tap
  * connects the selected config or disconnects — the app's own paths
- * (XrayVpnService.connect, as the Connect button calls it, and
- * XrayVpnService.disconnect), with no screen in between. Android's VPN
+ * (doConnect, the Connect button's, and XrayVpnService.disconnect), with
+ * no screen in between. Android's VPN
  * permission is the one thing a tile cannot ask for: until it is given, a tap
  * opens the app, whose Connect asks for it.
  *
@@ -63,17 +64,17 @@ class ConnectTile : TileService() {
             openApp()
             return
         }
-        // The Connect button's path (doConnect), on the main thread like it: the
-        // store's lists are read there. A selection that cannot be built says
-        // why in the app, which is opened for it.
-        try {
-            val store = Store.get(app)
-            VpnState.set(ConnState.CONNECTING, store.selectionLabel())
-            XrayVpnService.connect(app, store)
+        // The Connect button's own path (doConnect, plan 05 A11), on the main
+        // thread like it: the store's lists are read there, and Home's "try the
+        // next config" starts over as after any connect. A selection that cannot
+        // be built says why in the app, which is opened for it.
+        val started = try {
+            doConnect(app, Store.get(app))
         } catch (e: Throwable) {
             VpnState.set(ConnState.ERROR, error = e.message ?: "connect failed")
-            openApp()
+            false
         }
+        if (!started) openApp()
     }
 
     private fun show(s: ConnState) {

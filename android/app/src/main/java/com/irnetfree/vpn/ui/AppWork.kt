@@ -53,12 +53,19 @@ internal fun openUpdate(ctx: Context, store: Store) {
         .onFailure { AppWork.snack(tf("upd.noOpener", "url" to url)) }
 }
 
-/** Connect to the selection. [viaNext]: Home's "try the next config" — any other connect starts that over. */
-internal fun doConnect(ctx: Context, store: Store, viaNext: Boolean = false) {
+/**
+ * Connect to the selection — the one place a connect starts, for the screens
+ * and the Quick Settings tile alike (plan 05 A11). [viaNext]: Home's "try the
+ * next config" — any other connect starts that over. False: the selection
+ * could not be built, and the state says why (ERROR). CONNECTING is set by
+ * XrayVpnService.connect, under the generation's lock; it was set here first
+ * as well, with the same label, a line before.
+ */
+internal fun doConnect(ctx: Context, store: Store, viaNext: Boolean = false): Boolean {
     if (!viaNext) AppWork.nextTried.value = emptySet()
     AppWork.nextFailed.value = store.selection
-    try { VpnState.set(ConnState.CONNECTING, store.selectionLabel()); XrayVpnService.connect(ctx, store) }
-    catch (e: Exception) { VpnState.set(ConnState.ERROR, error = e.message ?: "connect failed") }
+    return try { XrayVpnService.connect(ctx, store); true }
+    catch (e: Exception) { VpnState.set(ConnState.ERROR, error = e.message ?: "connect failed"); false }
 }
 
 /**
