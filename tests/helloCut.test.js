@@ -300,8 +300,9 @@ test('the routing page has its ▶, and a click on it starts that routing', () =
   const path = require('node:path');
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', f), 'utf8');
   assert.match(read('index.html'), /id="btnRpStart"/);
-  assert.ok(read('app.js').includes("$('#btnRpStart').onclick = () => startProfile();"));
-  assert.ok(read('app.js').includes("return connect(ADV_ID + ':' + d.id);"));
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
+  assert.ok(app.includes("$('#btnRpStart').onclick = () => startProfile();"));
+  assert.ok(app.includes("return connect(ADV_ID + ':' + d.id);"));
 });
 
 /** connect() for the check: each sample answers as told, once it is asked. */

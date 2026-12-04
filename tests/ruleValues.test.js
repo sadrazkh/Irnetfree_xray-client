@@ -108,7 +108,7 @@ test('the rule editor says it under the rule as it is typed, and under the custo
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
   assert.ok(scripts.indexOf('ruleValues.js') !== -1 && scripts.indexOf('ruleValues.js') < scripts.indexOf('app.js'), scripts.join(', '));
   assert.match(html, /<textarea id="customRules"[\s\S]*?<\/textarea>\n\s*<div class="adv-warn" id="customRulesBad" hidden><\/div>/);
-  const app = R('app.js');
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   assert.match(app, /else valEl\.oninput = \(e\) => \{ rules\[idx\]\.value = e\.target\.value; sayUnreadable\(\);/);
   assert.match(app, /RuleValues\.unusable\(rules\[idx\]\.type, rules\[idx\]\.value\)/);
   assert.match(app, /\$\('#customRules'\)\.addEventListener\('input', sayCustomRulesUnreadable\);/);
