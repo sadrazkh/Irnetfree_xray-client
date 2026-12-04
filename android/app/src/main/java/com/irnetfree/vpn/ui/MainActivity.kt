@@ -1512,6 +1512,8 @@ private object AppWork {
         } else {
             val r = fetched.result
             VpnState.addLog("Subscription ${subForLog(sub)}: ${r.servers.size} servers via ${fetched.via}")
+            val unread = LinkParser.unreadText(LinkParser.unreadOf(r.servers))
+            if (unread.isNotEmpty()) VpnState.addLog("Subscription ${subForLog(sub)}: its links carry parameters this app does not read — $unread; those settings are not applied")
             // Off the main thread, on this copy of the list: the merge re-reads every old
             // link and makes nine passes over them, and the screen stood still for it.
             val seen = store.servers.toList()
@@ -1585,6 +1587,9 @@ private object AppWork {
         scope.launch {
             try {
                 val (parsed, errs) = withContext(Dispatchers.Default) { LinkParser.parseMany(text) }
+                // keys the links carry that nothing reads: named, never their values (main.js sayUnread, plan 06 I6)
+                val unread = LinkParser.unreadText(LinkParser.unreadOf(parsed))
+                if (unread.isNotEmpty()) VpnState.addLog("These links: their links carry parameters this app does not read — $unread; those settings are not applied")
                 onParsed(parsed, errs)
             } catch (e: CancellationException) {
                 throw e

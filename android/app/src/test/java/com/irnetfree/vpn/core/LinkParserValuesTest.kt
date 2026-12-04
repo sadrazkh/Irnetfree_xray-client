@@ -191,4 +191,30 @@ class LinkParserValuesTest {
         assertEquals("100%", LinkParser.parseLink("vless://u@h.example:443?security=none#100%").name)
         assertEquals(Canon.of(JSONObject("""{"network":"tcp","security":"none"}""")), Canon.of(stream(named)))
     }
+
+    /**
+     * The keys a link carries that nothing reads are named (parser.js unreadLinkKeys,
+     * plan 06 I6), against the list both parsers share: tests/fixtures/links/link-keys.json,
+     * which tests/parser.test.js holds the desktop's LINK_KEYS to.
+     */
+    @Test fun aLinksUnreadKeysAreNamed_againstTheSharedList() {
+        val f = java.io.File("../../tests/fixtures/links/link-keys.json")
+        if (!f.isFile) org.junit.Assert.fail("missing shared fixture ../../tests/fixtures/links/link-keys.json (looked at ${f.absolutePath}) — the JVM tests run in android/app")
+        val fx = JSONObject(f.readText(Charsets.UTF_8))
+        val keys = fx.getJSONObject("keys")
+        val want = keys.keys().asSequence().associateWith { k: String -> keys.getJSONArray(k).let { a -> (0 until a.length()).map { i: Int -> a.getString(i) } } }
+        assertEquals(want, LinkParser.LINK_KEYS.mapValues { e: Map.Entry<String, Set<String>> -> e.value.sorted() })
+        val harmless = fx.getJSONArray("harmless")
+        assertEquals((0 until harmless.length()).map { i: Int -> harmless.getString(i) }, LinkParser.HARMLESS_LINK_KEYS.sorted())
+        // the desktop's own cases (tests/parser.test.js)
+        assertEquals(listOf("foo", "zz"), LinkParser.unreadLinkKeys("vless://u@a.example.com:443?security=tls&foo=1&packetEncoding=xudp&remarks=x&zz=2"))
+        assertEquals(listOf("fastopen"), LinkParser.unreadLinkKeys("hy2://pw@h.example.com:443/?sni=s&obfs=salamander&obfs-password=x&fastopen=1"))
+        assertEquals(emptyList<String>(), LinkParser.unreadLinkKeys("trojan://pw@a.example.com:443"))
+        assertEquals(emptyList<String>(), LinkParser.unreadLinkKeys("ss://abc@a.example.com:443?plugin=x&foo=1"))
+        assertEquals(emptyList<String>(), LinkParser.unreadLinkKeys("vless://u@a.example.com:443?security=tls&sni=a.example.com&pcn=b.example.net#x?bogus=1"))
+        val (parsed, _) = LinkParser.parseMany("trojan://pw@a.example.com:443?bogus=1\nvless://u@b.example.com:443?bogus=2&other=1")
+        assertEquals(mapOf("bogus" to 2, "other" to 1), LinkParser.unreadOf(parsed))
+        assertEquals("bogus ×2, other ×1", LinkParser.unreadText(LinkParser.unreadOf(parsed)))
+        assertEquals("", LinkParser.unreadText(emptyMap()))
+    }
 }
