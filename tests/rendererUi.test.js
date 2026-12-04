@@ -92,7 +92,7 @@ test('toast writes the message into #toast and shows it', () => {
  * The modules converted to ui.js's helpers (one per commit, plan 03 U13): no
  * byte formatter of their own (theirs stopped at TB), the shared one instead.
  */
-const CONVERTED = ['connections.js', 'multiWan.js'];
+const CONVERTED = ['connections.js', 'multiWan.js', 'siteUsage.js'];
 test('the converted modules take their helpers from window.IRNF_UI and keep no byte formatter of their own', () => {
   for (const name of CONVERTED) {
     const src = rendererSource.file(name);
