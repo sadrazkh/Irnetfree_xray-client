@@ -1,8 +1,5 @@
 package com.irnetfree.vpn.vpn
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -31,6 +28,8 @@ import com.irnetfree.vpn.core.tf
 import com.irnetfree.vpn.net.Diagnostics
 import com.irnetfree.vpn.core.Store
 import com.irnetfree.vpn.ui.MainActivity
+import com.irnetfree.vpn.vpn.VpnNotifications.ensureChannel
+import com.irnetfree.vpn.vpn.VpnNotifications.notifyError
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -225,7 +224,7 @@ class XrayVpnService : VpnService() {
      */
     @Volatile private var rebuilding: Rebuild? = null
     /** What the notification says now: a CONNECT that was overtaken before it arrived posts this again, not its own server. */
-    @Volatile private var shown = Shown("IRNetFree", false, null)
+    @Volatile internal var shown = Shown("IRNetFree", false, null)
 
     /**
      * [gen]: the connect this session came from — a newer one, or a disconnect, overtakes it. [startId]: its start command.
@@ -262,7 +261,7 @@ class XrayVpnService : VpnService() {
         var spent = false
     }
 
-    private class Shown(val text: String, val connected: Boolean, val action: String?)
+    internal class Shown(val text: String, val connected: Boolean, val action: String?)
 
     /** A connect move: its generation, and the selection (Store.selection) it connects (the companion's [asked]). */
     private class Asked(val gen: Long, val selection: String)
@@ -2017,62 +2016,21 @@ class XrayVpnService : VpnService() {
         super.onDestroy()
     }
 
-    /* ----------------------------- notification ----------------------------- */
-    /**
-     * [action]: a button on it that sends ACTION_DISCONNECT (a crash loop's wait
-     * offers "Stop", a connect in progress "Cancel", a live tunnel "Disconnect").
-     */
-    private fun goForeground(label: String, action: String? = null, connected: Boolean = false) {
-        shown = Shown(label, connected, action)
-        runCatching { startForeground(NOTIF_ID, buildNotification(label, connected, action)) }
-            .onFailure { VpnState.addLog("startForeground failed: ${it.message}") }
-    }
-
-    private fun cancelErrorNotification() {
-        runCatching { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ERR_ID) }
-    }
-
     /** The notification's tap (the app) and its button (ACTION_DISCONNECT): made once, not on every post (plan 04 R18). */
-    private val openApp: PendingIntent by lazy {
+    internal val openApp: PendingIntent by lazy {
         PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
-    private val disconnectIntent: PendingIntent by lazy {
+    internal val disconnectIntent: PendingIntent by lazy {
         PendingIntent.getService(this, 1, Intent(this, XrayVpnService::class.java).setAction(ACTION_DISCONNECT),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun buildNotification(text: String, connected: Boolean, action: String? = if (connected) "Disconnect" else null): Notification {
-        ensureChannel(this)
-        val open = openApp
-        val disconnect = disconnectIntent
-        val b = Notification.Builder(this, CHANNEL)
-            .setContentTitle("IRNetFree" + if (connected) " • " + t("state.connected") else "")
-            .setContentText(text)
-            .setSmallIcon(com.irnetfree.vpn.R.drawable.ic_stat_vpn)
-            .setOngoing(true)
-            .setContentIntent(open)
-        if (action != null) {
-            val icon = android.graphics.drawable.Icon.createWithResource(this, com.irnetfree.vpn.R.drawable.ic_stat_vpn)
-            // the action is kept by its English name (shown.action); the button says it in the app's language
-            val word = when (action) { "Disconnect" -> t("notif.disconnect"); "Cancel" -> t("notif.cancel"); "Stop" -> t("notif.stop"); else -> action }
-            b.addAction(Notification.Action.Builder(icon, word, disconnect).build())
-        }
-        return b.build()
-    }
-    private fun updateNotification(text: String, connected: Boolean) {
-        val action = if (connected) "Disconnect" else null
-        shown = Shown(text, connected, action)
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification(text, connected, action))
-    }
     private fun stopForegroundCompat() {
         stopForeground(STOP_FOREGROUND_REMOVE)   // API 24; minSdk is 26
     }
 
     companion object {
         private const val TAG = "XrayVpnService"
-        private const val CHANNEL = "vpn"
-        private const val NOTIF_ID = 1
-        private const val NOTIF_ERR_ID = 2
         private const val TUN_ADDR4 = "172.19.0.1"
         private const val TUN_ADDR6 = "fdfe:dcba:9876::1"
         /** The tunnel peer the OS is told to resolve at under managed DNS: inside the TUN's route, not the device's own address. */
@@ -2104,42 +2062,6 @@ class XrayVpnService : VpnService() {
         private const val KEY_ENGINE_AT = "engineRestartAt"
         /** When the process restarted itself to connect again (EngineReset.reconnectsNoted): the ceiling on doing so. */
         private const val KEY_ENGINE_RESTARTS = "engineReconnects"
-
-        /** The channel's name as last made (the app's language then); null: not made in this process yet. */
-        @Volatile private var channelNamed: String? = null
-
-        /**
-         * The notification channel, made once per process and again only when
-         * the app's language changed its name (plan 04 R18): every post used
-         * to make it anew. Making an existing channel again only renames it.
-         */
-        private fun ensureChannel(ctx: Context) {
-            val name = t("notif.channel")
-            if (name == channelNamed) return
-            runCatching {
-                (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                    .createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW))
-                channelNamed = name
-            }
-        }
-
-        /** A failure nobody may be watching the app for (always-on at boot, a core that died, a restart that stays off): it stays in the shade. */
-        private fun notifyError(ctx: Context, msg: String) {
-            runCatching {
-                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                ensureChannel(ctx)
-                val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                nm.notify(NOTIF_ERR_ID, Notification.Builder(ctx, CHANNEL)
-                    .setContentTitle("IRNetFree • " + t("state.notConnected"))
-                    .setContentText(msg)
-                    .setStyle(Notification.BigTextStyle().bigText(msg))
-                    .setSmallIcon(com.irnetfree.vpn.R.drawable.ic_stat_vpn)
-                    .setContentIntent(open)
-                    .setAutoCancel(true)
-                    .build())
-            }
-        }
 
         /**
          * A group's member that stays dead: out of the running config, tested by
