@@ -253,6 +253,22 @@ Status values follow the rules: **Verified in code** means the current code does
 - **Do not change without reconsidering:** The code may never go down. Any other rule has to start above the highest code already on phones (1047003 and rising with each release), not above 155.
 - **Status:** Verified in code (`tests/releaseWorkflow.test.js`: the rule's text, and the checker run over a stand-in for aapt2). [A] That Gradle makes the number as written: Gradle runs only in CI. That v1.47.3 installs over an app from the old repository is owed.
 
+## D-039: A server test uploads 200 KB, and only after a round trip that answered  (2026-12-04)
+- **Context:** every Android server test uploaded 800 KB (`Diagnostics.uploadTest`): "test all" over 50 servers sent about 40 MB of mobile data, and a server the round trip could not reach got the upload anyway, whose failure showed as × beside the real one (plan 04 R17).
+- **Decision:** the owner's answer to OQ-24, both: the upload is 200 KB (`Diagnostics.UPLOAD_BYTES`), and the upload leg is skipped when the download leg failed (`Diagnostics.uploadAfter`). The result then says the upload was not run (`TestState.upNotRun`, the UP tile's "not run"), never 0 or a failure.
+- **Alternatives considered:** only the smaller size; only the skip (OQ-24 offered either).
+- **Consequences / limitations:** a 200 KB upload is a coarser figure on a fast link than 800 KB was [A]. An upload that runs and fails is still ×.
+- **Do not change without reconsidering:** an upload that was not run is never shown as a number or a failure.
+- **Status:** Verified in code and in tests (`net/DiagnosticsTest`, passed in CI run 47310790151). Not run on a phone.
+
+## D-038: Each subscription's auto-update switch is real; the interval stays 60 minutes  (2026-12-04)
+- **Context:** Android stored `Subscription.autoUpdate` and read it nowhere, and `AppSettings.autoUpdateInterval` had no control (plan 04 C12, OQ-23). The desktop's timer refreshes only subscriptions whose `autoUpdate` is on (`subscription.js` `startAuto`), and each card has its switch.
+- **Decision:** the owner's answer to OQ-23: as on the desktop. `SubRefresh.due` refreshes a subscription only when its switch is on; each subscription card has the switch (`SubRefresh.setAutoUpdate`). The interval stays `AppSettings.autoUpdateInterval` (60 minutes) with no new control. Android keeps its wait after a failed refresh (`lastTried`). A record without the field is on (`Subscription.fromJson`, and what the desktop's `add()` writes).
+- **Alternatives considered:** drop the field (rejected by the owner); add an interval control (not wanted).
+- **Consequences / limitations:** the refresh buttons fetch a subscription whose switch is off. The desktop's `startAuto` filter treats a record without the field as off; the desktop half, plan 06 I9, is phase 7's.
+- **Do not change without reconsidering:** a subscription whose switch is off is never fetched by auto-update.
+- **Status:** Verified in code and in tests (`SubRefreshTest …_C12`, passed in CI run 47310790151). Not run on a phone.
+
 ## D-037: A Reconnect is a hard reconnect that never leaks  (2026-12-03)
 - **Context:** the owner reported that when the network or the app gets into a bad state, Reconnect does not fix it, and the Disconnect + Connect that does leaks; Android users reported frequent drops. A read-only investigation found the state a Reconnect left broken (stale server addresses, a recovery lock without a timeout, a network watcher blind to some changes), no stall rebuild on the desktop, traffic direct during every rebuild with the kill switch off, and an Android stall watch that rebuilt some routing plans in a loop.
 - **Decision:** (the owner's D1 to D6) one hard reconnect per platform, for Reconnect by hand and every automatic recovery: block (even with the kill switch off) → tear down what can hold a broken state → the existing connect, unchanged → verify that traffic passes → lift. On Windows the block is scoped to the tunnel's own bypass list, DoH and loopback (the blanket block where that cannot be used); on a router a transient nft table; on Android the TUN held. A failure keeps the block until the user chooses Retry or Unblock (Android: Stop). One rebuild policy shared by the desktop and the service (`src/main/host/rebuildPolicy.js`), the router's limits.
