@@ -68,6 +68,9 @@ android {
 
     buildTypes {
         release {
+            // R8 stays off until a release APK built with it has run on a device:
+            // libv2ray is called by reflection (KI-037) and hev.htproxy has no keep
+            // rule yet (plan 07 B16c (b), owed: KI-022).
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // signed with the real key when secrets are present, else the debug key
@@ -123,7 +126,10 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    // icons-core only: the 16 icons the app draws that it lacks are copied into
+    // ui/ExtendedIcons.kt. With R8 off (KI-022), icons-extended put its whole
+    // icon set into every APK for those 16 (plan 07 of the 2026-12-03 audit, B16c).
+    implementation("androidx.compose.material:material-icons-core")
     // StateFlow used by VpnState — make sure coroutines is on the compile classpath.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // QR code scanning (camera) — self-contained scanner activity + permission.
