@@ -13,7 +13,8 @@ import java.util.IdentityHashMap
  * never touched, a deep copy comes back.
  *
  * The address goes where the protocol keeps it: `vnext[0]` (vless, vmess),
- * `servers[0]` (trojan, shadowsocks), the flat `settings.address/port`
+ * `servers[0]` (trojan, shadowsocks, and TUIC / AnyTLS in their Xray-shaped
+ * record), the flat `settings.address/port`
  * (hysteria, MASQUE, and any flat shape a JSON config uses), a WireGuard
  * peer's `endpoint`. The names the server hides behind — TLS SNI, the
  * WebSocket / HTTPUpgrade / XHTTP / h2 Host, the gRPC authority — stay on the
@@ -28,7 +29,7 @@ import java.util.IdentityHashMap
 object AddressSwap {
     /** What a JSON server's helper is when it dials as a proxy of its own (the desktop's list, written out). */
     private val PROXY_PROTOCOLS = setOf("vless", "vmess", "trojan", "shadowsocks", "socks", "http", "wireguard", "hysteria", "masque")
-    val SUPPORTED_PROTOCOLS: List<String> = listOf("vless", "vmess", "trojan", "shadowsocks", "hysteria2", "masque", "wireguard")
+    val SUPPORTED_PROTOCOLS: List<String> = listOf("vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "masque", "wireguard")
 
     /** Why a server cannot take another address: [code] unsupported | json-chain | invalid. */
     class SwapError(val code: String, message: String) : IllegalArgumentException(message)
@@ -82,7 +83,8 @@ object AddressSwap {
         val flat: JSONObject? = if (st.opt("address") is String && st.optString("address").trim().isNotEmpty()) st else null
         return when (proto) {
             "vless", "vmess" -> st.optJSONArray("vnext")?.optJSONObject(0) ?: flat
-            "trojan", "shadowsocks" -> st.optJSONArray("servers")?.optJSONObject(0) ?: flat
+            // TUIC / AnyTLS: sing-box's, in the record's Xray shape (LinkParser) — servers[0] as Trojan's (addressSwap.js, plan 06 I12)
+            "trojan", "shadowsocks", "tuic", "anytls" -> st.optJSONArray("servers")?.optJSONObject(0) ?: flat
             "hysteria2", "masque" -> flat
             else -> null
         }

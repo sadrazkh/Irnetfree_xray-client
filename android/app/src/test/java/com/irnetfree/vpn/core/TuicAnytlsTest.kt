@@ -96,6 +96,21 @@ class TuicAnytlsTest {
         assertEquals("anytls://pw@b.example.com:443?sni=b.example.com&fp=chrome#b.example.com", LinkParser.buildShareLink(LinkParser.parseLink("anytls://pw@b.example.com:443")))
     }
 
+    @Test fun anotherAddress_goesInServers0_theSniStaysOnTheName() {
+        // tests/tuicAnytls.test.js (addressSwap.js SUPPORTED), plan 06 I12
+        val a = LinkParser.parseLink(anyLink)
+        val swapped = AddressSwap.withTarget(a, "203.0.113.7", 2053)
+        assertEquals(listOf<Any>("203.0.113.7", 2053, "203.0.113.7", 2053),
+            listOf<Any>(swapped.address, swapped.port, server0(swapped.outbound).getString("address"), server0(swapped.outbound).getInt("port")))
+        assertEquals("the SNI stays on the name", "front.example", tls(swapped.outbound).getString("serverName"))
+        assertEquals("the stored record is not touched", "a.example.com", server0(a.outbound).getString("address"))
+        val bare = AddressSwap.withTarget(LinkParser.parseLink("tuic://$uuid:p@t.example.com:443"), "203.0.113.8", null)
+        assertEquals("203.0.113.8", server0(bare.outbound).getString("address"))
+        assertEquals(443, server0(bare.outbound).getInt("port"))
+        assertEquals("t.example.com", tls(bare.outbound).getString("serverName"))
+        assertEquals(AddressSwap.Dial("q.example.com", 8443), AddressSwap.dialOf(LinkParser.parseLink(tuicLink)))
+    }
+
     /* ------------------------------ sing-box ------------------------------ */
 
     @Test fun singBoxsOwnOutbounds() {
