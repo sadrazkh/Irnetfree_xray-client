@@ -67,6 +67,8 @@ Probes that create TUN adapters or touch routes must not run on a machine whose 
 
 What each desktop package carries is read by `node scripts/check-desktop-package.js dist <win|mac|linux>` [V: `tests/desktopPackage.test.js`]: every file of `src/` and `assets/` (no `src/server/` on Windows and macOS), `resources/bin` with the two TUN binaries and their licences on Windows only (the pinned bytes), no `bin/` on macOS and Linux, English and Persian locale packs; sizes as notices.
 
+A `files` list under `win`, `mac` or `linux` can only add to the top-level `build.files`: electron-builder 24 copies the two as separate file sets, and a platform list of exclusions alone ships the whole checkout [V: app-builder-lib 24.13.3 `out/util/config.js`, `out/fileMatcher.js`; Desktop packages run 47305283881]. Put an exclusion in the top-level list and add back per platform, as `linux.files` does for `src/server`. On macOS `electronLanguages` trims the app's own `Resources` only; `scripts/build-mac-native.js` (afterPack) trims Chromium's packs in the Electron framework before signing.
+
 ## Environment variables
 
 | Variable | Used by | Effect |
