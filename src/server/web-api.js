@@ -88,6 +88,7 @@
     refreshAllSubs: () => invoke('subs:refreshAll'),
     removeSub: (id) => invoke('subs:remove', id),
     setSubAutoUpdate: (id, enabled) => invoke('subs:autoUpdate', { id, enabled }),
+    setSubUserAgent: (id, agent) => invoke('subs:userAgent', { id, agent }),
 
     // connection
     connect: (id) => invoke('connect', id),

@@ -24,6 +24,7 @@
  * Returns the functions under the names the hosts always called them by.
  */
 const { migrateStoredServer } = require('../parser');
+const { migrateStoredSub } = require('../subscription');
 const { migrateSettings } = require('../settingsMigrate');
 const { migrateProfiles, mirrorToSettings, isAdvancedSelection, profileIdOf } = require('../routingProfiles');
 const { collectProcessIps, pruneProcCache } = require('../procRouter');
@@ -86,6 +87,20 @@ function createStoreView(ctx) {
     // do, so this is false on every launch after the first.
     if (!migrated.some((s, i) => s !== servers[i])) return;
     store.set('servers', migrated);
+  }
+
+  /**
+   * The stored subscriptions given what they ran with where a key is missing
+   * (subscription.js migrateStoredSub: auto-update as it was read, the
+   * XrayClient User-Agent the desktop always sent). Writes only when one changed,
+   * so every launch after the first costs a pass over the list and no write.
+   */
+  function migrateSubscriptions() {
+    const subs = store.get('subscriptions', []);
+    if (!Array.isArray(subs) || !subs.length) return;
+    const migrated = subs.map(migrateStoredSub);
+    if (!migrated.some((s, i) => s !== subs[i])) return;
+    store.set('subscriptions', migrated);
   }
 
   /**
@@ -254,7 +269,7 @@ function createStoreView(ctx) {
 
   return {
     getSettings, getPool, getGroups, getChains, getRoutingProfiles, setRoutingProfiles,
-    migrateServers, migrateSettingsStore, migrateModulesStore, installModulesInUse, modulesData,
+    migrateServers, migrateSubscriptions, migrateSettingsStore, migrateModulesStore, installModulesInUse, modulesData,
     setSelection, activeProcNames, procRules, loadProcCache, saveProcCache, effectiveSettings
   };
 }

@@ -240,6 +240,9 @@ data class PoolEntry(
  * attempt of any outcome, so a failing one waits out the auto-update interval
  * like a good one instead of being fetched again on every visit (SubRefresh.due);
  * `lastError` is what that attempt said when it failed ("" = it did not).
+ * `userAgent`: which of Subscriptions.USER_AGENTS it is fetched with (plan 06
+ * I1, the owner's OQ-27); a record from before has none and is v2rayNG, what
+ * this app always sent.
  */
 data class Subscription(
     val id: String,
@@ -250,20 +253,23 @@ data class Subscription(
     val autoUpdate: Boolean = true,
     val upload: Long = 0, val download: Long = 0, val total: Long = 0, val expire: Long = 0,
     val lastTried: Long = 0,
-    val lastError: String = ""
+    val lastError: String = "",
+    val userAgent: String = Subscriptions.DEFAULT_USER_AGENT
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("url", url)
         put("serverCount", serverCount); put("lastUpdated", lastUpdated); put("autoUpdate", autoUpdate)
         put("upload", upload); put("download", download); put("total", total); put("expire", expire)
         put("lastTried", lastTried); if (lastError.isNotEmpty()) put("lastError", lastError)
+        put("userAgent", userAgent)
     }
     companion object {
         fun fromJson(o: JSONObject) = Subscription(
             o.optString("id"), o.optString("name", "Sub"), o.optString("url"),
             o.optInt("serverCount"), o.optLong("lastUpdated"), o.optBoolean("autoUpdate", true),
             o.optLong("upload"), o.optLong("download"), o.optLong("total"), o.optLong("expire"),
-            o.optLong("lastTried"), o.optString("lastError"))
+            o.optLong("lastTried"), o.optString("lastError"),
+            o.optString("userAgent", Subscriptions.DEFAULT_USER_AGENT).ifEmpty { Subscriptions.DEFAULT_USER_AGENT })
     }
 }
 

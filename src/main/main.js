@@ -28,7 +28,7 @@ const { tcpPing, httpThroughProxy, uploadThroughProxy, ipInfo, pLimit } = requir
 const { createRouteWatch, deadRouteNotice } = require('./routeWatch');
 const { pathReadsHello, wouldCut } = require('./helloCut');
 const { Store } = require('./store');
-const { SubscriptionManager, serverIdentity } = require('./subscription');
+const { SubscriptionManager, serverIdentity, migrateStoredSub } = require('./subscription');
 const { PROTOCOL, parseDeepLink, linkFromArgv } = require('./deepLink');
 const { TunManager, isOwnTunInterface, TUN_GW } = require('./tunManager');
 const { TunSingbox, TUN_ADDR4, singboxVersionOf } = require('./tunSingbox');
@@ -230,7 +230,7 @@ const { DEFAULT_SETTINGS } = require('./host/defaultSettings');
 // store is read at each call: it is opened at app ready, after these exist.
 const {
   getSettings, getPool, getGroups, getChains, getRoutingProfiles, setRoutingProfiles,
-  migrateServers, migrateSettingsStore, migrateModulesStore, installModulesInUse, modulesData,
+  migrateServers, migrateSubscriptions, migrateSettingsStore, migrateModulesStore, installModulesInUse, modulesData,
   setSelection, activeProcNames, procRules, loadProcCache, saveProcCache, effectiveSettings
 } = createStoreView({ store: () => store, defaults: DEFAULT_SETTINGS, send, pendingKeys });
 
@@ -3225,6 +3225,10 @@ function registerIpc() {
     subs.setAutoUpdate(id, enabled);
     return subs.list();
   });
+  ipcMain.handle('subs:userAgent', (e, { id, agent }) => {
+    subs.setUserAgent(id, agent);
+    return subs.list();
+  });
 
   // a drop's pending retry would rebuild the connection a connect by hand makes (endPendingRecovery)
   ipcMain.handle('connect', (e, id) => { bootCancelled = true; drops.reset(); endPendingRecovery(); return doConnect(id); });
@@ -3779,7 +3783,7 @@ function registerIpc() {
         lanUsers: store.get('lanUsers', undefined)
       });
     } catch (err) { return { ok: false, error: err.message }; }
-    store.assign({ servers: r.next.servers.map(migrateStoredServer), subscriptions: r.next.subscriptions, chains: r.next.chains, pool: r.next.pool, routingProfiles: r.next.routingProfiles, groups: r.next.groups, settings: r.next.settings });
+    store.assign({ servers: r.next.servers.map(migrateStoredServer), subscriptions: r.next.subscriptions.map(migrateStoredSub), chains: r.next.chains, pool: r.next.pool, routingProfiles: r.next.routingProfiles, groups: r.next.groups, settings: r.next.settings });
     if (r.next.lanUsers) store.set('lanUsers', r.next.lanUsers);   // users and devices, when the backup had them (backup.js)
     installModulesInUse();   // what the backup brought in shows (modules.js)
     if (usage) { usage.totals = r.next.usage; usage.dirty = true; usageStore.set('totals', usage.totals); usage.markSaved(); }
@@ -3939,6 +3943,7 @@ app.whenReady().then(() => {
   });
 
   migrateServers();
+  migrateSubscriptions();   // auto-update and the User-Agent as each subscription ran (plan 06 I1, I9)
   migrateSettingsStore();
   getRoutingProfiles();   // today's advanced routing becomes profile rp-default, once
   migrateModulesStore();   // the extensions an older store uses are installed, once

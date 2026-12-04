@@ -1452,11 +1452,14 @@ private object AppWork {
     }
 
     private suspend fun refreshNow(ctx: Context, store: Store, subId: String, announce: Boolean) {
-        val url = store.subs.firstOrNull { it.id == subId }?.url ?: return   // deleted while it waited
+        val rec = store.subs.firstOrNull { it.id == subId } ?: return   // deleted while it waited
+        val url = rec.url
+        // the User-Agent its card chose (plan 06 I1): panels answer by it
+        val agent = Subscriptions.userAgentOf(rec.userAgent)
         subsNote.value = t("subs.fetching") to false
         var error = ""
         val fetched = try {
-            coreLock.withLock { withContext(Dispatchers.IO) { SubFetch.fetch(ctx, store, url) { s -> VpnState.addLog(s) } } }
+            coreLock.withLock { withContext(Dispatchers.IO) { SubFetch.fetch(ctx, store, url, agent) { s -> VpnState.addLog(s) } } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1489,8 +1492,8 @@ private object AppWork {
             // the merge started from the old record, and a refresh must not lose an edit.
             // Merged again from what is there now, here; rare, and it costs what every refresh used to.
             if (!sameRecords(store.servers, seen, sub.id)) applied = SubRefresh.applyFetch(store.servers.toList(), sub, r.servers, r.usage, r.errors, now)
-            // ...and its switch as it is now: flipped while this merged, it stays flipped (C12)
-            store.subs[at] = applied.sub.copy(autoUpdate = store.subs[at].autoUpdate)
+            // ...and its switch and its User-Agent as they are now: changed while this merged, they stay changed (C12, I1)
+            store.subs[at] = applied.sub.copy(autoUpdate = store.subs[at].autoUpdate, userAgent = store.subs[at].userAgent)
             val m = applied.merged
             if (applied.servers == null || m == null) {
                 note = tf("subs.keptServers", "name" to sub.name, "error" to applied.sub.lastError, "n" to sub.serverCount)
@@ -3794,6 +3797,10 @@ private fun SubsScreen(store: Store) {
                                 val daysLeft = (sub.expire * 1000L - System.currentTimeMillis()) / 86_400_000L
                                 Text(if (daysLeft >= 0) tf("subs.daysLeft", "n" to daysLeft) else t("subs.expired"), color = if (daysLeft < 0) BAD else if (daysLeft <= 3) AMBER else MUTED, fontSize = 11.sp)
                             }
+                            // which User-Agent it is fetched with (plan 06 I1, the owner's OQ-27): from the next refresh
+                            SubAgentPick(sub) { id: String ->
+                                if (SubRefresh.setUserAgent(store.subs, sub.id, id)) { store.saveSubs(); AppWork.touch(); AppWork.snack(t("subs.agentSaved")) }
+                            }
                         }
                         // This subscription's own auto update (subscription.js setAutoUpdate; plan 04 C12):
                         // off, opening this screen never fetches it — the button beside it still does
@@ -3836,6 +3843,27 @@ private fun SubsScreen(store: Store) {
         )
     }
 }
+
+/**
+ * A subscription's User-Agent (Subscriptions.USER_AGENTS; plan 06 I1): one line
+ * on its card that opens a menu of the two. An id this version does not know
+ * shows as the default it is fetched with.
+ */
+@Composable private fun SubAgentPick(sub: Subscription, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val current = if (Subscriptions.USER_AGENTS.containsKey(sub.userAgent)) sub.userAgent else Subscriptions.DEFAULT_USER_AGENT
+    Box {
+        Text(tf("subs.agent", "agent" to subAgentWord(current)), color = MUTED, fontSize = 11.sp, fontFamily = MONO,
+            modifier = Modifier.clickable { open = true }.padding(vertical = 4.dp))
+        DropdownMenu(open, { open = false }) {
+            Subscriptions.USER_AGENTS.keys.forEach { id: String ->
+                DropdownMenuItem(text = { Text(subAgentWord(id)) }, onClick = { open = false; if (id != current) onPick(id) })
+            }
+        }
+    }
+}
+
+private fun subAgentWord(id: String): String = if (id == "xrayclient") t("subs.agentXray") else t("subs.agentV2rayng")
 
 /* ================================ POOL ================================ */
 /** Change one pool entry where it is NOW: a row's index goes stale once the list has shrunk. Gone already: nothing. */

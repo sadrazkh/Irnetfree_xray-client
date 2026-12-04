@@ -47,14 +47,16 @@ object SubFetch {
     /** What was used, for the log. */
     data class Outcome(val result: Subscriptions.Result, val via: String)
 
-    fun fetch(ctx: Context, store: Store, url: String, log: (String) -> Unit = {}): Outcome {
+    /** [userAgent]: the header to send, the subscription's own (Subscriptions.userAgentOf; plan 06 I1). */
+    fun fetch(ctx: Context, store: Store, url: String, userAgent: String = Subscriptions.userAgentOf(Subscriptions.DEFAULT_USER_AGENT),
+              log: (String) -> Unit = {}): Outcome {
         // 1. The tunnel, if it is up: its inbound is already listening. It asks
         //    for the session's credentials, which java.net's SOCKS client gets
         //    from LocalProxyAuth — for that port, the one the tunnel really
         //    runs on even if Settings has changed since.
         if (VpnState.state.value == ConnState.CONNECTED) {
             val port = LocalProxyAuth.activePort ?: store.settings.socksPort
-            return tagged("the tunnel") { Outcome(Subscriptions.fetch(url, port), "the tunnel") }
+            return tagged("the tunnel") { Outcome(Subscriptions.fetch(url, port, userAgent = userAgent), "the tunnel") }
         }
 
         // 2. A throwaway core on a free port. Not being connected is the normal
@@ -73,7 +75,7 @@ object SubFetch {
             } else {
                 val via = "a temporary core (${server.name})"
                 try {
-                    return tagged(via) { Outcome(Subscriptions.fetch(url, handle.port), via) }
+                    return tagged(via) { Outcome(Subscriptions.fetch(url, handle.port, userAgent = userAgent), via) }
                 } finally {
                     XrayTester.stop(handle)
                 }
@@ -82,7 +84,7 @@ object SubFetch {
 
         // 3. Nothing to borrow, or nothing that would start.
         val why = if (server == null) "your normal network (no config to borrow)" else "your normal network (the ${server.name} core would not start)"
-        return tagged(why) { Outcome(Subscriptions.fetch(url, null), why) }
+        return tagged(why) { Outcome(Subscriptions.fetch(url, null, userAgent = userAgent), why) }
     }
 
     /** Whatever went wrong, the message says which of the three paths it was on. */

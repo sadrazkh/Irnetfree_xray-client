@@ -1,0 +1,25 @@
+{
+  "about": "How both clients fetch and auto-update a subscription (plan 06 F6, I1, I9; the owner's OQ-27 and OQ-23, D-044 and D-038). The desktop's subscription.js (USER_AGENTS, DEFAULT_USER_AGENT, migrateStoredSub, autoUpdateDue) and Android's Subscriptions.USER_AGENTS / SubRefresh.due are held to this file by tests/subscriptionPolicy.test.js and SubscriptionsTest / SubRefreshTest.",
+  "userAgents": {
+    "v2rayng": "v2rayNG/1.9.5",
+    "xrayclient": "XrayClient/1.0 (subscription)"
+  },
+  "defaultUserAgent": "v2rayng",
+  "_defaultUserAgent": "A new subscription, and a stored one without the key, is fetched as v2rayNG: common panels answer it with the base64 links and the Subscription-Userinfo header [Assumption]. The desktop's records from before the key are given xrayclient once (migrateStoredSub), what it always sent.",
+  "unknownUserAgent": {
+    "_about": "An id this version does not know (written by a newer one) is fetched with the default.",
+    "id": "some-future-agent",
+    "header": "v2rayNG/1.9.5"
+  },
+  "autoUpdateMissing": true,
+  "_autoUpdateMissing": "A record without autoUpdate is auto-updated (Android since it began; the desktop's old records were given their value explicitly).",
+  "due": [
+    { "why": "never fetched, switch on", "sub": { "autoUpdate": true, "lastUpdated": 0, "lastTried": 0 }, "now": 3600000, "maxAgeMs": 3600000, "due": true },
+    { "why": "switch missing counts as on", "sub": { "lastUpdated": 0, "lastTried": 0 }, "now": 3600000, "maxAgeMs": 3600000, "due": true },
+    { "why": "switch off", "sub": { "autoUpdate": false, "lastUpdated": 0, "lastTried": 0 }, "now": 3600000, "maxAgeMs": 3600000, "due": false },
+    { "why": "updated half an interval ago", "sub": { "autoUpdate": true, "lastUpdated": 1800000, "lastTried": 1800000 }, "now": 3600000, "maxAgeMs": 3600000, "due": false },
+    { "why": "updated exactly an interval ago", "sub": { "autoUpdate": true, "lastUpdated": 1000, "lastTried": 1000 }, "now": 3601000, "maxAgeMs": 3600000, "due": true },
+    { "why": "an old success, but a failed attempt a minute ago: it waits (the back-off)", "sub": { "autoUpdate": true, "lastUpdated": 1000, "lastTried": 7140000 }, "now": 7200000, "maxAgeMs": 3600000, "due": false },
+    { "why": "a failed attempt an interval ago: due again", "sub": { "autoUpdate": true, "lastUpdated": 1000, "lastTried": 3600000 }, "now": 7200000, "maxAgeMs": 3600000, "due": true }
+  ]
+}

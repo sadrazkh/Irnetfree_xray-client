@@ -1508,6 +1508,8 @@ function renderSubs() {
   for (const sub of state.subscriptions) {
     const card = document.createElement('div');
     card.className = 'sub-card';
+    // built from a fixed list, the stored id only compared (subAgentOptions)
+    const agentOptions = subAgentOptions(sub.userAgent);
     card.innerHTML = `
       <div class="sub-ico">🔗</div>
       <div class="sub-info">
@@ -1515,10 +1517,13 @@ function renderSubs() {
         <div class="sub-url">${escapeHtml(sub.url)}</div>
         <div class="sub-meta">${escapeHtml(sub.serverCount || 0)} ${escapeHtml(t('sub.servers'))} • ${escapeHtml(t('sub.lastUpdate'))}: ${escapeHtml(timeAgo(sub.lastUpdated))}</div>
         ${subUsageHtml(sub)}
+        <div class="sub-meta">${escapeHtml(t('sub.ua'))}
+          <select class="select sub-ua" title="${escapeHtml(t('sub.uaTitle'))}" aria-label="${escapeHtml(t('sub.uaTitle'))}">${agentOptions}</select>
+        </div>
       </div>
       <div class="sub-actions">
         <label class="switch" data-i18n-title="autoupdate.title" title="${escapeHtml(t('autoupdate.title'))}">
-          <input type="checkbox" class="sub-auto" ${sub.autoUpdate ? 'checked' : ''} /><span class="slider"></span>
+          <input type="checkbox" class="sub-auto" ${sub.autoUpdate !== false ? 'checked' : ''} /><span class="slider"></span>
         </label>
         <button class="icon-btn sub-refresh" title="${escapeHtml(t('srv.subRefresh'))}">⟳</button>
         <button class="icon-btn del-srv sub-del" title="${escapeHtml(t('sub.delete'))}">🗑</button>
@@ -1527,8 +1532,26 @@ function renderSubs() {
     card.querySelector('.sub-refresh').onclick = () => refreshSub(sub.id);
     card.querySelector('.sub-del').onclick = () => removeSub(sub.id);
     card.querySelector('.sub-auto').onchange = (e) => window.api.setSubAutoUpdate(sub.id, e.target.checked);
+    card.querySelector('.sub-ua').onchange = async (e) => {
+      try {
+        state.subscriptions = await window.api.setSubUserAgent(sub.id, e.target.value);
+        toast(t('sub.uaSaved'), 'ok');
+      } catch (err) { toast(t('t.failed') + ': ' + err.message, 'err'); renderSubs(); }
+    };
     list.appendChild(card);
   }
+}
+
+/**
+ * The User-Agents a subscription can be fetched with (subscription.js
+ * USER_AGENTS, plan 06 I1): v2rayNG, the default, which common panels answer
+ * with links; XrayClient, which some panels answer with full Xray configs. A
+ * record without one is fetched as v2rayNG.
+ */
+const SUB_AGENTS = [['v2rayng', 'v2rayNG'], ['xrayclient', 'XrayClient (JSON)']];
+function subAgentOptions(current) {
+  const at = SUB_AGENTS.some(([v]) => v === current) ? current : 'v2rayng';
+  return SUB_AGENTS.map(([v, label]) => `<option value="${v}"${v === at ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('');
 }
 
 $('#btnSubAddOpen').onclick = () => { $('#subAddBox').hidden = !$('#subAddBox').hidden; };

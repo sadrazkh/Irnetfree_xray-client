@@ -39,12 +39,32 @@ import javax.net.ssl.SSLHandshakeException
  *
  * TLS stays permissive (MODERN + COMPATIBLE + CLEARTEXT) because many panels
  * are old. A v2rayNG-style User-Agent makes them return the base64 config list
- * AND the Subscription-Userinfo usage header.
+ * AND the Subscription-Userinfo usage header; each subscription can choose
+ * another ([USER_AGENTS]).
  */
 object Subscriptions {
 
     data class Usage(val upload: Long, val download: Long, val total: Long, val expire: Long)
     data class Result(val servers: List<ServerConfig>, val usage: Usage?, val errors: List<String>)
+
+    /**
+     * The User-Agents a subscription can be fetched with, by id (plan 06 I1,
+     * the owner's OQ-27; the desktop's subscription.js USER_AGENTS, both held
+     * to tests/fixtures/subscription/http-policy.json). A panel picks its
+     * answer by it: to v2rayNG common panels send the links and the usage
+     * header [Assumption: not tried against each panel]; to XrayClient — the
+     * desktop's agent until now — some send full Xray JSON configs.
+     */
+    val USER_AGENTS: Map<String, String> = linkedMapOf(
+        "v2rayng" to "v2rayNG/1.9.5",
+        "xrayclient" to "XrayClient/1.0 (subscription)"
+    )
+
+    /** A new subscription's, and a stored one's without the key: what this app always sent. */
+    const val DEFAULT_USER_AGENT = "v2rayng"
+
+    /** The header for a subscription's [Subscription.userAgent]: the default for an id this version does not know. */
+    fun userAgentOf(id: String): String = USER_AGENTS[id] ?: USER_AGENTS.getValue(DEFAULT_USER_AGENT)
 
     /**
      * What a subscription added without a name is called: its URL's host, else
@@ -169,17 +189,21 @@ object Subscriptions {
      * @param socksPort the core's local SOCKS inbound when the tunnel is up;
      *   null fetches directly and is then the only attempt.
      * @param call     the single request, injectable so the order above can be
-     *   tested without a network.
+     *   tested without a network; null = the real one.
+     * @param userAgent the header the request sends ([userAgentOf] of the
+     *   subscription's own choice).
      */
-    fun fetch(url: String, socksPort: Int? = null, call: (String, Int?) -> Result = ::attempt): Result {
+    fun fetch(url: String, socksPort: Int? = null, call: ((String, Int?) -> Result)? = null,
+              userAgent: String = userAgentOf(DEFAULT_USER_AGENT)): Result {
+        val one: (String, Int?) -> Result = call ?: { u: String, p: Int? -> attempt(u, p, userAgent) }
         val viaTunnel = socksPort != null && socksPort > 0
         if (!viaTunnel) {
-            try { return call(url, null) } catch (plain: Exception) {
+            try { return one(url, null) } catch (plain: Exception) {
                 // One retry with the ClientHello split across segments — for a
                 // middlebox matching on the SNI. (Not for a server that wants a
                 // newer TLS than the device has; Conscrypt in IRApp covers that.)
                 if (plain is SSLException) {
-                    try { return attemptFragmented(url) } catch (frag: Exception) {
+                    try { return attemptFragmented(url, userAgent) } catch (frag: Exception) {
                         throw RuntimeException(explain(plain, null) + "  Split ClientHello: " + explain(frag, null) + whoAnswered(url, plain), plain)
                     }
                 }
@@ -187,11 +211,11 @@ object Subscriptions {
             }
         }
         return try {
-            call(url, socksPort)
+            one(url, socksPort)
         } catch (tunnelFailure: Exception) {
             try {
-                try { call(url, null) } catch (plain: Exception) {
-                    if (plain is SSLException) attemptFragmented(url) else throw plain
+                try { one(url, null) } catch (plain: Exception) {
+                    if (plain is SSLException) attemptFragmented(url, userAgent) else throw plain
                 }
             } catch (directFailure: Exception) {
                 // Say both, in the order the user should act on them.
@@ -204,9 +228,9 @@ object Subscriptions {
     }
 
     /** The same request with the ClientHello split across segments. */
-    private fun attemptFragmented(url: String): Result = request(url, fragmented)
+    private fun attemptFragmented(url: String, userAgent: String): Result = request(url, fragmented, userAgent)
 
-    private fun attempt(url: String, socksPort: Int?): Result = request(url, client(socksPort))
+    private fun attempt(url: String, socksPort: Int?, userAgent: String): Result = request(url, client(socksPort), userAgent)
 
     /** Redirects one fetch follows at most (the desktop's fetchUrl: 5). */
     internal const val MAX_REDIRECTS = 5
@@ -218,14 +242,14 @@ object Subscriptions {
      */
     private const val FETCH_BUDGET_MS = 35_000L
 
-    private fun request(url: String, http: OkHttpClient): Result {
+    private fun request(url: String, http: OkHttpClient, userAgent: String): Result {
         var current = url.trim()
         var redirectsLeft = MAX_REDIRECTS
         val deadline = System.currentTimeMillis() + FETCH_BUDGET_MS
         while (true) {
             val req = Request.Builder()
                 .url(current)
-                .header("User-Agent", "v2rayNG/1.9.5")
+                .header("User-Agent", userAgent)
                 .header("Accept", "*/*")
                 .build()
             val left = deadline - System.currentTimeMillis()

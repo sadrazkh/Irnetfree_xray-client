@@ -500,6 +500,8 @@ const I18N = {
     'autoupdate.title': 'به‌روزرسانی خودکار', 'autoupdate.sub': 'ساب‌ها در فاصله‌ی مشخص خودکار تازه می‌شن',
     'interval.label': 'فاصله (دقیقه)', 'subs.empty': 'هنوز ساب‌اسکریپشنی اضافه نشده.',
     'sub.servers': 'سرور', 'sub.lastUpdate': 'آخرین به‌روزرسانی',
+    'sub.ua': 'دریافت به‌نام', 'sub.uaTitle': 'User-Agent این ساب: پنل‌ها بر اساس آن جواب می‌دهند (v2rayNG لینک؛ XrayClient گاهی کانفیگ کامل JSON)',
+    'sub.uaSaved': 'از به‌روزرسانی بعدی با این User-Agent دریافت می‌شود',
     'sub.delete': 'حذف ساب',
 
     'routing.title': 'روتینگ', 'routing.modeLabel': 'حالت روتینگ',
@@ -2206,6 +2208,8 @@ const I18N = {
     'autoupdate.title': 'Auto update', 'autoupdate.sub': 'Subscriptions refresh automatically on an interval',
     'interval.label': 'Interval (min)', 'subs.empty': 'No subscriptions yet.',
     'sub.servers': 'servers', 'sub.lastUpdate': 'Last update',
+    'sub.ua': 'Fetch as', 'sub.uaTitle': "This subscription's User-Agent: panels answer by it (v2rayNG: links; XrayClient: sometimes full JSON configs)",
+    'sub.uaSaved': 'The next refresh fetches with this User-Agent',
     'sub.delete': 'Delete subscription',
 
     'routing.title': 'Routing', 'routing.modeLabel': 'Routing mode',

@@ -40,7 +40,7 @@ const { routedWgResolvers, planServerIds, dialChanged, wgEndpointOf } = require(
 const { setSystemProxy, useProxyJournal, repairSystemProxy, restoreSystemProxySync } = require('../main/sysproxy');
 const { tcpPing, httpThroughProxy, uploadThroughProxy, ipInfo, pLimit } = require('../main/netutils');
 const { Store } = require('../main/store');
-const { SubscriptionManager, serverIdentity } = require('../main/subscription');
+const { SubscriptionManager, serverIdentity, migrateStoredSub } = require('../main/subscription');
 const { TunManager, isOwnTunInterface, TUN_GW } = require('../main/tunManager');
 const { TunSingbox, singboxVersionOf } = require('../main/tunSingbox');
 const { NativeMacTun } = require('../main/nativeMacTun');
@@ -537,7 +537,7 @@ function createService(opts = {}) {
   // what the extensions count as in use.
   const {
     getSettings, getPool, getGroups, getChains, getRoutingProfiles, setRoutingProfiles,
-    migrateServers, migrateSettingsStore, migrateModulesStore, installModulesInUse, modulesData,
+    migrateServers, migrateSubscriptions, migrateSettingsStore, migrateModulesStore, installModulesInUse, modulesData,
     setSelection, activeProcNames, procRules, loadProcCache, saveProcCache, effectiveSettings
   } = createStoreView({
     store: () => store, defaults: DEFAULT_SETTINGS, forced: ROUTER_FORCED, send, pendingKeys,
@@ -559,6 +559,7 @@ function createService(opts = {}) {
   }
 
   migrateServers();
+  migrateSubscriptions();   // auto-update and the User-Agent as each subscription ran (plan 06 I1, I9)
   migrateSettingsStore();
   // The router's defaults are WRITTEN into the store once, not overlaid under
   // it: a fresh store answers `settings` with the desktop's whole
@@ -3646,6 +3647,7 @@ function createService(opts = {}) {
     'subs:refreshAll': async () => { const results = await subs.refreshAll(); return { results, servers: store.get('servers', []), subs: subs.list() }; },
     'subs:remove': (id) => { subs.remove(id); return { subs: subs.list(), servers: store.get('servers', []) }; },
     'subs:autoUpdate': ({ id, enabled }) => { subs.setAutoUpdate(id, enabled); return subs.list(); },
+    'subs:userAgent': ({ id, agent }) => { subs.setUserAgent(id, agent); return subs.list(); },
 
     // by hand: either one ends the boot-time retries — and a connect made
     // afresh starts with no crash history (recoverFromDrop), as after a disconnect
@@ -4014,7 +4016,7 @@ function createService(opts = {}) {
         // a re-flash, is exactly what should bring its kill switch back
         }, { keep: OPENWRT && !(bundle && bundle.flavor === 'openwrt') ? ROUTER_KEEPS_ON_IMPORT : [] });
       } catch (err) { return { ok: false, error: err.message }; }
-      store.assign({ servers: r.next.servers.map(migrateStoredServer), subscriptions: r.next.subscriptions, chains: r.next.chains, pool: r.next.pool, routingProfiles: r.next.routingProfiles, groups: r.next.groups, settings: r.next.settings });
+      store.assign({ servers: r.next.servers.map(migrateStoredServer), subscriptions: r.next.subscriptions.map(migrateStoredSub), chains: r.next.chains, pool: r.next.pool, routingProfiles: r.next.routingProfiles, groups: r.next.groups, settings: r.next.settings });
       if (r.next.lanUsers) store.set('lanUsers', r.next.lanUsers);   // users and devices, when the backup had them (backup.js)
       installModulesInUse();   // what the backup brought in shows (modules.js)
       if (usage) { usage.totals = r.next.usage; usage.dirty = true; usageStore.set('totals', usage.totals); usage.markSaved(); }
