@@ -100,9 +100,13 @@
 **پیش‌نیاز:** Node.js 18+ (برای اجرای `npm test` به Node **21+** نیاز است — `node --test` تا پیش از آن الگوی `tests/*.test.js` را نمی‌فهمید؛ CI روی Node 22 اجرا می‌شود)
 
 ```bash
-git clone https://github.com/sadrazkh/Irnetfree_xray-client.git
+# --filter=blob:none: فقط فایل‌های همین نسخه، نه هر فایلی که روزی در مخزن بوده
+git clone --filter=blob:none https://github.com/sadrazkh/Irnetfree_xray-client.git
 cd Irnetfree_xray-client      # یا پوشه‌ی xray-client
 npm install
+
+# فقط ویندوز: tun2socks.exe و wintun.dll با هش ثابت (npm run dist:win خودش این کار را می‌کند)
+npm run fetch-win-tun
 
 # دانلود خودکار آخرین هسته xray-core در پوشه‌ی bin/
 npm run get-xray

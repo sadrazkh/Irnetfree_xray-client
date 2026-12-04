@@ -327,7 +327,7 @@ flowchart LR
 <div dir="ltr">
 
 ```bash
-git clone https://github.com/sadrazkh/Irnetfree_xray-client.git
+git clone --filter=blob:none https://github.com/sadrazkh/Irnetfree_xray-client.git
 cd Irnetfree_xray-client
 npm install
 npm run get-xray
@@ -335,6 +335,8 @@ npm start
 ```
 
 </div>
+
+`--filter=blob:none` فقط فایل‌های همین نسخه را دانلود می‌کند، نه هر فایلی که روزی در مخزن بوده (فایل‌های قدیمی هر وقت لازم شوند می‌آیند): کلون چند ثانیه طول می‌کشد، نه چند دقیقه. روی ویندوز، `npm run fetch-win-tun` فایل‌های `tun2socks.exe` و `wintun.dll` را با هش ثابت می‌گیرد؛ `npm run dist:win` این کار را خودش می‌کند.
 
 برای `npm test` به Node.js نسخه‌ی ۲۱ یا بالاتر نیاز داری. [ساخت نسخه‌ی نصبی](GUIDE.md#️-ساخت-نسخه-نصبی-build) · [نسخه‌ی اندروید](GUIDE.md#-نسخه-اندروید-android)
 

@@ -297,12 +297,14 @@ Open **Logs → Share** and [send a report](https://github.com/sadrazkh/Irnetfre
 ## 🛠️ Build from source
 
 ```bash
-git clone https://github.com/sadrazkh/Irnetfree_xray-client.git
+git clone --filter=blob:none https://github.com/sadrazkh/Irnetfree_xray-client.git
 cd Irnetfree_xray-client
 npm install
 npm run get-xray
 npm start
 ```
+
+`--filter=blob:none` downloads only this version's files, not every file the repository ever held (older ones come when something asks for them): the clone takes seconds, not minutes. On Windows, `npm run fetch-win-tun` fetches `tun2socks.exe` and `wintun.dll` against pinned checksums; `npm run dist:win` does it by itself.
 
 `npm test` needs Node.js 21 or newer.
 

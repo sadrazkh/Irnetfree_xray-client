@@ -13,7 +13,8 @@
  *     service's code: no desktop file requires it), or anything at the top of
  *     app.asar other than src/, assets/, package.json and node_modules/;
  *   - on Windows: lacks tun2socks.exe, wintun.dll or their licences in
- *     resources/bin, or carries anything else there;
+ *     resources/bin, carries anything else there, or carries a tun2socks.exe
+ *     or wintun.dll that is not the pinned one (scripts/fetch-win-tun.js);
  *   - on macOS or Linux: carries resources/bin at all (until v1.48.0 every such
  *     package carried the 11 MB of Windows TUN binaries);
  *   - keeps no English locale pack (Chromium's own strings).
@@ -27,6 +28,8 @@
  */
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const { PINS: WIN_PINS } = require('./fetch-win-tun');
 
 const PLATFORMS = ['win', 'mac', 'linux'];
 const INSTALLERS = { win: /\.exe$/i, mac: /\.(dmg|zip)$/i, linux: /\.(AppImage|deb)$/i };
@@ -136,7 +139,7 @@ const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
  * Reads the package(s) for `platform` in `dist` against the checkout at `repo`.
  * → { problems: [string], warnings: [string], notes: [string] }
  */
-function checkPackage({ dist, platform, repo = process.cwd(), secondReader = electronAsarList }) {
+function checkPackage({ dist, platform, repo = process.cwd(), secondReader = electronAsarList, winPins = WIN_PINS }) {
   if (!PLATFORMS.includes(platform)) throw new Error(`platform must be one of ${PLATFORMS.join(', ')}, not ${platform}`);
   const problems = [];
   const warnings = [];
@@ -174,6 +177,12 @@ function checkPackage({ dist, platform, repo = process.cwd(), secondReader = ele
       if (lacks.length) problems.push(`${tag} resources/bin lacks ${lacks.join(', ')}`);
       const extra = (bin || []).filter((n) => !WIN_BIN.includes(n));
       if (extra.length) problems.push(`${tag} resources/bin carries ${extra.join(', ')}: only ${WIN_BIN.join(', ')} belong there`);
+      // the bytes fetched at build time (plan 07 B14): the pinned ones, nothing else
+      for (const [name, pin] of Object.entries(winPins)) {
+        if (!(bin || []).includes(name)) continue;
+        const got = crypto.createHash('sha256').update(fs.readFileSync(path.join(binDir, name))).digest('hex');
+        if (got !== pin.sha256) problems.push(`${tag} resources/bin/${name} has SHA-256 ${got}, not the pinned ${pin.sha256}`);
+      }
     } else if (bin) {
       problems.push(`${tag} resources/bin is there (${bin.join(', ') || 'empty'}): the Windows TUN binaries ship in the Windows package only`);
     }

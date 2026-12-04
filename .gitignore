@@ -2,10 +2,16 @@ node_modules/
 dist/
 
 # Runtime cores and geo data: downloaded by `npm run get-xray` or the in-app
-# downloader, never committed. The files in bin/ that ARE tracked on purpose —
-# tun2socks.exe, wintun.dll and their two LICENSE-*.txt, which only the Windows
-# package carries (package.json build.win.extraResources) — are deliberately
-# not matched here.
+# downloader, never committed. The two LICENSE-*.txt in bin/ ARE tracked on
+# purpose: only the Windows package carries them (package.json
+# build.win.extraResources), beside the two binaries below.
+#
+# The Windows TUN binaries: fetched at build time against pinned SHA-256s by
+# scripts/fetch-win-tun.js (electron-builder beforePack, or
+# `npm run fetch-win-tun`), no longer committed (OQ-26, plan 07 B14).
+bin/tun2socks.exe
+bin/wintun.dll
+bin/*.part
 bin/xray
 bin/xray.exe
 bin/sing-box

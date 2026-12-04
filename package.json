@@ -28,9 +28,11 @@
     "dist:mac:x64": "electron-builder --mac --x64",
     "dist:mac:arm64": "electron-builder --mac --arm64",
     "dist:linux": "electron-builder --linux",
-    "pack": "electron-builder --dir"
+    "pack": "electron-builder --dir",
+    "fetch-win-tun": "node scripts/fetch-win-tun.js"
   },
   "build": {
+    "beforePack": "scripts/fetch-win-tun.js",
     "afterPack": "scripts/build-mac-native.js",
     "afterSign": "scripts/verify-mac-native.js",
     "appId": "com.irnetfree.client",

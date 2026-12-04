@@ -100,7 +100,7 @@ function fakeDist(t, platform, edit = (x) => x) {
     : [{ res: path.join(dist, `${platform}-unpacked`, 'resources'), loc: path.join(dist, `${platform}-unpacked`, 'locales') }];
   for (const a of apps) {
     writeAsar(path.join(a.res, 'app.asar'), parts.files);
-    for (const n of parts.bin || []) touch(path.join(a.res, 'bin', n));
+    for (const n of parts.bin || []) touch(path.join(a.res, 'bin', n), `fake ${n}`);
     for (const l of parts.locales) {
       if (platform === 'mac') touch(path.join(a.fw, `${l}.lproj`, 'locale.pak'), 'pak');
       else touch(path.join(a.loc, `${l}.pak`), 'pak');
@@ -111,7 +111,10 @@ function fakeDist(t, platform, edit = (x) => x) {
   return dist;
 }
 
-const check = (dist, platform) => C.checkPackage({ dist, platform, repo: ROOT, secondReader: noSecondReader });
+// the fake binaries' own hashes stand in for the pinned ones (scripts/fetch-win-tun.js)
+const sha = (s) => require('node:crypto').createHash('sha256').update(s).digest('hex');
+const FAKE_PINS = { 'tun2socks.exe': { sha256: sha('fake tun2socks.exe') }, 'wintun.dll': { sha256: sha('fake wintun.dll') } };
+const check = (dist, platform) => C.checkPackage({ dist, platform, repo: ROOT, secondReader: noSecondReader, winPins: FAKE_PINS });
 
 test('asarFiles reads the archive\'s header: every file, nested, with its size', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-asar-'));
@@ -169,6 +172,19 @@ test('resources/bin: the four Windows files on Windows, exactly; nothing at all 
     const r = check(fakeDist(t, platform, (p) => ({ ...p, bin: ['tun2socks.exe', 'wintun.dll'] })), platform);
     assert.ok(r.problems.some((m) => /resources\/bin is there \(tun2socks\.exe, wintun\.dll\)/.test(m)), platform);
   }
+});
+
+test('the Windows binaries in the package are the pinned bytes, and only those (plan 07 B14)', (t) => {
+  const dist = fakeDist(t, 'win');
+  fs.writeFileSync(path.join(dist, 'win-unpacked', 'resources', 'bin', 'tun2socks.exe'), 'another build of tun2socks');
+  const r = check(dist, 'win');
+  assert.equal(r.problems.length, 1, r.problems.join('\n'));
+  assert.ok(r.problems[0].endsWith(`resources/bin/tun2socks.exe has SHA-256 ${sha('another build of tun2socks')}, not the pinned ${FAKE_PINS['tun2socks.exe'].sha256}`), r.problems[0]);
+  // by default the pins are the ones scripts/fetch-win-tun.js fetches against
+  const real = C.checkPackage({ dist: fakeDist(t, 'win'), platform: 'win', repo: ROOT, secondReader: noSecondReader });
+  assert.equal(real.problems.length, 2, 'fake bytes are not the pinned ones');
+  assert.ok(real.problems.some((m) => m.endsWith('not the pinned a1f8ac84852ed9a9c7a50949cd0290b6f1594e118bf053416b9b55b7cd7ae414')), real.problems.join('\n'));
+  assert.ok(real.problems.some((m) => m.endsWith('not the pinned e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce')), real.problems.join('\n'));
 });
 
 test('locale packs: no English is a failure; no Persian, or packs left over, a warning', (t) => {
