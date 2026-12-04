@@ -74,7 +74,8 @@ object LinkParser {
         // A whole JSON config (Xray or sing-box; one, an array, or base64 of
         // either) or a Clash YAML is JsonImport's. Anything else is not JSON at
         // all (null) and is read as links, exactly as before.
-        val json = JsonImport.importJson(text)
+        val read = JsonImport.read(text)
+        val json = read.result
         if (json != null) return json.servers to json.errors.map { p: JsonImport.Problem -> p.text() }
         val trimmed = text.trim()
         // A pasted .conf is ONE config spanning many lines — read before the
@@ -86,7 +87,10 @@ object LinkParser {
                 emptyList<ServerConfig>() to listOf("[Interface]… : " + (e.message ?: "error"))
             }
         }
-        val body = linkText(trimmed) { s: String -> b64(s) }
+        // A base64 body JsonImport already decoded (and found no JSON in) is not
+        // decoded again (plan 04 C14) — when it decoded this very text: a body
+        // behind a byte-order mark is decoded here as before.
+        val body = linkText(trimmed) { s: String -> decodedOnce(read.body, s) ?: b64(s) }
         val out = ArrayList<ServerConfig>()
         val errors = ArrayList<String>()
         for (raw in body.split(RX_LINE_BREAK)) {
@@ -125,6 +129,14 @@ object LinkParser {
         val decoded = decode(body)
         return if (SCHEME_LINE.containsMatchIn(decoded)) decoded else body
     }
+
+    /**
+     * What JsonImport decoded of [s], when it decoded exactly [s]: the same bytes
+     * [b64] would give. Its decoder refuses any '=' but the padding at the end,
+     * so whenever it decoded, cutting at the first '=' (b64Data) changes nothing.
+     */
+    internal fun decodedOnce(body: JsonImport.Body, s: String): String? =
+        if (body.decoded != null && body.from == s) body.decoded else null
 
     fun parseLink(link: String): ServerConfig {
         val l = link.trim()

@@ -45,6 +45,39 @@ class LinkParserParityTest {
     }
 
     /*
+     * Plan 04 C14: a base64 subscription body was decoded twice, once by
+     * JsonImport looking for JSON and once more by LinkParser. The decode
+     * JsonImport made is read now — the same text LinkParser's own gives.
+     */
+    @Test fun aBase64SubscriptionIsDecodedOnce_toWhatLinkParsersOwnDecodeGives() {
+        val vless = "vless://u@a.example:443?security=none#A"
+        val second = "vless://u2@b.example:8443?security=none#B"
+        val body = "#profile-title: x\n$vless\n$second\n"
+        // padded, unpadded, wrapped at 76 columns, URL-safe: each as a panel serves it
+        val std = b64(body)
+        val wrapped = std.chunked(76).joinToString("\n")
+        val urlSafe = std.replace('+', '-').replace('/', '_').trimEnd('=')
+        for (text in listOf(std, std.trimEnd('='), wrapped, urlSafe)) {
+            val read = JsonImport.read(text)
+            assertEquals(null, read.result)
+            assertEquals(text, jvmB64(text), read.body.decoded)
+            assertEquals(text, read.body.decoded, LinkParser.decodedOnce(read.body, text.trim()))
+            // and parseMany reads it (android.util.Base64 is a stub here: this is the decode JsonImport made)
+            val (servers, errors) = LinkParser.parseMany(text)
+            assertEquals(text, listOf("A", "B"), servers.map { s: ServerConfig -> s.name })
+            assertTrue(errors.toString(), errors.isEmpty())
+        }
+        // a body behind a byte-order mark: JsonImport decoded another text than the one LinkParser has, so it decodes its own
+        val bom = "﻿" + std
+        assertEquals(null, LinkParser.decodedOnce(JsonImport.read(bom).body, bom.trim()))
+        // base64 of JSON is JsonImport's to import, and nothing is handed over
+        val json = b64("{\"outbounds\":[]}")
+        assertEquals(null, JsonImport.read(json).body.decoded)
+        // not base64 at all: nothing decoded
+        assertEquals(null, JsonImport.read("$vless\n").body.decoded)
+    }
+
+    /*
      * hysteria (v1) / ssh lines are said (parser.js parseMany), not dropped; http(s) lines and
      * comments stay skipped. tuic / anytls, once in this list, are imported now (sing-box runs them).
      */
