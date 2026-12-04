@@ -1,7 +1,6 @@
 package com.irnetfree.vpn.vpn
 
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -12,7 +11,6 @@ import com.irnetfree.vpn.core.ConfigBuilder
 import com.irnetfree.vpn.core.ConnectionPlan
 import com.irnetfree.vpn.core.DnsPlan
 import com.irnetfree.vpn.core.EngineChoice
-import com.irnetfree.vpn.core.GroupEvict
 import com.irnetfree.vpn.core.Groups
 import com.irnetfree.vpn.core.HelloCut
 import com.irnetfree.vpn.core.LanShare
@@ -30,23 +28,6 @@ import com.irnetfree.vpn.vpn.XrayVpnService.Companion.groupEvict
 import com.irnetfree.vpn.vpn.XrayVpnService.Companion.tunnelUp
 import com.irnetfree.vpn.vpn.XrayVpnService.Companion.onMain
 import com.irnetfree.vpn.vpn.XrayVpnService.Companion.TUN_DNS4
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.ACTION_CONNECT
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_CONFIG
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_ENGINE
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_SOCKS
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_SOCKS_USER
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_SOCKS_PASS
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_DNS
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_LABEL
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_IPV6
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_PERAPP_MODE
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_PERAPPS
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_LAN
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_MUX
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_METRICS
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_GROUPS
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_GROUP_RELOAD
-import com.irnetfree.vpn.vpn.XrayVpnService.Companion.EXTRA_WATCHED
 
 /**
  * A connect's preparation, before the service: the plan's certificate pins and
@@ -94,7 +75,7 @@ internal object ConnectPrepare {
      * [groupReload]: the reload a group's set-aside asked for (watchGroups) — the gap between such
      * reloads keeps counting (GroupEvict.Evictor.reset).
      */
-    fun prepare(ctx: Context, store: Store, plan0: ConnectionPlan, label: String, gen: Long, recovery: Boolean = false, groupReload: Boolean = false): Intent {
+    fun prepare(ctx: Context, store: Store, plan0: ConnectionPlan, label: String, gen: Long, recovery: Boolean = false, groupReload: Boolean = false): LaunchSpec {
         val wanted: () -> Boolean = { gen == generation.get() }
         // Overtaken: no more of this connect — said by an exception, as a timeout is (the callers' catch)
         fun superseded(): Nothing = throw java.util.concurrent.CancellationException("Connect superseded")
@@ -281,25 +262,29 @@ internal object ConnectPrepare {
         // ...and what of the routing would not do what the screen says
         TunnelSetup.routingNotes(plan, s, engine, geo, privateDnsName(ctx)).forEach { line: String -> VpnState.addLog(line) }
 
-        return Intent(ctx, XrayVpnService::class.java).apply {
-            action = ACTION_CONNECT
-            putExtra(EXTRA_CONFIG, config)
-            putExtra(EXTRA_ENGINE, engine)
-            putExtra(EXTRA_SOCKS, s.socksPort)
-            putExtra(EXTRA_SOCKS_USER, auth.user)
-            putExtra(EXTRA_SOCKS_PASS, auth.pass)
-            putStringArrayListExtra(EXTRA_DNS, ArrayList(adapterDns))
-            putExtra(EXTRA_LABEL, label)
-            putExtra(EXTRA_IPV6, s.ipv6)
-            putExtra(EXTRA_PERAPP_MODE, s.perAppMode)
-            putStringArrayListExtra(EXTRA_PERAPPS, ArrayList(s.perApps))
-            if (lan != null) putExtra(EXTRA_LAN, lan.toJson().toString())
-            if (mux.onDrop.isNotEmpty() && built.engine != EngineChoice.SINGBOX) putStringArrayListExtra(EXTRA_MUX, ArrayList(mux.onDrop))
-            if (watched) { putExtra(EXTRA_METRICS, metricsPort); putExtra(EXTRA_GROUPS, GroupEvict.mapToJson(built.groups)) }
-            if (groupReload) putExtra(EXTRA_GROUP_RELOAD, true)
+        // Every field set: LaunchSpec's defaults are for a start nothing was handed for.
+        // The values are the ones the Intent extras carried — copies of the lists, and
+        // the LAN share and the groups themselves, where the service decoded the JSON
+        // of them (LaunchSpecTest: that decoding gave them back unchanged).
+        return LaunchSpec(
+            config = config,
+            engine = engine,
+            socksPort = s.socksPort,
+            socksUser = auth.user,
+            socksPass = auth.pass,
+            dns = ArrayList(adapterDns),
+            label = label,
+            ipv6 = s.ipv6,
+            perAppMode = s.perAppMode,
+            perApps = ArrayList(s.perApps),
+            lan = lan,
+            muxTested = if (mux.onDrop.isNotEmpty() && built.engine != EngineChoice.SINGBOX) ArrayList(mux.onDrop) else emptyList(),
+            metricsPort = if (watched) metricsPort else 0,
+            groups = if (watched) built.groups else emptyList(),
+            groupReload = groupReload,
             // read off the plan as built, never fed back into it (the desktop's deadRouteNotice)
-            putExtra(EXTRA_WATCHED, StallWatch.watches(plan, s.routingMode))
-        }
+            watched = StallWatch.watches(plan, s.routingMode)
+        )
     }
 
     /**
