@@ -420,4 +420,23 @@ class ConfigBuilderTest {
             for (h in all) assertFalse("$name: $h", only.contains("\"$h:51820\""))
         }
     }
+
+    @Test fun theManagedDnsWarningNamesOnlyTheResolversOfWhatThePlanDials_C2() {
+        // the desktop's planInfo.routedWgResolvers (plan 01 A12): a profile or a pool carries the whole store
+        val a = vless("a", "a.example")
+        val corp = wg("wgcorp", "vpnhost.example:51820", listOf("10.0.0.0/8"), listOf("192.168.160.1"))
+        val other = wg("wgother", "other.example:51820", listOf("172.16.0.0/12"), listOf("192.168.170.1"))
+        val byId = linkedMapOf("a" to a, "wgcorp" to corp, "wgother" to other)
+        val chains = mapOf("c1" to listOf(a, corp), "c2" to listOf(a, other))
+        val adv = ConnectionPlan.Advanced(listOf(RouteRule("ip", "10.0.0.0/8", "chain:c1")), "a", byId, chains)
+        assertEquals(listOf("192.168.160.1", "192.168.170.1"), ConfigBuilder.wgResolverAddresses(adv))
+        assertEquals(listOf("192.168.160.1"), ConfigBuilder.routedWgResolvers(adv))
+        val pool = ConnectionPlan.Pool(listOf(PoolEntry("p1", "P", "wgother", 40001, 0, true)), "wgother", byId, chains)
+        assertEquals(listOf("192.168.170.1"), ConfigBuilder.routedWgResolvers(pool))
+        assertEquals(emptyList<String>(), ConfigBuilder.routedWgResolvers(ConnectionPlan.Advanced(listOf(RouteRule("domain", "example.com", "a")), "a", byId, chains)))
+        // a server, a chain, a group: what they were
+        for (plan in listOf(ConnectionPlan.Single(corp), ConnectionPlan.Chain("C", listOf(a, other, corp)),
+                ConnectionPlan.Single(Groups.groupRecord(GroupConfig("grp-1", "G", members = listOf(GroupMember("wgcorp"), GroupMember("wgother"))), byId)!!)))
+            assertEquals(ConfigBuilder.wgResolverAddresses(plan), ConfigBuilder.routedWgResolvers(plan))
+    }
 }

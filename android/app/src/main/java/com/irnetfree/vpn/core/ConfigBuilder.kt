@@ -690,6 +690,17 @@ object ConfigBuilder {
      * endpoint the config dials is left out (ConfigBuilderTest compares the
      * configs built with the old and the new answers).
      */
+    /**
+     * The resolvers of the WireGuard records [plan] dials ([dialledRecords]):
+     * what the connect path names when managed DNS is off and these are
+     * silently absent (planInfo.js routedWgResolvers, the desktop's plan 01
+     * A12). [wgResolverAddresses] of a pool or a profile named the resolvers
+     * of every WireGuard in the store, routed to or not (plan 04 C2). A
+     * single server's and a chain's are the same either way.
+     */
+    fun routedWgResolvers(plan: ConnectionPlan): List<String> =
+        wgResolverAddresses(ConnectionPlan.Chain("", dialledRecords(plan)))
+
     internal fun dialledRecords(plan: ConnectionPlan): List<ServerConfig> {
         val out = EngineChoice.planRecords(plan)
         if (plan !is ConnectionPlan.Pool || plan.primary.isEmpty() || plan.entries.any { e: PoolEntry -> e.target == plan.primary }) return out
@@ -727,10 +738,9 @@ object ConfigBuilder {
 
     /**
      * Every resolver the WireGuard servers in a plan bring with them, whether or
-     * not this config ends up using them — what the connect path names when
-     * managed DNS is off and these are silently absent. (It resolves nothing,
-     * so it still reads every record the plan carries: plan 04 C2 is about the
-     * names resolved before the tunnel is up, [wgEndpointHosts].)
+     * not this config ends up using them. It reads every record the plan
+     * carries — a pool's or a profile's, the whole store; the connect's
+     * warning reads [routedWgResolvers].
      */
     fun wgResolverAddresses(plan: ConnectionPlan): List<String> {
         val out = ArrayList<String>()

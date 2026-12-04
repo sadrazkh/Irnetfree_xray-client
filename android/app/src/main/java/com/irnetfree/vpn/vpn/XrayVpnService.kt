@@ -2548,7 +2548,7 @@ class XrayVpnService : VpnService() {
             // Managed DNS off drops every resolver a routing target brings — a
             // corporate WireGuard's own DNS above all. Say so, or nothing does.
             if (!s.dnsManaged) {
-                val corp = ConfigBuilder.wgResolverAddresses(plan)
+                val corp = ConfigBuilder.routedWgResolvers(plan)   // of what it dials, not of the whole store (C2)
                 if (corp.isNotEmpty()) VpnState.addLog("⚠ Managed DNS is off, so the resolver of your WireGuard (${corp.joinToString(", ")}) is not in this config and names inside that network will not resolve — turn Settings → DNS managed by the app back on.")
             }
 
