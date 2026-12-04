@@ -32,12 +32,23 @@ test('package.json: the Windows TUN binaries ship in the Windows package only, s
   assert.equal(b.win.extraResources[0].from, 'bin');
   assert.equal(b.win.extraResources[0].to, 'bin');
   assert.deepEqual([...b.win.extraResources[0].filter].sort(), [...C.WIN_BIN].sort(), 'exactly the TUN binaries and their licences: no core a developer downloaded into bin/');
-  for (const p of ['win', 'mac']) assert.deepEqual(b[p].files, ['!src/server/**'], `${p}: src/server stays out`);
-  assert.equal(b.linux.files, undefined, 'Linux keeps the whole of src/ (plan 07 B16a names Windows and macOS only)');
+  // electron-builder 24 makes the top-level list a file set of its own and a platform's list a second one, and
+  // copies both (app-builder-lib 24.13.3: normalizeFiles in out/util/config.js, getFileMatchers and
+  // getMainFileMatchers in out/fileMatcher.js). A platform's list can add files but never take one away, and a
+  // list of exclusions alone gets "**/*" put in front of it: win.files ["!src/server/**"] shipped the whole
+  // checkout, src/server included (the first CI run of the branch, Desktop packages 47305283881). So src/server is
+  // left out at the top, and Linux, which keeps it (plan 07 B16a names Windows and macOS only), adds it back.
+  assert.deepEqual(b.files, ['src/**/*', 'assets/**/*', '!**/*.map', '!src/server/**']);
+  assert.equal(b.win.files, undefined, 'win: nothing to add');
+  assert.equal(b.mac.files, undefined, 'mac: nothing to add');
+  assert.deepEqual(b.linux.files, ['src/server/**/*'], 'Linux adds src/server back');
+  for (const p of ['win', 'mac', 'linux']) {
+    const list = [].concat(b[p].files || []);
+    assert.ok(list.length === 0 || list.some((f) => typeof f === 'string' && !f.startsWith('!')),
+      `${p}: a platform list of exclusions only ships the whole checkout`);
+  }
   assert.ok(b.electronLanguages.includes('en-US') && b.electronLanguages.includes('fa'), 'English (Chromium\'s fallback) and Persian');
   assert.ok(b.electronLanguages.includes('en'), 'macOS names its English pack en.lproj');
-  // the top-level files are untouched: tests/flagFont.test.js pins them too
-  assert.deepEqual(b.files, ['src/**/*', 'assets/**/*', '!**/*.map']);
 });
 
 test('the two xray_no_window helpers are gone and nothing named them', () => {

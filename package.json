@@ -49,7 +49,8 @@
     "files": [
       "src/**/*",
       "assets/**/*",
-      "!**/*.map"
+      "!**/*.map",
+      "!src/server/**"
     ],
     "electronLanguages": [
       "en",
@@ -59,9 +60,6 @@
     "win": {
       "icon": "assets/icon.ico",
       "requestedExecutionLevel": "requireAdministrator",
-      "files": [
-        "!src/server/**"
-      ],
       "extraResources": [
         {
           "from": "bin",
@@ -107,9 +105,6 @@
       "icon": "assets/icon.icns",
       "category": "public.app-category.utilities",
       "darkModeSupport": true,
-      "files": [
-        "!src/server/**"
-      ],
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "sign": "scripts/build-mac-native.js",
@@ -143,6 +138,9 @@
       "category": "Network",
       "synopsis": "Desktop VPN client for Xray configs",
       "maintainer": "IRNetFree <irnetfree@users.noreply.github.com>",
+      "files": [
+        "src/server/**/*"
+      ],
       "target": [
         {
           "target": "AppImage",
