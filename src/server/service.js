@@ -19,6 +19,7 @@ const { createRouteWatch, deadRouteNotice } = require('../main/routeWatch');
 const { createRebuildPolicy, STALLED } = require('../main/host/rebuildPolicy');   // how often a connection is rebuilt by itself (both hosts)
 const { verifyTunnel } = require('../main/host/reconnect');                       // the check after a rebuild (both hosts)
 const { createStoreView } = require('../main/host/storeView');                    // the store's settings, groups, chains, pool, profiles and migrations (both hosts)
+const { createConnState } = require('../main/host/connState');                    // the connection as one fact: status, snapshot, core-change guard (both hosts)
 const { pathReadsHello, wouldCut } = require('../main/helloCut');
 const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, wgEndpointHosts, pinnedEntryIps, entryHosts, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, rawApplies, dialerTagsOf, unreadableRuleNote } = require('../main/configBuilder');
 const { latencyTest, testsAlone, udpOnly } = require('../main/latencyTest');
@@ -264,6 +265,26 @@ function createService(opts = {}) {
   const ring = createLogRing(500);   // the last 500 log lines and state changes, for LuCI (S7)
   const conn = { state: 'disconnected', reason: null, cause: null, attempt: 0, retryAt: null, since: null, serverId: null, label: null, engine: null, tun: false };
   const stamp = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+  // noteStatus, connSnapshot and coreChangeBlocked over `conn`, as on the desktop (host/connState.js).
+  // The router's own, after each transition: its cause, one ring line, and the kill switch's state.
+  const { noteStatus, connSnapshot, coreChangeBlocked } = createConnState({
+    conn,
+    live: {
+      get recovering() { return recovering; }, get recoverTimer() { return recoverTimer; },
+      get connectsInFlight() { return connectsInFlight; }, get xray() { return xray; }, get tun() { return tun; },
+      get store() { return store; }, get routeWatch() { return routeWatch; }
+    },
+    killSwitchState: () => killSwitchState(),
+    onTransition: (p) => {
+      conn.cause = p.cause || null;
+      const detail = [`cause=${conn.cause}`, `gen=${connGen}`];
+      if (conn.attempt) detail.push(`attempt=${conn.attempt}`);
+      if (p.reason) detail.push(`reason=${oneLine(p.reason)}`);
+      if (conn.state === 'error') detail.push(`error=${conn.reason}`);
+      ring.push(`${stamp()} status: ${conn.state} (${detail.join(', ')})${conn.state === 'connected' || conn.state === 'reconnecting' ? memLine() : ''}`);
+      publishKillSwitch();   // the gateway's up/down is what `blocking` follows
+    }
+  });
   // the service's own files under /proc (Linux); a test hands in fakes
   const readProc = deps.readProc || ((p) => fs.readFileSync(p, 'utf8'));
   /** node, the core and the gateway's sing-box, by pid (a process not running is absent). */
@@ -354,52 +375,6 @@ function createService(opts = {}) {
     outOfFilesAt = now;
     const text = openFilesText();
     send('log', { line: `Out of open files ("too many open files")${text ? ': ' + text : ''} — new connections from the LAN fail until some close`, level: 'error' });
-  }
-  /** The status event just told to the clients, folded into `conn`; one ring line per transition, with its cause. */
-  function noteStatus(p) {
-    if (!p || !p.state) return;
-    switch (p.state) {
-      case 'connecting':
-        // the rebuild inside a recovery is still the recovery, and a boot retry still "waiting"
-        Object.assign(conn, { state: recovering ? 'reconnecting' : 'connecting', reason: null, attempt: recovering ? conn.attempt : 0, retryAt: null, since: null, serverId: p.serverId || conn.serverId, tun: false });
-        break;
-      case 'waiting':
-        Object.assign(conn, { state: 'waiting', reason: p.reason == null ? conn.reason : oneLine(p.reason), attempt: p.attempt || 0, retryAt: p.retryInMs == null ? null : Date.now() + p.retryInMs, since: null, serverId: p.serverId || conn.serverId, tun: false });
-        break;
-      case 'connected':
-        Object.assign(conn, { state: 'connected', reason: null, attempt: 0, retryAt: null, since: Date.now(), serverId: p.serverId || null, label: p.label || null, engine: p.engine || null, tun: !!p.tun });
-        break;
-      case 'reconnecting':
-        Object.assign(conn, { state: 'reconnecting', reason: p.reason == null ? null : oneLine(p.reason), attempt: p.attempt || 0, retryAt: p.retryInMs ? Date.now() + p.retryInMs : null, since: null, tun: false });
-        break;
-      case 'reconnect-failed':
-        Object.assign(conn, { state: p.proxyUp ? 'connected' : 'error', reason: p.reason == null ? null : oneLine(p.reason), attempt: 0, retryAt: null, since: p.proxyUp ? conn.since : null, tun: false });
-        break;
-      case 'error':
-        Object.assign(conn, { state: 'error', reason: oneLine(p.message || p.error || 'error'), attempt: 0, retryAt: null, since: null, tun: false });
-        break;
-      case 'disconnected':
-        Object.assign(conn, { state: 'disconnected', reason: null, attempt: 0, retryAt: null, since: null, serverId: null, label: null, engine: null, tun: false });
-        break;
-      default: return;   // cleanup-failed: the state before it stands
-    }
-    conn.cause = p.cause || null;
-    const detail = [`cause=${conn.cause}`, `gen=${connGen}`];
-    if (conn.attempt) detail.push(`attempt=${conn.attempt}`);
-    if (p.reason) detail.push(`reason=${oneLine(p.reason)}`);
-    if (conn.state === 'error') detail.push(`error=${conn.reason}`);
-    ring.push(`${stamp()} status: ${conn.state} (${detail.join(', ')})${conn.state === 'connected' || conn.state === 'reconnecting' ? memLine() : ''}`);
-    publishKillSwitch();   // the gateway's up/down is what `blocking` follows
-  }
-  /** The connection, as one fact (see above): app:init.conn, the first event of every /events stream, LuCI's status. */
-  function connSnapshot() {
-    return {
-      state: conn.state, reason: conn.reason, cause: conn.cause, attempt: conn.attempt,
-      retryInMs: conn.retryAt == null ? null : Math.max(0, conn.retryAt - Date.now()),
-      since: conn.since, serverId: conn.serverId, label: conn.label, engine: conn.engine, tun: conn.tun,
-      routeNotice: routeWatch.notice(),
-      killSwitch: killSwitchState()
-    };
   }
 
   // to the clients only — for an event whose reason syslog already has
@@ -899,19 +874,6 @@ function createService(opts = {}) {
   function afterCoreChanged(component) {
     if (component === 'xray') xray.binPath = null;
     xray.forgetVersions();
-  }
-
-  /**
-   * A core is never replaced under a connection (the version picker's
-   * 'cores:install'): a core or the gateway up, a connect in flight, a recovery
-   * between its attempts, or a boot connect waiting for the WAN — anything the
-   * clients are shown as other than disconnected or an error.
-   */
-  function coreChangeBlocked() {
-    return connectsInFlight.size > 0 || recovering || !!recoverTimer
-      || !!store.get('activeServerId', null)
-      || !!(xray && xray.running) || !!(tun && tun.active)
-      || ['connecting', 'waiting', 'reconnecting', 'connected'].includes(conn.state);
   }
 
   // the version picker (Settings → Required files → Choose version): the handlers main.js has too

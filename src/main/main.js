@@ -69,6 +69,7 @@ const { NetWatcher, fingerprint } = require('./netWatcher');
 const { createRebuildPolicy, POLICIES, STALLED } = require('./host/rebuildPolicy');   // how often a connection is rebuilt by itself (both hosts)
 const { verifyTunnel, dohIpsOf, dialScope } = require('./host/reconnect');           // a hard reconnect's verify and its block's holes (both hosts)
 const { createStoreView } = require('./host/storeView');                            // the store's settings, groups, chains, pool, profiles and migrations (both hosts)
+const { createConnState } = require('./host/connState');                            // the connection as one fact: status, snapshot, core-change guard (both hosts)
 const { KILL_RULE, KILL_RULES, ALL_RULES, V6_ALL, scopedBlock, addArgs, deleteArgs, showArgs } = require('./killSwitchWin');
 const { isWebUrl, isAppPage } = require('./urlGuard');
 const { runElevatedRelaunch } = require('./relaunch');
@@ -308,35 +309,24 @@ let lastStatus = 'disconnected';
 
 // The connection as ONE fact, for app:init (the renderer seeds itself from it
 // on every load — a reload while connected used to start on "disconnected"
-// with no event ever coming to correct it). Mirrors service.js connSnapshot();
+// with no event ever coming to correct it). Shared with service.js (host/connState.js);
 // the desktop has no boot retries, and `armed`/`blocking` is its Windows
 // firewall block (killEngaged).
-const conn = { state: 'disconnected', reason: null, attempt: 0, retryAt: null, since: null, serverId: null, label: null, engine: null, tun: false };
-function noteStatus(p) {
-  if (!p || !p.state) return;
-  const one = (s) => String(s == null ? '' : s).replace(/\s*[\r\n]+\s*/g, ' | ').slice(0, 1000);
-  switch (p.state) {
-    case 'connecting':
-      Object.assign(conn, { state: recovering ? 'reconnecting' : 'connecting', reason: null, attempt: recovering ? conn.attempt : 0, retryAt: null, since: null, serverId: p.serverId || conn.serverId, tun: false });
-      break;
-    case 'connected':
-      Object.assign(conn, { state: 'connected', reason: null, attempt: 0, retryAt: null, since: Date.now(), serverId: p.serverId || null, label: p.label || null, engine: p.engine || null, tun: !!p.tun });
-      break;
-    case 'reconnecting':
-      Object.assign(conn, { state: 'reconnecting', reason: p.reason == null ? null : one(p.reason), attempt: p.attempt || 0, retryAt: p.retryInMs ? Date.now() + p.retryInMs : null, since: null, tun: false });
-      break;
-    case 'reconnect-failed':
-      Object.assign(conn, { state: p.proxyUp ? 'connected' : 'error', reason: p.reason == null ? null : one(p.reason), attempt: 0, retryAt: null, since: p.proxyUp ? conn.since : null, tun: false });
-      break;
-    case 'error':
-      Object.assign(conn, { state: 'error', reason: one(p.message || p.error || 'error'), attempt: 0, retryAt: null, since: null, tun: false });
-      break;
-    case 'disconnected':
-      Object.assign(conn, { state: 'disconnected', reason: null, attempt: 0, retryAt: null, since: null, serverId: null, label: null, engine: null, tun: false });
-      break;
-    default: break;   // cleanup-failed: the state before it stands
+const conn = { state: 'disconnected', reason: null, cause: null, attempt: 0, retryAt: null, since: null, serverId: null, label: null, engine: null, tun: false };
+// noteStatus, connSnapshot and coreChangeBlocked over `conn`, as the router's service has them
+// (host/connState.js). The desktop never waits for a WAN, and its cause stays null.
+const { noteStatus, connSnapshot, coreChangeBlocked } = createConnState({
+  conn,
+  live: {
+    get recovering() { return recovering; }, get recoverTimer() { return recoverTimer; },
+    get connectsInFlight() { return connectsInFlight; }, get xray() { return xray; }, get tun() { return tun; },
+    get store() { return store; }, get routeWatch() { return routeWatch; }
+  },
+  killSwitchState: () => {
+    const s = getSettings();
+    return { enabled: !!s.killSwitch, armed: !!killEngaged, blocking: !!killEngaged };
   }
-}
+});
 // Whether the way out reads the names in TLS hellos, so every core cuts them (helloCut.js). Asked at a connect with no
 // tunnel of ours up; a route that dies under a live one is the other way to learn it, since nothing can be asked then.
 let pathCut = false;
@@ -359,17 +349,6 @@ const routeWatch = createRouteWatch({
   // conn.state, not the last status: proxy-only after a failed recovery says 'reconnect-failed' and is connected
   busy: () => conn.state !== 'connected' || connectsInFlight.size > 0 || recovering || !!recoverTimer || xrayReloading > 0
 });
-
-function connSnapshot() {
-  const s = getSettings();
-  return {
-    state: conn.state, reason: conn.reason, cause: null, attempt: conn.attempt,
-    retryInMs: conn.retryAt == null ? null : Math.max(0, conn.retryAt - Date.now()),
-    since: conn.since, serverId: conn.serverId, label: conn.label, engine: conn.engine, tun: conn.tun,
-    routeNotice: routeWatch.notice(),
-    killSwitch: { enabled: !!s.killSwitch, armed: !!killEngaged, blocking: !!killEngaged }
-  };
-}
 
 function send(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -3300,18 +3279,6 @@ async function repairNetwork() {
 function afterCoreChanged(component) {
   if (component === 'xray') xray.binPath = null;
   xray.forgetVersions();
-}
-
-/**
- * A core is never replaced under a connection (the version picker's
- * 'cores:install'): the core or a tunnel up, a connect in flight, a recovery
- * between its attempts, or the window told anything but disconnected or an error.
- */
-function coreChangeBlocked() {
-  return connectsInFlight.size > 0 || recovering || !!recoverTimer
-    || !!store.get('activeServerId', null)
-    || !!(xray && xray.running) || !!(tun && tun.active)
-    || ['connecting', 'reconnecting', 'connected'].includes(conn.state);
 }
 
 function registerIpc() {

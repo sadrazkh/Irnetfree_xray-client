@@ -181,7 +181,7 @@ const mainFn = (name) => sourceOf(name, { file: 'main', topLevel: true });
 
 test('desktop: main registers both channels on the shared handlers, refusing while connected, connecting or rebuilding', () => {
   assert.match(MAIN, /require\('\.\/coreVersions'\)/);
-  const blocked = mainFn('coreChangeBlocked');
+  const blocked = sourceOf('coreChangeBlocked', { file: 'host/connState.js' });   // both hosts' since plan 01 Part B step 3
   for (const part of [/connectsInFlight\.size > 0/, /recovering/, /recoverTimer/, /store\.get\('activeServerId', null\)/, /xray && xray\.running/, /tun && tun\.active/, /\['connecting', 'reconnecting', 'connected'\]\.includes\(conn\.state\)/]) {
     assert.match(blocked, part);
   }
