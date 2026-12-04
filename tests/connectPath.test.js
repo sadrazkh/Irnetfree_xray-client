@@ -13,7 +13,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 // Read and cut through tests/hostSource.js (LF text: the patterns below are written with \n).
-const { text, sliceBetween } = require('./hostSource');
+const { text, sliceBetween, withShared } = require('./hostSource');
 const MAIN = text('main');
 const SERVICE = text('service');
 
@@ -385,11 +385,12 @@ test('both mirrors plan a routing profile the same way, line for line: either se
   assert.match(main, /const \{ rules: atBase, def, defVia \} = resolveBaseTargets\(\{ rules, def: def0, defVia: profile\.defVia, base: profile\.base \}\);/);
   assert.match(main, /if \(def0 === 'base' && !profile\.base\) throw new Error\(/);
   assert.match(main, /plan = \{ mode: 'advanced', profileId: profile\.id, serversById, chainsById, chain: legacyChain, rules: atBase, def, defVia, base: profile\.base, useMode: profile\.useMode \};/);
+  // one copy for both since plan 01 Part B step 2 (host/storeView.js)
   for (const name of ['getRoutingProfiles() {', 'setRoutingProfiles(list) {', 'procRules(settings, serverId) {', 'activeProcNames(settings, serverId) {']) {
-    const [[, m], [, s]] = both('function ' + name);
+    const [m, s] = ['main', 'service'].map(() => sliceBetween('host/storeView.js', 'function ' + name, '\n  }\n'));
     assert.equal(m, s, name);
   }
-  for (const [label, source] of [['main.js', MAIN], ['service.js', SERVICE]]) {
+  for (const [label, source] of [['main.js', withShared('main')], ['service.js', withShared('service')]]) {
     // the migration at start, beside the other store migrations
     assert.match(source, /migrateSettingsStore\(\);\n[\s\S]{0,1200}getRoutingProfiles\(\);   \/\/ today's advanced routing becomes profile rp-default, once/, label);
     // process rules: the connect's own profile's, resolved per connect and per reload

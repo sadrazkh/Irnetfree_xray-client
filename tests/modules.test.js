@@ -265,7 +265,9 @@ test('both DEFAULT_SETTINGS: no extension installed, migrated already (a new sto
 });
 
 test('main.js: the migration where the others run, a backup brings its extensions, modules:get / modules:set as the router answers them', () => {
-  for (const [f, src] of [['main.js', MAIN], ['service.js', SVC]]) {
+  // each host with the store code it shares since plan 01 Part B step 2 (host/storeView.js)
+  const { withShared } = require('./hostSource');
+  for (const [f, src] of [['main.js', withShared('main')], ['service.js', withShared('service')]]) {
     assert.match(src, /getRoutingProfiles\(\);\s+\/\/ today's advanced routing becomes profile rp-default, once\n\s*migrateModulesStore\(\);/, `${f}: after the profiles are in`);
     // (the users, when the backup had them, land first — what they use counts)
     assert.match(src, /groups: r\.next\.groups, settings: r\.next\.settings \}\);\r?\n(?:\s*if \(r\.next\.lanUsers\)[^\n]*\n)?\s*installModulesInUse\(\);/, `${f}: after a backup restore`);

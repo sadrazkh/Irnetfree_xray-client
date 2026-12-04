@@ -18,6 +18,7 @@ const { parseMany, parseLink, unreadLinkKeys, unreadText, makeWireguardServer, m
 const { createRouteWatch, deadRouteNotice } = require('../main/routeWatch');
 const { createRebuildPolicy, STALLED } = require('../main/host/rebuildPolicy');   // how often a connection is rebuilt by itself (both hosts)
 const { verifyTunnel } = require('../main/host/reconnect');                       // the check after a rebuild (both hosts)
+const { createStoreView } = require('../main/host/storeView');                    // the store's settings, groups, chains, pool, profiles and migrations (both hosts)
 const { pathReadsHello, wouldCut } = require('../main/helloCut');
 const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, wgEndpointHosts, pinnedEntryIps, entryHosts, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, rawApplies, dialerTagsOf, unreadableRuleNote } = require('../main/configBuilder');
 const { latencyTest, testsAlone, udpOnly } = require('../main/latencyTest');
@@ -56,12 +57,11 @@ const { GroupEvictor } = require('../main/groupEvict');
 const { applyLive } = require('../main/groupLive');
 const { UsageMeter, grandTotal, usageKeepIds } = require('../main/usage');
 const { Downloader } = require('../main/downloader');
-const { listProcesses, collectProcessIps, pruneProcCache, ProcWatcher } = require('../main/procRouter');
+const { listProcesses, ProcWatcher } = require('../main/procRouter');
 const { pendingReconnectKeys, snapshotApplied } = require('../main/settingsMeta');
-const { migrateSettings } = require('../main/settingsMigrate');
 // the extensions (installed or not, in use or not) — the renderer's own registry
 const MODS = require('../renderer/modules');
-const { migrateProfiles, mirrorToSettings, mirrorFromSettings, isAdvancedSelection, profileIdOf, selectionIdOf, resolveBaseTargets, advancedTargets, resolveProcessRules, liveRoutingOf, routingPendingKeys } = require('../main/routingProfiles');
+const { mirrorFromSettings, isAdvancedSelection, profileIdOf, selectionIdOf, resolveBaseTargets, advancedTargets, resolveProcessRules, liveRoutingOf, routingPendingKeys } = require('../main/routingProfiles');
 const { NetWatcher, fingerprint } = require('../main/netWatcher');
 const { createWanWatcher, decide: decideWanChange } = require('../main/wanWatch');
 const { exportBundle, importBundle } = require('../main/backup');
@@ -113,120 +113,8 @@ function waitForLocalPort(port, ms, opts = {}) {
   })();
 }
 
-const DEFAULT_SETTINGS = {
-  // the 30000s, away from the 10808/10809/10085 every other Xray client takes
-  // (v2rayN, v2rayNG, Nekoray…): two clients on one machine fought over them.
-  // A store from before keeps its own choices — settingsMigrate.js moves only
-  // the old defaults, once (`portsMoved`).
-  socksPort: 30808,
-  httpPort: 30809,
-  allowLan: false,           // loopback only, like the desktop. `ssh -L` reaches a loopback
-                             // bind fine; 0.0.0.0 would make the auth-less SOCKS port an
-                             // open relay on a VPS. The user opts in under Settings → LAN.
-  routingMode: 'global',
-  blockAds: true,
-  enableSniffing: true,
-  // name resolution (see dnsBuilder.js): remote over DoH through the tunnel,
-  // an in-country resolver for bypass modes, every port-53 packet answered by
-  // the core. `dnsManaged:false` restores the old "use these servers" behaviour.
-  dnsManaged: true,
-  dnsRemote: ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
-  dnsDirect: ['178.22.122.100', '185.51.200.2'],
-  ipv6: false,
-  logLevel: 'warning',
-  apiPort: 30085,
-  directPorts: [],           // local ports that leave outside the VPN (directPorts.js)
-  siteUsage: false,          // traffic by site (siteUsage.js): the API and the sniff, only when asked
-  portsMoved: true,
-  systemProxy: false,        // headless: no desktop session to set a system proxy for
-  // Whole-system tunnelling is the point of the app, so it is the default.
-  // It needs a backend (sing-box, or the legacy tun2socks) and admin rights;
-  // when either is missing the connect refuses with a message that says what
-  // to install rather than silently falling back to proxy-only, which looked
-  // like it had worked while half the machine was still outside the tunnel.
-  tunMode: true,
-  // TUN backend: sing-box (auto_route, v4+v6) when installed, else tun2socks.
-  // 'native-macos' is opt-in only, on every platform and every build: its root
-  // LaunchDaemon is registered from Settings, never by a default that would
-  // change under a Mac user who never opened this page.
-  tunBackend: 'sing-box',
-  // leak guard under TUN: 'off' | 'standard' (adapter DNS override) | 'strict'
-  // (+ strict_route and a firewall for everything off the tunnel)
-  leakGuard: 'standard',
-  // who answers DNS inside the sing-box TUN (tunSingbox.tunDnsModeFor): 'app' —
-  // sing-box 1.14+ gets dns_mode "disabled" and every query reaches Xray — or
-  // 'core', sing-box's own default (1.14+: it answers them itself). Never 'core'
-  // under the strict guard; the router's is always the app's.
-  singboxDns: 'app',
-  // proxy mode only: block outbound UDP except :53 on physical adapters (WebRTC)
-  blockUdpInProxyMode: false,
-  // per-app split under the sing-box TUN (see tunApps.js): 'off' | 'exclude'
-  // (these apps go around the tunnel) | 'only' (only these apps use it), over
-  // process names as the OS shows them. Refused without sing-box, and refused
-  // at the strict guard level, which promises nothing leaves outside the tunnel.
-  tunAppMode: 'off',
-  tunApps: [],
-  // …and the config each listed app rides (see main.js; never on a router — no process behind a forwarded packet)
-  tunAppTargets: {},
-  autoUpdateSubs: true,
-  autoUpdateInterval: 60,
-  customRules: [],
-  advancedRouting: false,
-  // apply routingMode (bypass Iran/China…) UNDER the advanced rules as well —
-  // off keeps the old behaviour, where advanced routing ignored the mode
-  advancedUseMode: false,
-  routeRules: [],
-  routeDefault: '',
-  procRouteWatch: false,
-  killSwitch: false,
-  // recover automatically when the machine's network changes (read live, so it
-  // needs no reconnect to take effect)
-  autoReconnectOnNetworkChange: true,
-  // desktop notifications for drops, recoveries and the kill switch (read live)
-  notifications: true,
-  // start with the OS (desktop-only) and connect to the last server on launch
-  launchAtLogin: false,
-  autoConnect: false,
-  // OpenWrt gateway: the devices (by MAC) that go around the tunnel. Applied
-  // live to the running gateway — deliberately NOT a reconnect key.
-  lanBypassMacs: [],
-  // OpenWrt gateway: refuse QUIC (UDP 443) from the LAN so browsers use TCP,
-  // which every proxy carries. Applied live. The router turns it on by default.
-  lanBlockQuic: false,
-  // weekly refresh of the downloaded files, never under a live tunnel — but a
-  // router, connected day and night, takes it in its quiet hours (03:00-05:00)
-  // and reloads its core on the new files (see assetUpdater below):
-  // 'off' | 'geo' (the data files only — the default) | 'all' (the cores too)
-  autoUpdateAssets: 'geo',
-  // which surfaces the window shows: 'simple' hides chains, the pool, the log
-  // page and the custom-rule editor. A view preference only — renderer-owned,
-  // never baked into a config, so it needs no reconnect.
-  uiMode: '',
-  // which of the three looks the window wears (renderer-only, like theme)
-  skin: 'console',
-  theme: 'dark',
-  defaultEngine: 'xray',
-  // several internets used together (multiWan.js): off, no links, until the
-  // user turns it on in Settings. Written into the config: a reconnect key
-  // (its data caps excepted — settingsMeta.js). The desktop's is the same.
-  multiWan: {
-    enabled: false,
-    mode: 'balance',
-    links: [],
-    split: { up: '', down: '' }
-  },
-  // the extensions installed (src/renderer/modules.js): id → true. A new
-  // store has none and is migrated already; a store from before gets what it
-  // uses, once (migrateModulesStore). The desktop's is the same.
-  modules: {},
-  modulesMigrated: true,
-  // mux on the servers' own outbounds (mux.js): 'auto' tests each ws /
-  // httpupgrade server once and muxes it where it works, 'on' every such
-  // server untested, 'off' never — the default: nothing changes unless the
-  // user turns it on. Written into the config: a reconnect key.
-  mux: 'off',
-  lang: 'fa'
-};
+// The settings a new store starts with: the desktop's, but no system proxy and Persian (host/defaultSettings.js).
+const { SERVER_DEFAULT_SETTINGS: DEFAULT_SETTINGS } = require('../main/host/defaultSettings');
 
 /** The official core the LAN's DNS plan was verified on (dnsBuilder.js: the hijack's `rules` form). */
 const CORE_DNS_VERIFIED = '26.3.27';
@@ -668,6 +556,22 @@ function createService(opts = {}) {
     }
   });
 
+  // What the store holds, read and migrated as on the desktop (host/storeView.js): the
+  // router's forced keys over every read of the settings, and the relay's own file among
+  // what the extensions count as in use.
+  const {
+    getSettings, getPool, getGroups, getChains, getRoutingProfiles, setRoutingProfiles,
+    migrateServers, migrateSettingsStore, migrateModulesStore, installModulesInUse, modulesData,
+    setSelection, activeProcNames, procRules, loadProcCache, saveProcCache, effectiveSettings
+  } = createStoreView({
+    store: () => store, defaults: DEFAULT_SETTINGS, forced: ROUTER_FORCED, send, pendingKeys,
+    modulesExtra: () => {
+      let remote = null;
+      try { remote = JSON.parse(fs.readFileSync(path.join(dataDir, 'remote.json'), 'utf8')); } catch { /* none, or not JSON */ }
+      return { remote };
+    }
+  });
+
   // A write only when the value really changes: an endless recovery on a
   // router must not rewrite store.json (flash) on every attempt.
   function setIfChanged(key, value) { if (store.get(key, undefined) !== value) store.set(key, value); }
@@ -676,19 +580,6 @@ function createService(opts = {}) {
     const moved = {};
     for (const [key, value] of Object.entries(values)) if (store.get(key, undefined) !== value) moved[key] = value;
     if (Object.keys(moved).length) store.assign(moved);
-  }
-
-  /**
-   * The config the picker points at, remembered on its own (see main.js):
-   * `activeServerId` is cleared at every start and `lastServerId` only moves
-   * on a connect, so every restart used to land on the first server. Written
-   * only when it moved, and coalesced — clicking down a list is a write per
-   * click, and on a router every write is flash.
-   */
-  function setSelection(id) {
-    const v = typeof id === 'string' && id ? id : null;
-    if (store.get('selectedServerId', null) !== v) store.setLazy('selectedServerId', v);
-    return v;
   }
 
   migrateServers();
@@ -1193,9 +1084,6 @@ function createService(opts = {}) {
     ? sweepOrphans().catch(e => send('log', { line: 'Cleaning up after the previous run failed: ' + ((e && e.message) || e), level: 'warn' }))
     : Promise.resolve();
 
-  /* ----------------------------- settings / data ----------------------------- */
-  function getSettings() { return Object.assign({}, DEFAULT_SETTINGS, store.get('settings', {}), ROUTER_FORCED); }
-
   /* ----------------------------- the kill switch (K1–K6) ----------------------------- */
   // Armed ⇔ settings.killSwitch && connectIntent: the VPN is meant to be on —
   // by the user, or restored at boot. Armed, LAN devices' forwarded traffic to
@@ -1324,65 +1212,6 @@ function createService(opts = {}) {
   }
 
   /**
-   * One-time upgrade of the saved servers to the shape the current parser and
-   * config builder expect (see migrateStoredServer). Runs at startup and writes
-   * back, so it costs one pass over the list per launch at most — every later read
-   * of `servers` sees the migrated records without repeating the work.
-   *
-   * Silent on purpose: it has to run before anything reads `servers`, and at that
-   * point createService() has not returned, so no onEvent listener exists yet.
-   */
-  function migrateServers() {
-    const servers = store.get('servers', []);
-    if (!Array.isArray(servers) || !servers.length) return;
-    const migrated = servers.map(migrateStoredServer);
-    // migrateStoredServer returns the very same object when there is nothing to
-    // do, so this is false on every launch after the first.
-    if (!migrated.some((s, i) => s !== servers[i])) return;
-    store.set('servers', migrated);
-  }
-
-  /**
-   * Convert a pre-phase-2 `dns` setting into `dnsRemote` / `dnsDirect`. Runs
-   * before anything reads settings, writes only when something changed.
-   */
-  function migrateSettingsStore() {
-    const raw = store.get('settings', null);
-    const { settings, changed } = migrateSettings(raw);
-    if (changed) store.set('settings', settings);
-  }
-
-  /**
-   * What the extensions count as in use (modules.inUseOf): the store as it is
-   * now, and the relay's own file (remote/api.js keeps it apart, read-only here).
-   */
-  function modulesData(settings) {
-    let remote = null;
-    try { remote = JSON.parse(fs.readFileSync(path.join(dataDir, 'remote.json'), 'utf8')); } catch { /* none, or not JSON */ }
-    return { servers: store.get('servers', []), groups: getGroups(), chains: getChains(), pool: getPool(),
-      routingProfiles: store.get('routingProfiles', []), settings: settings || getSettings(), lanUsers: store.get('lanUsers', null), remote };
-  }
-
-  /** The extensions (modules.js), once — as main.js migrateModulesStore. */
-  function migrateModulesStore() {
-    const raw = store.get('settings', null);
-    const fresh = !raw || raw === DEFAULT_SETTINGS;
-    if (!fresh && raw.modulesMigrated === true) return;
-    const from = fresh ? {} : raw;
-    const modules = MODS.migrateModules(from, modulesData(Object.assign({}, DEFAULT_SETTINGS, from)));
-    if (fresh && !Object.keys(modules).length) return;
-    store.set('settings', Object.assign({}, fresh ? DEFAULT_SETTINGS : raw, { modules, modulesMigrated: true }));
-  }
-
-  /** After a backup restore: what it brought that this store now uses gets its extension too. */
-  function installModulesInUse() {
-    const s = getSettings();
-    const modules = MODS.installInUse(s.modules, MODS.inUseOf(modulesData(s)));
-    // installInUse only ever adds: a longer list is a change
-    if (Object.keys(modules).length > Object.keys(MODS.normalizeModules(s.modules)).length) store.set('settings', Object.assign({}, store.get('settings', {}), { modules }));
-  }
-
-  /**
    * v1.16.2, once per router (`routerRepair`): what a desktop backup restored
    * before v1.16.1 overwrote — the restore kept nothing of the router's then
    * (fix 9 came later). The owner's AC-1304 connected with bypass-ir's
@@ -1415,95 +1244,6 @@ function createService(opts = {}) {
     }
     store.assign(did.length ? { settings: raw, routerRepair: 1 } : { routerRepair: 1 });
     if (did.length) send('log', { line: `Router settings repaired once (a desktop backup restored before v1.16.1 had overwritten them): ${did.join('; ')} — each can be set back under Settings`, level: 'warn' });
-  }
-
-  /** Groups (groups.js), as on the desktop. */
-  function getGroups() {
-    const groups = store.get('groups', []);
-    return Array.isArray(groups) ? groups : [];
-  }
-
-  function getChains() {
-    const chains = store.get('chains', null);
-    if (Array.isArray(chains)) return chains;
-    const legacy = store.get('chain', []) || [];
-    const seed = legacy.length >= 2 ? [{ id: 'chain-' + Date.now().toString(36), name: 'زنجیره ۱', members: legacy.slice() }] : [];
-    store.set('chains', seed);
-    return seed;
-  }
-
-  /** The routing profiles, migrated (see main.js): none stored yet → today's advanced-routing settings as `rp-default`, written once. */
-  function getRoutingProfiles() {
-    const { profiles, changed } = migrateProfiles({ stored: store.get('routingProfiles', null), settings: getSettings() });
-    if (changed) store.set('routingProfiles', profiles);
-    return profiles;
-  }
-
-  /** routing:setProfiles (see main.js): each normalized, rp-default mirrored into the settings. */
-  function setRoutingProfiles(list) {
-    if (!Array.isArray(list)) return { ok: false, error: 'not a list of profiles', profiles: getRoutingProfiles(), pendingReconnect: pendingKeys() };
-    const { profiles } = migrateProfiles({ stored: list, settings: getSettings() });
-    store.set('routingProfiles', profiles);
-    const stored = store.get('settings', {});
-    const mirrored = mirrorToSettings(profiles, stored);
-    if (mirrored !== stored) store.set('settings', mirrored);
-    return { ok: true, profiles, pendingReconnect: pendingKeys() };
-  }
-
-  function getPool() {
-    const raw = store.get('pool', []);
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(e => e && e.id).map(e => ({
-      id: String(e.id),
-      name: String(e.name || 'Proxy').trim() || 'Proxy',
-      target: String(e.target || ''),
-      socksPort: parseInt(e.socksPort, 10) || 0,
-      httpPort: parseInt(e.httpPort, 10) || 0,
-      enabled: e.enabled !== false
-    }));
-  }
-
-  /* ----------------------------- process routing ----------------------------- */
-  /**
-   * Process names referenced by advanced routing 'process' rules — the rules of
-   * the routing profile `serverId` connects (the live connection's when not
-   * given), else the settings' own (rp-default's mirror), as before.
-   */
-  function activeProcNames(settings, serverId) {
-    if (!settings || !settings.advancedRouting) return [];
-    return [...new Set(procRules(settings, serverId)
-      .filter(r => r && r.type === 'process' && r.value)
-      .map(r => String(r.value)))];
-  }
-
-  function procRules(settings, serverId) {
-    const id = serverId === undefined ? store.get('activeServerId', null) : serverId;
-    if (isAdvancedSelection(id)) {
-      const profiles = getRoutingProfiles();
-      const pid = profileIdOf(id, profiles);
-      const profile = pid && profiles.find(p => p.id === pid);
-      if (profile) return profile.rules || [];
-    }
-    return settings.routeRules || [];
-  }
-  const loadProcCache = () => store.get('procIpCache', {}) || {};
-  // Coalesced: the watcher rewrites this every 20 s for the life of a tunnel,
-  // and a save() rewrites the whole store (every server, fsync, rename) for it.
-  const saveProcCache = (c) => store.setLazy('procIpCache', c);
-
-  /** See main.js: the settings with `procIps` — what each process the connect's rules name uses now. */
-  async function effectiveSettings(serverId, base) {
-    const s = base || getSettings();
-    const names = activeProcNames(s, serverId);
-    if (!names.length) return s;
-    const cache = loadProcCache();
-    pruneProcCache(cache);
-    let ipsByName = {};
-    try { const r = await collectProcessIps(names, cache); ipsByName = r.ips; saveProcCache(cache); }
-    catch (e) { send('log', { line: 'Process routing resolve failed: ' + e.message, level: 'warn' }); }
-    const procIps = {};
-    for (const n of names) procIps[n] = ipsByName[n] || (cache[n] && cache[n].ips) || [];
-    return Object.assign({}, s, { procIps });
   }
 
   /* ----------------------------- plan / config ----------------------------- */

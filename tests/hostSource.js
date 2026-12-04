@@ -12,6 +12,9 @@
  *   text(file)                          a host file's text: 'main' | 'service' |
  *                                       'host/<name>.js' ('main.js', 'service.js'
  *                                       and the repo paths work too)
+ *   withShared(file)                    that host file's text, then every src/main/host/*.js:
+ *                                       what one host runs, for a pattern that may sit in
+ *                                       either since Part B moved it
  *   read(rel)                           any repo file, the same way (LF, cached)
  *   hostFiles()                         main.js, service.js, then src/main/host/*.js
  *   sourceOf(name, opts)                a named function, cut by counting braces
@@ -83,6 +86,11 @@ function text(file) {
   const key = keyOf(file);
   assert.ok(key, `not a host file: ${file}`);
   return read(fileOf(key).rel);
+}
+
+/** A host file's text followed by every src/main/host/*.js, one newline apart (see withShared above). */
+function withShared(file) {
+  return [text(file), ...hostDirFiles().map((f) => read(HOST_DIR + '/' + f))].join('\n');
 }
 
 /**
@@ -189,4 +197,4 @@ function blockAt(fileOrText, start, opts = {}) {
   return src.slice(a, closeOf(src, src.indexOf('{', a)) + 1);
 }
 
-module.exports = { ROOT, read, text, hostFiles, sourceOf, sliceBetween, blockAt };
+module.exports = { ROOT, read, text, withShared, hostFiles, sourceOf, sliceBetween, blockAt };
