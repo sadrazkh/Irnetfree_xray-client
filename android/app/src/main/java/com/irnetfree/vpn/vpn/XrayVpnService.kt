@@ -54,7 +54,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
-import java.net.ServerSocket
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -281,6 +280,7 @@ class XrayVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         alive = true
+        ensureChannel(this)
         main.postDelayed(wedgeWatch, EngineReset.WEDGE_TICK_MS)
     }
 
@@ -883,7 +883,7 @@ class XrayVpnService : VpnService() {
                 // good. One that comes back late is a core nobody references,
                 // bound to the SOCKS port: stopped there and then (onLate).
                 val started = AtomicBoolean(false)
-                if (!EngineReset.bounded("the Xray core's start", EngineReset.CORE_START_MS, onLate = { runCatching { x.stop() } }) { started.set(x.start(l.config, 0)) })
+                if (!EngineReset.bounded("the Xray core's start", EngineReset.CORE_START_MS, onLate = { runCatching { x.stop() } }) { started.set(x.start(l.config)) })
                     return "The Xray core did not start within ${EngineReset.CORE_START_MS / 1000} s"
                 if (!started.get()) { runCatching { x.stop() }; return "Xray core failed to start — see logs (More → Logs)." }
                 xray = x
@@ -921,7 +921,7 @@ class XrayVpnService : VpnService() {
             markMuxRecheck(l, "the connection dropped")
             if (l.gen != generation.get()) { dropOvertaken(l, "Not restarting the $name core"); return@onWorker }
             val now = SystemClock.elapsedRealtime()
-            if (coreRestartedAt != 0L && now - coreRestartedAt < 60_000) {
+            if (CoreExit.step(coreRestartedAt, coreRebuiltAt, now) != CoreExit.Step.RESTART) {
                 coreGone(l, "The $name core stopped again (exit code $code)", "reconnect, or see More → Logs")
                 return@onWorker
             }
@@ -946,7 +946,7 @@ class XrayVpnService : VpnService() {
      * rest of the error when the session ends on it). The whole connection is
      * rebuilt for it once: a connect like the network watcher's, the TUN held
      * meanwhile, tried again if it fails (rebuildSession). A core that is gone
-     * again within CORE_REBUILD_EVERY_MS of that ends the session, said.
+     * again within CoreExit.REBUILD_EVERY_MS of that ends the session, said.
      * Ending it on the second death was a tunnel off until somebody looked —
      * overnight, with the app in the background, where Android itself may be
      * what kills a child process (its phantom-process killer; an Assumption,
@@ -954,7 +954,7 @@ class XrayVpnService : VpnService() {
      */
     private fun coreGone(l: Launch, what: String, more: String) {
         val now = SystemClock.elapsedRealtime()
-        if (coreRebuiltAt != 0L && now - coreRebuiltAt < CORE_REBUILD_EVERY_MS) {
+        if (CoreExit.gone(coreRebuiltAt, now) == CoreExit.Step.END) {
             fail(l.gen, lastStartId, "$what — $more", notify = true)
             return
         }
@@ -1054,31 +1054,11 @@ class XrayVpnService : VpnService() {
     }
 
     /**
-     * Block until 127.0.0.1:port accepts a connection (or we give up).
-     *
-     * The probe MUST run off the main thread: startTunnel() used to be called
-     * from onStartCommand(), and Android throws NetworkOnMainThreadException for
-     * any socket there — even to loopback — so probing inline always "failed"
-     * and made a perfectly healthy core look dead. (It runs on the worker now;
-     * the probe keeps its own thread all the same.)
+     * Block until 127.0.0.1:port accepts a connection (or we give up). On the
+     * worker, never the main thread, where Android refuses any socket, even to
+     * loopback (LocalPort.waitOpen).
      */
-    private fun waitForPort(port: Int, timeoutMs: Long = 5000): Boolean {
-        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
-        val t = Thread {
-            val deadline = System.currentTimeMillis() + timeoutMs
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 300) }
-                    ok.set(true); return@Thread
-                } catch (e: Exception) {
-                    try { Thread.sleep(150) } catch (i: InterruptedException) { return@Thread }
-                }
-            }
-        }
-        t.start()
-        runCatching { t.join(timeoutMs + 1500) }
-        return ok.get()
-    }
+    private fun waitForPort(port: Int, timeoutMs: Long = 5000): Boolean = LocalPort.waitOpen(port, timeoutMs)
 
     /**
      * After connecting, say IN THE LOG where a failure actually is — this app is
@@ -1591,6 +1571,14 @@ class XrayVpnService : VpnService() {
      * on a tunnel that only uploads (suspect every tick) a probe at most once a
      * minute. Runs on IO; cancelled with the session (teardown), and a tick
      * after a connect or a disconnect has been asked for does nothing.
+     *
+     * No wake lock for its asks, on purpose (plan 04 R12): a tick runs only
+     * while the phone is awake — its delay, like the asks' gap and timeouts,
+     * runs on the monotonic clock, which stands still in deep sleep (an
+     * Assumption, not seen on a phone), so a sleep between them delays a verdict
+     * rather than making a false one — and the lock is one, not counted: an ask's
+     * shorter hold would replace the network watcher's longer one (keepAwake).
+     * The rebuild it asks for takes the lock itself (attemptRebuild).
      */
     private fun watchStall(l: Launch) {
         stallJob?.cancel()
@@ -2049,15 +2037,19 @@ class XrayVpnService : VpnService() {
         runCatching { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ERR_ID) }
     }
 
+    /** The notification's tap (the app) and its button (ACTION_DISCONNECT): made once, not on every post (plan 04 R18). */
+    private val openApp: PendingIntent by lazy {
+        PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+    private val disconnectIntent: PendingIntent by lazy {
+        PendingIntent.getService(this, 1, Intent(this, XrayVpnService::class.java).setAction(ACTION_DISCONNECT),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
     private fun buildNotification(text: String, connected: Boolean, action: String? = if (connected) "Disconnect" else null): Notification {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, t("notif.channel"), NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val disconnect = PendingIntent.getService(this, 1,
-            Intent(this, XrayVpnService::class.java).setAction(ACTION_DISCONNECT),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        ensureChannel(this)
+        val open = openApp
+        val disconnect = disconnectIntent
         val b = Notification.Builder(this, CHANNEL)
             .setContentTitle("IRNetFree" + if (connected) " • " + t("state.connected") else "")
             .setContentText(text)
@@ -2078,8 +2070,7 @@ class XrayVpnService : VpnService() {
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification(text, connected, action))
     }
     private fun stopForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE)
-        else @Suppress("DEPRECATION") stopForeground(true)
+        stopForeground(STOP_FOREGROUND_REMOVE)   // API 24; minSdk is 26
     }
 
     companion object {
@@ -2092,8 +2083,6 @@ class XrayVpnService : VpnService() {
         /** The tunnel peer the OS is told to resolve at under managed DNS: inside the TUN's route, not the device's own address. */
         const val TUN_DNS4 = "172.19.0.2"
         private const val TUN_MTU = 1500
-        /** A core gone for good has the whole session rebuilt at most once in this long (coreGone); gone again sooner, the session ends. */
-        private const val CORE_REBUILD_EVERY_MS = 5 * 60_000L
 
         const val ACTION_CONNECT = "com.irnetfree.vpn.CONNECT"
         const val ACTION_DISCONNECT = "com.irnetfree.vpn.DISCONNECT"
@@ -2121,11 +2110,29 @@ class XrayVpnService : VpnService() {
         /** When the process restarted itself to connect again (EngineReset.reconnectsNoted): the ceiling on doing so. */
         private const val KEY_ENGINE_RESTARTS = "engineReconnects"
 
+        /** The channel's name as last made (the app's language then); null: not made in this process yet. */
+        @Volatile private var channelNamed: String? = null
+
+        /**
+         * The notification channel, made once per process and again only when
+         * the app's language changed its name (plan 04 R18): every post used
+         * to make it anew. Making an existing channel again only renames it.
+         */
+        private fun ensureChannel(ctx: Context) {
+            val name = t("notif.channel")
+            if (name == channelNamed) return
+            runCatching {
+                (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                    .createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW))
+                channelNamed = name
+            }
+        }
+
         /** A failure nobody may be watching the app for (always-on at boot, a core that died, a restart that stays off): it stays in the shade. */
         private fun notifyError(ctx: Context, msg: String) {
             runCatching {
                 val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.createNotificationChannel(NotificationChannel(CHANNEL, t("notif.channel"), NotificationManager.IMPORTANCE_LOW))
+                ensureChannel(ctx)
                 val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 nm.notify(NOTIF_ERR_ID, Notification.Builder(ctx, CHANNEL)
@@ -2371,7 +2378,7 @@ class XrayVpnService : VpnService() {
                     val intent = prepare(ctx, store, plan, label, gen)
                     if (gen != generation.get()) { VpnState.addLog("Connect cancelled"); return@Thread }
                     intent.putExtra(EXTRA_GEN, gen)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent) else ctx.startService(intent)
+                    ctx.startForegroundService(intent)
                 } catch (e: Throwable) {
                     // Overtaken while prepare() ran — it stops at its next check now: the same
                     // line as one that ran to its end overtaken, and nothing more (the move
@@ -2625,13 +2632,7 @@ class XrayVpnService : VpnService() {
          * inbounds); 0 when none could be had — the config then opens no
          * metrics listener and no group is watched.
          */
-        private fun freeLocalPort(avoid: Set<Int>): Int {
-            repeat(3) {
-                val p = try { ServerSocket(0).use { ss: ServerSocket -> ss.localPort } } catch (e: Exception) { 0 }
-                if (p > 0 && p !in avoid) return p
-            }
-            return 0
-        }
+        private fun freeLocalPort(avoid: Set<Int>): Int = LocalPort.free(avoid)
 
         /** The LAN share this connection opens: null when it is off, or when it no longer fits (said in the log). */
         private fun lanShareFor(ctx: Context, s: AppSettings, pool: List<PoolEntry>): LanShare? {

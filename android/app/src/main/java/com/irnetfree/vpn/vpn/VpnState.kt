@@ -4,12 +4,14 @@ import com.irnetfree.vpn.core.LanShare
 import com.irnetfree.vpn.core.SettingsApply
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import java.io.File
 import java.io.RandomAccessFile
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
@@ -107,16 +109,53 @@ object VpnState {
      * front ("14:32:07 …": a report that it "dropped in the middle" can then be
      * matched to the lines around it). Written from every thread there is (the
      * tunnel's worker, the connect threads, the cores' output readers, the
-     * self-check, the network watcher): one atomic update. As a
-     * read-then-write, two lines written at the same moment lost one of them.
+     * self-check, the network watcher): under one lock. As a read-then-write,
+     * two lines written at the same moment lost one of them.
      * Also queued for the file (attachLog), when there is one.
+     *
+     * The lines are kept in a deque, and the screen's list ([log]) is a copy of
+     * it published at most every [LOG_PUBLISH_MS] (plan 04 R10): each line used
+     * to copy the whole list twice and publish it, so a core printing a burst
+     * redrew the Logs screen for every one of its lines. A line after a quiet
+     * moment is published at once; the lines of a burst together, at the end
+     * of its window, never later.
      */
     fun addLog(line: String) {
         val stamped = "${LocalTime.now().format(CLOCK)} $line"
-        _log.update { l: List<String> -> (l + stamped).takeLast(LOG_LINES) }
+        synchronized(shown) {
+            shown.addLast(stamped)
+            while (shown.size > LOG_LINES) shown.removeFirst()
+            showSoon()
+        }
         if (logFile != null) { pending.incrementAndGet(); logQueue.offer(stamped) }
     }
-    fun clearLog() { _log.value = emptyList() }
+
+    fun clearLog() {
+        synchronized(shown) { shown.clear(); shownAt = 0L; _log.value = emptyList() }
+    }
+
+    /** The lines as they are now, published to [log] whatever the window: what the timer runs, and the tests. */
+    internal fun showLogNow() {
+        synchronized(shown) { showQueued = false; publishLocked() }
+    }
+
+    /** Under [shown]'s lock: publish now after a quiet moment, else once, at the end of this window. */
+    private fun showSoon() {
+        if (showQueued) return
+        val since = nowMs() - shownAt
+        if (shownAt == 0L || since >= LOG_PUBLISH_MS) { publishLocked(); return }
+        showQueued = true
+        runCatching { showTimer.schedule(Runnable { showLogNow() }, LOG_PUBLISH_MS - since, TimeUnit.MILLISECONDS) }
+            .onFailure { showQueued = false; publishLocked() }
+    }
+
+    /** Under [shown]'s lock, so a later copy never lands before an earlier one. */
+    private fun publishLocked() {
+        _log.value = shown.toList()
+        shownAt = nowMs().coerceAtLeast(1L)
+    }
+
+    private fun nowMs(): Long = System.nanoTime() / 1_000_000L
 
     /**
      * Wait until every line queued so far is in the file, at most
@@ -151,6 +190,23 @@ object VpnState {
         if (logFile != null) return
         val cur = File(dir, LOG_FILE)
         val prev = File(dir, PREV_FILE)
+        logFile = cur
+        // The file of the run before is moved aside and its tail read on the
+        // writer thread, before it writes a line of this run (plan 04 R11): read
+        // here, up to 256 KB was read on the main thread at every process start,
+        // a sticky restart's included. Counted as pending, so awaitLogFlushed
+        // waits for it as for a line.
+        pending.incrementAndGet()
+        val writer = Thread({
+            try { takeOver(cur, prev) } finally { pending.decrementAndGet() }
+            drain(cur)
+        }, "irnf-log")
+        writer.isDaemon = true
+        writer.start()
+    }
+
+    /** The run before's file kept as [prev], and its last lines put in front of this run's on the screen. The writer thread. */
+    private fun takeOver(cur: File, prev: File) {
         try {
             if (cur.exists()) { prev.delete(); cur.renameTo(prev) }
         } catch (e: Exception) {
@@ -159,13 +215,15 @@ object VpnState {
         val tail: List<String> = runCatching {
             if (prev.exists()) String(tailOf(prev, LOG_KEEP_BYTES), Charsets.UTF_8).split('\n').filter { l: String -> l.isNotEmpty() }.takeLast(PREV_LINES) else emptyList()
         }.getOrDefault(emptyList())
-        if (tail.isNotEmpty()) {
-            _log.update { l: List<String> -> (listOf(PREV_HEADER) + tail + listOf(PREV_FOOTER) + l).takeLast(LOG_LINES + PREV_LINES + 2) }
+        if (tail.isEmpty()) return
+        synchronized(shown) {
+            shown.addFirst(PREV_FOOTER)
+            for (l in tail.asReversed()) shown.addFirst(l)
+            shown.addFirst(PREV_HEADER)
+            while (shown.size > LOG_LINES + PREV_LINES + 2) shown.removeFirst()
+            showQueued = false
+            publishLocked()
         }
-        logFile = cur
-        val writer = Thread({ drain(cur) }, "irnf-log")
-        writer.isDaemon = true
-        writer.start()
     }
 
     /** The file of the run before this one (attachLog), or null: what Share sends beside the screen's lines. */
@@ -208,6 +266,18 @@ object VpnState {
     }
 
     @Volatile private var logFile: File? = null
+    /** The screen's lines, newest last; its own lock guards it, [shownAt] and [showQueued]. */
+    private val shown = ArrayDeque<String>()
+    /** When [log] was last published (monotonic ms); 0: not since the last clear. */
+    private var shownAt = 0L
+    /** A publish is scheduled for the end of this window. */
+    private var showQueued = false
+    /** Runs the publish at the end of a window: one daemon thread, made on the first burst. */
+    private val showTimer: ScheduledExecutorService by lazy {
+        Executors.newSingleThreadScheduledExecutor { r: Runnable -> Thread(r, "irnf-log-view").apply { isDaemon = true } }
+    }
+    /** The screen's list is published at most this often. */
+    const val LOG_PUBLISH_MS = 200L
     private val logQueue = LinkedBlockingQueue<String>()
     /** Lines queued for the file and not yet written (awaitLogFlushed). */
     private val pending = AtomicInteger(0)

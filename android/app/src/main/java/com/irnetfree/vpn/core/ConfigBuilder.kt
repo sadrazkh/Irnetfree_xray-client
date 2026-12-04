@@ -941,7 +941,7 @@ object ConfigBuilder {
             .put("log", logSection)
             // stats + policy: the core's own counters, the desktop's shape. Nothing on
             // Android reads them now — the traffic figures come from hev
-            // (TProxyGetStats), and XrayCore.queryTraffic, which could, is never called.
+            // (TProxyGetStats); the core's own reader (XrayCore.queryTraffic) had no caller and is gone.
             .put("stats", JSONObject())
             .put("policy", JSONObject()
                 .put("levels", JSONObject().put("0", level0))
