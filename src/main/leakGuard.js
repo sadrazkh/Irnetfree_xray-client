@@ -156,8 +156,8 @@ const PF_ADDR_RE = /^[0-9a-fA-F.:]+(\/\d{1,3})?$/;
 
 /* ----------------------------- small shared bits ----------------------------- */
 
-/** Single-quote a value for PowerShell (a quote inside doubles itself). */
-function psQuote(s) { return `'${String(s == null ? '' : s).replace(/'/g, "''")}'`; }
+/** Single-quote a value for PowerShell (a quote inside doubles itself) — shared with the downloader and the proxy (tunPlatform.js). */
+const { psQuote } = platform;
 function psList(arr) { return arr.map(psQuote).join(','); }
 
 /** A list of addresses out of whatever the platform gave us. */
@@ -1463,8 +1463,8 @@ class LeakGuard {
 }
 
 module.exports = {
-  LeakGuard, STATE_FILE, FW_GROUP, GUARD_EXCLUDES, withoutPeers,
-  psQuote, parseWinSnapshot, parseMacSnapshot, parseNetshDnsServers, rangeComplement,
+  LeakGuard, STATE_FILE, GUARD_EXCLUDES, withoutPeers,
+  parseWinSnapshot, parseMacSnapshot, parseNetshDnsServers, rangeComplement,
   winSnapshotScript, winApplyScript, winRestoreScript, winOrphanKillScript, winRepairScript,
   winStrictApplyScript, winGroupRemoveScript, winUdpBlockApplyScript, winReleaseScript,
   macSnapshotScript, macApplyScript, macRestoreScript, macOrphanKillScript, macRepairScript,

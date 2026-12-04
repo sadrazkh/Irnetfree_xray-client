@@ -406,7 +406,9 @@ test('the kill switch trusts killEngaged only when the rule is really there; a d
   const arm = slice('async function armKillSwitch() {', '\n}');
   assert.match(arm, /if \(killEngaged && await killRulePresent\(\)\) return \{ ok: true, added: false \};/);
   // (phase 3R, H2: the rule asked for is the one in place — the blanket rule, or the scoped block's IPv4 rule)
-  assert.match(slice('function killRulePresent() {', '\n}'), /netsh\(showArgs\(killScope \? KILL_RULES\.v4\[killScope\.slot\] : KILL_RULE\)\)\.then\(\(\) => true, \(\) => false\)/);
+  // (plan 02 W12: a read, so bounded — one that runs out answers "not there" and the caller arms again)
+  assert.match(slice('function killRulePresent() {', '\n}'), /netsh\(showArgs\(killScope \? KILL_RULES\.v4\[killScope\.slot\] : KILL_RULE\), \{ timeout: tunPlatform\.READ_TIMEOUT_MS \}\)\.then\(\(\) => true, \(\) => false\)/);
+  assert.match(slice('function netsh(args, { timeout = 0 } = {}) {', '\n}'), /execFile\('netsh', args, \{ windowsHide: true, timeout \}/, 'every other netsh (an add, a delete) has no limit');
   const DROP = dropSrc();
   assert.match(DROP, /armedHere = !!\(r && r\.ok && r\.added\);/);
   assert.match(DROP, /if \(armedHere\) \{\n\s*send\('log', \{ line: 'Kill switch engaged/, 'said once, not on every drop');
@@ -1225,4 +1227,10 @@ test('A14: the SNI-spoof refusals are the same on both hosts (Windows on ARM too
     const geo = build(host);
     assert.ok(geo.indexOf("geoWarn = settings.lang === 'en'") < geo.indexOf("send('log', { line: geoWarn, level: 'warn' });"), `${host}: the geo warning is logged`);
   }
+});
+
+test('plan 02 W12: the in-app update check reads GitHub through the strict reader — a time limit, a size cap', () => {
+  const check = slice("ipcMain.handle('app:checkUpdate', async () => {", '\n  });');
+  assert.match(check, /const rel = await fetchJSON\(`https:\/\/api\.github\.com\/repos\/\$\{GITHUB_REPO\}\/releases\/latest`\);/);
+  assert.doesNotMatch(MAIN, /function getJSON\(/, 'the reader with neither is gone');
 });

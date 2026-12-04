@@ -1071,3 +1071,98 @@ test('dialMode / the merge mask with no Xray-PattN installed: pattnNeeded — in
   // the same core with neither: the ordinary path
   assert.deepEqual(await m.validateWithFallback(oobConfig({ tcpFastOpen: true }), 'xray'), { ok: true, engine: 'xray' });
 });
+
+/* ------------- plan 02 W10: the start grace ends when the core says it started ------------- */
+
+const { START_GRACE_MS, STARTED_LINE, socksInboundOf, untilListening } = require('../src/main/xrayManager');
+
+test('W10: the core’s "started" line ends the 1.2 s grace; with none the full grace stands; a crash inside it is still the start’s error', async () => {
+  assert.equal(START_GRACE_MS, 1200, 'the cap is the old window');
+  for (const line of ['2026/12/03 10:00:00.123456 [Warning] core: Xray 26.3.27 started', 'Xray 25.8.3 started', 'INFO[0000] sing-box started (0.12s)']) {
+    assert.ok(STARTED_LINE.test(line), line);
+  }
+  for (const line of ['Xray 26.3.27 (Xray, Penetrates Everything.) 2ad3b3e (go1.24.4 windows/amd64)', 'A unified platform for anti-censorship.',
+    'Starting xray.exe with config.json', '[Warning] core: Xray 26.3.27 is starting', 'Failed to start: main: failed to load config files']) {
+    assert.ok(!STARTED_LINE.test(line), line);
+  }
+  await withBin([exe('xray')], async (xm) => {
+    const statuses = [];
+    xm.onStatus = (s) => statuses.push(s);
+    // said at 30 ms: the start is over then, not at 1.2 s
+    let child = stubChild();
+    fakeSpawn = () => child;
+    try {
+      let t0 = Date.now();
+      const quick = xm.start({ inbounds: [] }, 'xray');
+      setTimeout(() => child.stdout.emit('data', Buffer.from('Xray 26.3.27 (Xray, Penetrates Everything.)\n2026/12/03 10:00:00 [Warning] core: Xray 26.3.27 started\n')), 30);
+      assert.equal(await quick, true);
+      assert.ok(Date.now() - t0 < 900, `took ${Date.now() - t0} ms`);
+      assert.deepEqual(statuses, ['running']);
+      // after it, an exit is a drop like any other — not the start's error
+      child.emit('exit', 1, null);
+      assert.deepEqual(statuses, ['running', 'stopped']);
+      // a core that says nothing (log level error / none): the whole window
+      child = stubChild();
+      t0 = Date.now();
+      assert.equal(await xm.start({ inbounds: [] }, 'xray'), true);
+      assert.ok(Date.now() - t0 >= START_GRACE_MS - 50, `took ${Date.now() - t0} ms`);
+      child.emit('exit', 0, null);
+      // a crash before the line: the core's own words, as before
+      child = stubChild();
+      const bad = xm.start({ inbounds: [] }, 'xray');
+      setTimeout(() => { child.stdout.emit('data', Buffer.from('Failed to start: app/proxyman/inbound: failed to listen TCP on 10808 > bind: address already in use\n')); child.emit('exit', 255, null); }, 20);
+      await assert.rejects(bad, /address already in use/);
+    } finally { fakeSpawn = null; }
+  });
+});
+
+test('W10: a test core is measured once its SOCKS port answers, not after a fixed 500 ms', async () => {
+  assert.deepEqual(socksInboundOf({ inbounds: [{ tag: 'http-in', protocol: 'http', port: 2 }, { tag: 'x', protocol: 'socks', port: 3 }, { tag: 'socks-in', protocol: 'socks', port: 4 }] }), { port: 4 });
+  assert.deepEqual(socksInboundOf({ inbounds: [{ protocol: 'socks', port: 7 }] }), { port: 7 });
+  assert.equal(socksInboundOf({ inbounds: [{ port: 1 }] }), null);
+  assert.equal(socksInboundOf({}), null);
+  const net = require('node:net');
+  const [port] = await getFreePorts(1);
+  // nothing listening: the cap
+  let t0 = Date.now();
+  assert.equal(await untilListening(port, 150), false);
+  assert.ok(Date.now() - t0 >= 140);
+  // a listener that comes up at 80 ms is seen within a poll or two, not at the cap
+  const srv = net.createServer((s) => s.destroy());
+  setTimeout(() => srv.listen(port, '127.0.0.1'), 80);
+  t0 = Date.now();
+  try {
+    assert.equal(await untilListening(port, 3000), true);
+    assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+  } finally { srv.close(); }
+});
+
+/* ------------- plan 02 W5: the connect's loopback ports kept while they are free ------------- */
+
+test('W5: portKeeper hands back the last pair while both are free, a new pair when either is taken', async () => {
+  const { portKeeper, portIsFree } = require('../src/main/xrayManager');
+  let fresh = 0;
+  const taken = new Set();
+  const k = portKeeper({ fresh: async (n) => { fresh++; return Array.from({ length: n }, (_, i) => 40000 + fresh * 10 + i); }, isFree: async (p) => !taken.has(p) });
+  const a = await k.take(2);
+  assert.deepEqual(a, [40010, 40011]);
+  assert.deepEqual(await k.take(2), a, 'free: the same two');
+  assert.equal(fresh, 1);
+  taken.add(40011);   // the old core still holds one (a server switch over a live core)
+  const b = await k.take(2);
+  assert.deepEqual(b, [40020, 40021]);
+  taken.clear();
+  assert.deepEqual(await k.take(2), b, 'the new pair is the one kept from then on');
+  assert.deepEqual(await k.take(3), [40030, 40031, 40032], 'another count: fresh');
+  const broken = portKeeper({ fresh: async () => [1, 2], isFree: async () => { throw new Error('x'); } });
+  await broken.take(2);
+  assert.deepEqual(await broken.take(2), [1, 2]);
+  // the real check: a listening port is not free, a closed one is
+  const net = require('node:net');
+  const srv = net.createServer();
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port;
+  assert.equal(await portIsFree(port), false);
+  await new Promise((r) => srv.close(r));
+  assert.equal(await portIsFree(port), true);
+});

@@ -18,7 +18,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { psArgs } = require('./tunPlatform');
+const { psArgs, psQuote } = require('./tunPlatform');
 
 // Every proxy operation runs one at a time (see serial below), so one command
 // that hangs — a PowerShell that never returns — would wedge every connect,
@@ -41,16 +41,43 @@ const regDword = (name, v) => ['add', WIN_REG, '/v', name, '/t', 'REG_DWORD', '/
 const regSz = (name, v) => ['add', WIN_REG, '/v', name, '/t', 'REG_SZ', '/d', String(v), '/f'];
 const regDelete = (name) => ['delete', WIN_REG, '/v', name, '/f'];
 
+/** The PowerShell lines that tell WinINet the settings changed, so apps pick them up without a restart. Never fail. */
+const WIN_REFRESH_LINES = [
+  '$sig = @"',
+  '[System.Runtime.InteropServices.DllImport("wininet.dll", SetLastError=true)]',
+  'public static extern bool InternetSetOption(IntPtr h, int o, IntPtr b, int l);',
+  '"@',
+  'try {',
+  '  $t = Add-Type -MemberDefinition $sig -Name N -Namespace W -PassThru -ErrorAction Stop',
+  '  [void]$t::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0)', // INTERNET_OPTION_SETTINGS_CHANGED
+  '  [void]$t::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0)', // INTERNET_OPTION_REFRESH
+  '} catch {}'
+];
+
 /**
- * The server and the list first, the switch LAST: a write that fails or times
+ * Our proxy in ONE PowerShell (plan 02 W7): the three values, then the
+ * WinINet refresh — it was three `reg add` and a PowerShell after them. The
+ * server and the list first, the switch LAST, each write stopping the script
+ * when it fails (exit 1, nothing after it runs): a write that fails or times
  * out on the way leaves no proxy switched on over a half-set configuration.
+ * The journal's snapshot stays a step of its own BEFORE this one.
  */
+function winEnableScript(proxyServer) {
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$k = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'",
+    'try {',
+    `  Set-ItemProperty -Path $k -Name ProxyServer -Value ${psQuote(proxyServer)} -Type String`,
+    `  Set-ItemProperty -Path $k -Name ProxyOverride -Value ${psQuote(WIN_BYPASS)} -Type String`,
+    '  Set-ItemProperty -Path $k -Name ProxyEnable -Value 1 -Type DWord',
+    '} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }',
+    "$ErrorActionPreference = 'Continue'",
+    ...WIN_REFRESH_LINES
+  ].join('\n');
+}
+
 async function enableWindows(host, httpPort, exec = run) {
-  const proxyServer = `${host}:${httpPort}`;
-  await exec('reg', regSz('ProxyServer', proxyServer));
-  await exec('reg', regSz('ProxyOverride', WIN_BYPASS));
-  await exec('reg', regDword('ProxyEnable', 1));
-  await refreshWindows(exec);
+  await exec('powershell', psArgs(winEnableScript(`${host}:${httpPort}`)));
 }
 
 async function disableWindows(exec = run) {
@@ -60,18 +87,31 @@ async function disableWindows(exec = run) {
 
 // Notify WinINet that settings changed so apps pick it up without restart.
 function refreshWindows(exec = run) {
-  const ps = [
-    '$sig = @"',
-    '[System.Runtime.InteropServices.DllImport("wininet.dll", SetLastError=true)]',
-    'public static extern bool InternetSetOption(IntPtr h, int o, IntPtr b, int l);',
-    '"@',
-    'try {',
-    '  $t = Add-Type -MemberDefinition $sig -Name N -Namespace W -PassThru -ErrorAction Stop',
-    '  [void]$t::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0)', // INTERNET_OPTION_SETTINGS_CHANGED
-    '  [void]$t::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0)', // INTERNET_OPTION_REFRESH
-    '} catch {}'
-  ].join('\n');
-  return exec('powershell', psArgs(ps));
+  return exec('powershell', psArgs(WIN_REFRESH_LINES.join('\n')));
+}
+
+/**
+ * `reg query` of the Internet Settings key → the snapshot's shape (parseWinProxy),
+ * or null when it lists none of the values. reg prints in the console's code
+ * page: fine for the one check that reads it (repairSystemProxy's leftover of
+ * ours), which compares against our own ASCII server and list — anything else
+ * is not ours either way. Lines: `    <name>    REG_<type>    <data>`.
+ */
+function parseRegProxy(text) {
+  const vals = {};
+  for (const line of String(text == null ? '' : text).split(/\r?\n/)) {
+    const m = /^\s+(\S+)\s{4}(REG_\w+)(?:\s{4}(.*))?$/.exec(line);
+    if (m) vals[m[1]] = { type: m[2], data: m[3] == null ? '' : m[3] };
+  }
+  const want = ['ProxyEnable', 'ProxyServer', 'ProxyOverride', 'AutoConfigURL'];
+  if (!want.some((k) => k in vals)) return null;
+  const str = (k) => (k in vals ? vals[k].data : null);
+  let enable = null;
+  if ('ProxyEnable' in vals) {
+    const n = /^0x[0-9a-f]+$/i.test(vals.ProxyEnable.data) ? parseInt(vals.ProxyEnable.data, 16) : Number(vals.ProxyEnable.data);
+    enable = Number.isNaN(n) ? null : n;
+  }
+  return { ProxyEnable: enable, ProxyServer: str('ProxyServer'), ProxyOverride: str('ProxyOverride'), AutoConfigURL: str('AutoConfigURL') };
 }
 
 /**
@@ -595,10 +635,12 @@ function repairSystemProxy(opts = {}) {
       return r === 'not-ours' ? 'dropped' : 'restored';
     }
     // No journal: only a pre-journal leftover on OUR port is left to look
-    // for, and only on Windows — nothing to ask PowerShell otherwise.
+    // for, and only on Windows. One `reg query`, not a PowerShell (plan 02
+    // W7): this runs at every launch, and an auto-connect's proxy step queues
+    // behind it (serial).
     if (platform !== 'win32' || !opts.legacyServer) return null;
     let cur = null;
-    try { cur = parseWinProxy(await exec('powershell', psArgs(WIN_SNAPSHOT_PS))); } catch { /* unknown */ }
+    try { cur = parseRegProxy(await exec('reg', ['query', WIN_REG])); } catch { /* unknown */ }
     // No record says we set it, so our exact list must, as well as a port nobody answers on.
     if (cur && Number(cur.ProxyEnable) === 1 && cur.ProxyOverride === WIN_BYPASS
         && await ownsWin(cur, { ours: opts.legacyServer }, 'launch', probe)) {
@@ -643,5 +685,6 @@ function restoreSystemProxySync(opts = {}) {
 
 module.exports = {
   setSystemProxy, useProxyJournal, repairSystemProxy, restoreSystemProxySync,
-  parseMacServices, enableMac, disableMac, parseWinProxy, parseMacProxy, probeListener, WIN_BYPASS
+  parseMacServices, enableMac, disableMac, parseWinProxy, probeListener, WIN_BYPASS,
+  parseRegProxy, winEnableScript
 };

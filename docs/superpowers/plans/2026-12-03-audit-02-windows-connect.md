@@ -10,6 +10,10 @@
 
 **Source of the findings:** static read of commit `c04e45b` (v1.47.5). Paths are under `src/main/` unless written in full. **Nothing was timed.** Every "saves" below is an assumption until Task W0 measures it.
 
+## Status after phase 4 (branch `fix/phase-4-windows`, 2026-12-03)
+
+Done, with tests, nothing timed (KI-086 lists what only Windows can confirm): W1, W2, W4, W5, W6, W7, W8 (and its Android twin, R7a only), W9 (1)–(4), W10, W11, W13, W14, W15, W18, W19. Partly: W12 (timeouts on the read-only queries and the strict reader for the update check; the six exec wrappers are not merged into one `exec.js`). Not done: W3 (KI-085). Where the code differs from the text above: W10 ends the grace on the core's own "started" line, not on a TCP probe of the SOCKS port (another client on the same port — v2rayN's default — would answer the probe while our core fails to bind); a test core's 500 ms does use the port probe (its port was picked free a moment before). W14 lives in `ProcWatcher`, which both hosts share. W19's `UsageMeter.prune` runs at launch, not at a delete the window can still undo.
+
 ## The headline, read from the code [V-audit; the lines marked [V] were re-read]
 
 One default Windows connect (sing-box TUN, system proxy on, standard guard, LAN sharing off, kill switch off) runs in series:

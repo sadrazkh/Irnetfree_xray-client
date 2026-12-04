@@ -1,0 +1,44 @@
+{
+  "about": "Console text from the OpenWrt QEMU job of run 47182484709 (2026-12-03), read from the job annotations. The driver typed a 542-character line (with its marker); the guest shell echoed it back through its line editor wrapped at 80 columns, cut, and then showed its continuation prompt. typed: the line as the tty echoed it in full (24.10.2 only). echoed: the editor rows, from the prompt to the continuation prompt, verbatim.",
+  "typed": "t0=$(date +%s); until ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; do [ $(($(date +%s) - t0)) -lt 300 ] || break; sleep 1; done; if ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; then echo \"the LAN up (netifd): yes, after $(($(date +%s) - t0)) s\"; else echo \"the LAN up (netifd): not within 300 s\"; ip addr; ip route; echo '-- still running:'; ps w | grep -v '\\]$'; logread 2>/dev/null | tail -n 10; false; fi; echo IRNF_4_rc=$?",
+  "echoed": {
+    "24.10.2": {
+      "job": 144525355271,
+      "rows": [
+        "root@OpenWrt:~# t0=$(date +%s); until ubus call network.interface.lan status 2>/",
+        "",
+        "dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; do [ $(($(date +%s)",
+        "",
+        " - t0)) -lt 300 ] || break; sleep 1; done; if ubus call network.interface.lan st",
+        "",
+        "atus 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; then echo \"",
+        "",
+        "the LAN up (netifd): yes, after $(($(date +%s) - t0)) s\"; else echo \"the LAN up ",
+        "",
+        "(netifd): not within 300 s\"; ip addr; ip route; echo '-- still running:'; ps w |",
+        "",
+        " grep -v '\\]$'; logread 2>/dev/null | tail -n ",
+        "> "
+      ]
+    },
+    "23.05.5": {
+      "job": 144525355236,
+      "rows": [
+        "root@OpenWrt:/# t0=$(date +%s); until ubus call network.interface.lan status 2>/",
+        "",
+        "dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; do [ $(($(date +%s)",
+        "",
+        " - t0)) -lt 300 ] || break; sleep 1; done; if ubus call network.interface.lan st",
+        "",
+        "atus 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null | grep -qx true; then echo \"",
+        "",
+        "the LAN up (netifd): yes, after $(($(date +%s) - t0)) s\"; else echo \"the LAN up ",
+        "",
+        "(netifd): not within 300 s\"; ip addr; ip route; echo '-- still running:'; ps w |",
+        "",
+        " grep -v '\\]$'; logread 2>/dev/null | tail -n ",
+        "> "
+      ]
+    }
+  }
+}

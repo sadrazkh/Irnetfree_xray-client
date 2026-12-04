@@ -428,6 +428,26 @@ test('not elevated: the launch sweep runs nothing and forgets nothing — an ele
   } finally { h.done(); }
 });
 
+test('the launch sweep asks the elevation question only when the journal holds something to remove (plan 02 W1)', async () => {
+  const h = setup();
+  try {
+    let TunManager = freshTunManager();
+    let asked = 0;
+    const launch = h.make(TunManager);
+    launch.isElevated = () => { asked++; return true; };
+    assert.equal(await launch.recoverRoutesWindows(), 0);
+    assert.equal(asked, 0, 'nothing journaled: no `net session` before the window exists');
+    officeLaptop();
+    await h.make(TunManager).start(10808, [SERVER], ['10.255.0.1']);
+    fake.crash();
+    TunManager = freshTunManager();                                 // the next launch, with a route left behind
+    const next = h.make(TunManager);
+    next.isElevated = () => { asked++; return true; };
+    assert.equal(await next.recoverRoutesWindows(), 1);
+    assert.equal(asked, 1);
+  } finally { h.done(); }
+});
+
 test('a teardown whose delete fails keeps the record for the next launch (the exit hook’s too)', async () => {
   const h = setup();
   try {

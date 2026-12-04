@@ -244,7 +244,12 @@ test('both mirrors: past the core’s start every gate gives way, and only a dis
     // the only bare abandonments left after it: the start's own catch (a core
     // that died on start — nothing left to stop) and giveWay's answer
     assert.equal([...after.matchAll(/return abandoned;/g)].length, 2, `${label}: a gate after the start that does not give way`);
-    assert.ok([...after.matchAll(/return giveWay\(/g)].length >= 4, `${label}: every gate after the start gives way`);
+    // (plan 02 W9 (4): the system proxy's own gate is the tunnel's now — the proxy is set beside the
+    // tunnel and awaited before that gate — so main.js has three of them, the service more)
+    assert.ok([...after.matchAll(/return giveWay\(/g)].length >= 3, `${label}: every gate after the start gives way`);
+    const proxy = after.indexOf('if (proxyStep) await proxyStep;');
+    assert.notEqual(proxy, -1, `${label}: the proxy step is awaited`);
+    assert.match(after.slice(proxy), /^if \(proxyStep\) await proxyStep;\n(?:\s*\/\/[^\n]*\n)*\s*if \(stale\(\)\) \{/, `${label}: …right before the gate that gives way for it`);
     const give = sliceBetween(body, 'const giveWay = async (', 'return abandoned;', { label });
     assert.match(give, /if \(connGen === disconnectGen/, `${label}: a newer connect owns what it finds`);
     assert.match(give, /ownCore && xray\.proc === ownCore/, `${label}: only the core this call started, while it is still the one running`);
@@ -340,4 +345,88 @@ test('main.js: the tray’s Disconnect is the Cancel while connecting, and a con
   assert.match(send, /if \(channel === 'status' && payload && payload\.state\) lastStatus = payload\.state;/);
   assert.ok(send.indexOf('lastStatus = payload.state') < send.indexOf('refreshTray()'), 'recorded before the tray is rebuilt from it');
   assert.match(MAIN, /^let lastStatus = 'disconnected';$/m);
+});
+
+/* ---------- plan 02 W9: steps that wait on nothing run side by side, each gated where its answer is used ---------- */
+
+test('W9: the hello check and the NIC read run beside the steps before them; a Cancel while the check is out still gives way before anything starts', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-cancel-'));
+  dirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'store.json'), JSON.stringify({ servers: [A, B], routerDefaultsApplied: true, settings: Object.assign({}, BASE) }));
+  const state = fakes.makeState();
+  const ctl = {};
+  let hello = gate();
+  const order = [];
+  const service = createService({
+    dataDir: dir,
+    deps: fakes.deps(state, {
+      xray: coreFactory(state, ctl),
+      pathReadsHello: async () => { order.push('hello:asked'); const v = await hello.p; order.push('hello:answered'); return v; }
+    })
+  });
+  t.after(() => service.shutdown());
+  const statuses = [];
+  service.onEvent((ch, p) => { if (ch === 'status') statuses.push(p.state); });
+  // the backend the connect finds first (built at start) is the one the early read asks
+  for (const inner of state.inners) inner.physicalInterface = async () => { order.push('nic:read'); return { name: 'wan9', ifIndex: null, gateway: '10.9.0.1' }; };
+
+  const connecting = service.invoke('connect', A.id);
+  await until(() => order.includes('hello:asked') && order.includes('nic:read'), 'the check and the NIC read both out');
+  assert.equal(order.includes('hello:answered'), false, 'both started while the check has not answered: side by side');
+  await service.invoke('disconnect');   // the Cancel, while the check is out
+  hello.open(null);
+  assert.deepEqual(await connecting, { ok: false, stale: true });
+  await sleep(30);
+  assert.equal(state.xray.starts.length, 0, 'no core started');
+  assert.equal(state.events.includes('gateway:start'), false, 'no gateway built');
+  assert.equal(statuses.includes('connected'), false);
+
+  // …and a connect that runs through uses the early read where it always did
+  hello = gate();
+  order.length = 0;
+  const second = service.invoke('connect', A.id);
+  await until(() => order.includes('hello:asked'), 'the check out');
+  hello.open(false);
+  assert.equal((await second).ok, true);
+  assert.equal(order.filter((x) => x === 'nic:read').length, 1, 'one NIC read per connect');
+  const cfg = state.xray.starts.at(-1).config;
+  assert.equal(cfg.outbounds.find((o) => o.tag === 'direct').streamSettings.sockopt.interface, 'wan9');
+});
+
+test('W9 (4): the system proxy is set beside the tunnel, and the gate after the tunnel waits for both', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-cancel-'));
+  dirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'store.json'), JSON.stringify({ servers: [A, B], routerDefaultsApplied: true, settings: Object.assign({}, BASE, { systemProxy: true }) }));
+  const state = fakes.makeState();
+  let proxyGate = gate();
+  const proxy = [];
+  const service = createService({
+    dataDir: dir,
+    deps: fakes.deps(state, { xray: coreFactory(state, {}), setSystemProxy: async (on) => { state.events.push('proxy:' + on); if (on) await proxyGate.p; proxy.push(on); } })
+  });
+  t.after(() => service.shutdown());
+  const statuses = [];
+  service.onEvent((ch, p) => { if (ch === 'status') statuses.push(p.state); });
+  const connecting = service.invoke('connect', A.id);
+  await until(() => state.events.includes('gateway:start'), 'the gateway starting');
+  assert.ok(state.events.indexOf('proxy:true') < state.events.indexOf('gateway:start'), 'asked first…');
+  assert.deepEqual(proxy, [], '…and still out while the tunnel comes up: side by side');
+  await sleep(20);
+  assert.equal(statuses.includes('connected'), false, 'not connected before the proxy is done');
+  proxyGate.open();
+  assert.equal((await connecting).ok, true);
+  assert.deepEqual(proxy, [true]);
+  assert.equal(statuses.at(-1), 'connected');
+  // a Cancel while the proxy is out: the gate after the tunnel gives way for both
+  await service.invoke('disconnect');
+  proxyGate = gate();
+  const again = service.invoke('connect', A.id);
+  await until(() => state.events.filter((e) => e === 'proxy:true').length === 2, 'the proxy asked again');
+  await service.invoke('disconnect');
+  proxyGate.open();
+  assert.deepEqual(await again, { ok: false, stale: true });
+  await sleep(30);
+  assert.equal(state.xray.running, false, 'no core left running');
+  assert.ok(state.gateways.every((g) => !g.active), 'no gateway left up');
+  assert.equal(statuses.at(-1), 'disconnected');
 });

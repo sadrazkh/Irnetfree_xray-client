@@ -27,6 +27,7 @@ const os = require('os');
 const { execFile, execFileSync } = require('child_process');
 const { engine, engineExe } = require('./engines');
 const { versionNumber, cmpVersion } = require('./assetUpdater');
+const { psQuote } = require('./tunPlatform');
 const { CORE_IDS, CORE_NAMES, SUGGESTED, TAG_RE, STABLE_COUNT, PRERELEASE_COUNT, fullVersion, isPrerelease } = require('./coreVersions');
 
 const GEO_BASE = 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download';
@@ -192,8 +193,7 @@ function downloadFile(url, dest, onProgress, opts = {}) {
 
 /** Unpack a release archive into `dir`: .zip, or .tar.gz (sing-box off Windows). */
 function extractArchive(archive, dir) {
-  if (/\.zip$/i.test(archive)) unzip(archive, dir);
-  else untar(archive, dir);
+  return /\.zip$/i.test(archive) ? unzip(archive, dir) : untar(archive, dir);
 }
 
 /**
@@ -254,19 +254,46 @@ function tmpDir(tag) {
   return d;
 }
 
-function unzip(zipPath, destDir) {
-  if (os.platform() === 'win32') {
-    execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      `Expand-Archive -LiteralPath '${zipPath}' -DestinationPath '${destDir}' -Force`],
-      { windowsHide: true });
-  } else {
-    execFileSync('unzip', ['-o', zipPath, '-d', destDir], { stdio: 'ignore' });
-  }
+/** How long an extraction may take: a core's archive is tens of MB, Expand-Archive is slow, a hung one must still end. */
+const EXTRACT_TIMEOUT_MS = 180000;
+
+/** execFile as a promise that rejects with what the command said. */
+function runFile(cmd, args, opts) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, opts, (err, stdout, stderr) => {
+      if (err) return reject(new Error(String(stderr || err.message || err).trim() || `${cmd} failed`));
+      resolve(String(stdout || ''));
+    });
+  });
 }
 
-/** Extract a .tar.gz (used by sing-box's non-Windows releases). */
-function untar(tgzPath, destDir) {
-  execFileSync('tar', ['-xzf', tgzPath, '-C', destDir], { stdio: 'ignore' });
+/**
+ * The argv of the Windows extraction. Both paths are PowerShell-quoted
+ * (tunPlatform.psQuote): the temp dir carries the Windows user name, and a
+ * name with an apostrophe ended the old literal early — a broken command, or
+ * worse, a command of the name's making.
+ */
+function expandArchiveArgs(zipPath, destDir) {
+  return ['-NoProfile', '-NonInteractive', '-Command',
+    `Expand-Archive -LiteralPath ${psQuote(zipPath)} -DestinationPath ${psQuote(destDir)} -Force`];
+}
+
+/**
+ * Unpack a .zip into `destDir`. Asynchronous (plan 02 W11): the synchronous
+ * call froze the whole app — window, tray, the live connection's stats — for
+ * the extraction, on a manual install and on the weekly auto-update alike.
+ * `run` is the runner (injected by the tests), `platform` the OS.
+ */
+function unzip(zipPath, destDir, { run = runFile, platform = os.platform() } = {}) {
+  if (platform === 'win32') {
+    return run('powershell', expandArchiveArgs(zipPath, destDir), { windowsHide: true, timeout: EXTRACT_TIMEOUT_MS }).then(() => {});
+  }
+  return run('unzip', ['-o', zipPath, '-d', destDir], { timeout: EXTRACT_TIMEOUT_MS }).then(() => {});
+}
+
+/** Extract a .tar.gz (used by sing-box's non-Windows releases). Asynchronous, as unzip. */
+function untar(tgzPath, destDir, { run = runFile } = {}) {
+  return run('tar', ['-xzf', tgzPath, '-C', destDir], { timeout: EXTRACT_TIMEOUT_MS }).then(() => {});
 }
 
 /** Recursively find the first file whose basename matches (case-insensitive). */
@@ -426,7 +453,7 @@ class Downloader {
     this.log(`Downloading ${asset.name} (${rel.tag_name})…`);
     await downloadFile(asset.browser_download_url, archive, (p) => this.onProgress('sing-box', p));
     this.log('Extracting sing-box…');
-    if (/\.zip$/i.test(asset.name)) unzip(archive, work); else untar(archive, work);
+    await extractArchive(archive, work);
     const exeName = os.platform() === 'win32' ? 'sing-box.exe' : 'sing-box';
     const exe = findFile(work, exeName);
     if (!exe) throw new Error('sing-box binary not found in archive');
@@ -454,7 +481,7 @@ class Downloader {
     this.log(`Downloading ${want} (${eng.label} ${rel.tag_name})…`);
     await downloadFile(asset.browser_download_url, zip, (p) => this.onProgress(engineId, p));
     this.log(`Extracting ${eng.label}…`);
-    unzip(zip, work);
+    await unzip(zip, work);
     const inArchive = os.platform() === 'win32' ? 'xray.exe' : 'xray';   // upstream's name inside the zip
     const exe = findFile(work, inArchive);
     if (!exe) throw new Error('xray binary not found in archive');
@@ -704,7 +731,7 @@ class Downloader {
     this.log(`Downloading ${want} (${rel.tag_name})…`);
     await downloadFile(asset.browser_download_url, zip, (p) => this.onProgress('tun2socks', p));
     this.log('Extracting tun2socks…');
-    unzip(zip, work);
+    await unzip(zip, work);
     const exeName = os.platform() === 'win32' ? '.exe' : '';
     // archive names the binary like tun2socks-windows-amd64.exe
     let exe = findFile(work, this.tun2socksAssetName().replace('.zip', exeName));
@@ -722,7 +749,7 @@ class Downloader {
     const zip = path.join(work, 'wintun.zip');
     this.log('Downloading wintun.dll…');
     await downloadFile(WINTUN_URL, zip, (p) => this.onProgress('wintun', p));
-    unzip(zip, work);
+    await unzip(zip, work);
     const archDir = os.arch() === 'arm64' ? 'arm64' : 'amd64';
     let dll = findFile(path.join(work, 'wintun', 'bin', archDir), 'wintun.dll');
     if (!dll) dll = findFile(work, 'wintun.dll');
@@ -784,4 +811,4 @@ class Downloader {
   cleanup(dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
 }
 
-module.exports = { Downloader, downloadFile, fetchJSON, runVersion, RELEASES_TTL_MS, RELEASES_PER_PAGE, RELEASES_MAX_PAGES };
+module.exports = { Downloader, downloadFile, fetchJSON, runVersion, RELEASES_TTL_MS, RELEASES_PER_PAGE, RELEASES_MAX_PAGES, unzip, untar, expandArchiveArgs };

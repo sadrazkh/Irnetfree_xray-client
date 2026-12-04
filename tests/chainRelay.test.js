@@ -140,10 +140,42 @@ test('advanced routing and the pool: a chain target rides the relay too, and its
 test('the desktop and the router hand every connect and reload a relay port of its own', () => {
   for (const f of ['src/main/main.js', 'src/server/service.js']) {
     const src = R(f);
-    assert.equal((src.match(/const \[apiCtlPort, chainRelayPort\] = await getFreePorts\(2\);/g) || []).length, 1, f + ': connect');
+    // plan 02 W5: the connect's two ports come from the keeper — the last connect's while they are free
+    assert.equal((src.match(/const \[apiCtlPort, chainRelayPort\] = await connectPorts\.take\(2\);/g) || []).length, 1, f + ': connect');
+    assert.equal((src.match(/const connectPorts = portKeeper\(\);/g) || []).length, 1, f + ': one keeper per host');
     assert.equal((src.match(/const \[freePort, chainRelayPort\] = await getFreePorts\(2\);/g) || []).length, 1, f + ': reload');
   }
   const kt = R('android/app/src/main/java/com/irnetfree/vpn/vpn/XrayVpnService.kt');
   assert.match(kt, /val relayPort = if \(engine == EngineChoice\.SINGBOX\) 0 else freeLocalPort\(setOf\(s\.socksPort, s\.httpPort, metricsPort\)\)/);
   assert.match(kt, /metricsPort = metricsPort, relayPort = relayPort,/);
+});
+
+/* ---------- plan 02 W5: the connect's ports kept — every plan kind builds the same bytes ---------- */
+
+test('W5: with the same two ports every plan kind builds byte-identical configs (one -test cache key); other ports change only those numbers', () => {
+  const { resolveBaseTargets } = require('../src/main/routingProfiles');
+  const byId = { h: H, x: X, y: Y };
+  const grp = G.groupRecord({ id: 'g', name: 'G', members: [{ id: 'x' }, { id: 'y' }] }, byId);
+  const withBase = resolveBaseTargets({ rules: [{ type: 'domain', value: 'corp.example', target: 'base' }, { type: 'ip', value: '10.20.0.0/16', target: 'chain:c1' }], def: 'base', defVia: 'inherit', base: 'h' });
+  const plans = {
+    single: { mode: 'single', server: X },
+    'single group': { mode: 'single', server: grp },
+    chain: { mode: 'chain', chain: [H, X] },
+    'chain with a group': { mode: 'chain', chain: [H, grp] },
+    pool: { mode: 'pool', entries: [{ id: 'e1', target: 'chain:c1', socksPort: 20001 }, { id: 'e2', target: 'g', socksPort: 20002 }], primary: 'x', serversById: { h: H, x: X, y: Y, g: grp }, chainsById: { c1: [H, X] }, chain: [] },
+    'advanced, no base': { mode: 'advanced', serversById: { h: H, x: X, g: grp }, chainsById: { c1: [H, X] }, chain: [], rules: [{ type: 'ip', value: '10.20.0.0/16', target: 'chain:c1' }, { type: 'domain', value: 'g.example', target: 'g' }], def: 'x', base: null, defVia: 'inherit', useMode: false },
+    'advanced with a base': { mode: 'advanced', serversById: { h: H, x: X, g: grp }, chainsById: { c1: [H, X] }, chain: [], rules: withBase.rules, def: withBase.def, defVia: withBase.defVia, base: 'h', useMode: false }
+  };
+  const A = { apiCtlPort: 41750, chainRelayPort: 41751 };
+  const Bp = { apiCtlPort: 52750, chainRelayPort: 52751 };
+  for (const [kind, plan] of Object.entries(plans)) {
+    const first = JSON.stringify(B.buildConfig(plan, S(A)));
+    const again = JSON.stringify(B.buildConfig(plan, S(A)));
+    assert.equal(again, first, `${kind}: the same ports, the same bytes`);
+    const other = JSON.stringify(B.buildConfig(plan, S(Bp)));
+    assert.equal(other.split('52750').join('41750').split('52751').join('41751'), first, `${kind}: only the two numbers differ`);
+    assert.ok(!first.includes('52750') && !first.includes('52751'));
+  }
+  // the relay is there for the chains (the ports are not idle numbers)
+  assert.equal(relayIn(B.buildConfig(plans.chain, S(A))).port, 41751);
 });

@@ -384,7 +384,11 @@ for n in 1 2 3; do
 	wait_back "crash $n of 3" 240
 	[ "$(core_xray)" != "$OLD" ] || { echo "still the old core"; exit 1; }
 done
-WAITS="$(logread | sed -n "/$LOOP/,\$p" | sed -n 's/.*dropped again [0-9]*s after it was rebuilt.*waiting \([0-9.]*\)s before the next rebuild.*/\1/p' | tr '\n' ' ')"
+# Each wait before the next rebuild, in either of the service's two words for it: a drop soon after a rebuild that
+# held ("dropped again … waiting Ns"), or an attempt that failed ("Reconnect failed — retrying in Ns"). Since D-037 a
+# rebuild is checked before it counts as held, so a kill that lands inside that check (this loop kills as soon as the
+# gateway is back) is a failed attempt, said the second way (KI-087).
+WAITS="$(logread | sed -n "/$LOOP/,\$p" | sed -n -e 's/.*dropped again [0-9]*s after it was rebuilt.*waiting \([0-9.]*\)s before the next rebuild.*/\1/p' -e 's/.*Reconnect failed.*retrying in \([0-9.]*\)s.*/\1/p' | tr '\n' ' ')"
 echo "waits before each rebuild (s): $WAITS"
 echo "$WAITS" | awk '{ if (NF < 3) exit 1; for (i = 2; i <= NF; i++) if ($i + 0 <= $(i - 1) + 0) exit 1 }' \
 	|| { echo "the waits did not grow across the crash loop"; exit 1; }

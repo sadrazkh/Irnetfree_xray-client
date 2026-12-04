@@ -72,7 +72,10 @@ test('tunPlatform: every adapter / gateway query switches to UTF-8 and decodes t
       'the physical interface keeps its non-ASCII name — xray binds to exactly this string');
     assert.equal(await P.getTunIfIndex('IRNetFree'), '23');
     assert.equal(await P.waitForAdapter('IRNetFree', 1000), true);
-    assert.ok(calls.length >= 4);
+    // plan 02 W4: the name rides the route query's own (UTF-8) PowerShell as its InterfaceAlias — no
+    // Get-NetAdapter -InterfaceIndex after it; three queries, every one switched to UTF-8
+    assert.ok(calls.length >= 3);
+    assert.ok(!calls.some(([, args]) => /-InterfaceIndex/.test(args[args.length - 1])));
     for (const [cmd, args] of calls) {
       assert.equal(cmd, 'powershell');
       assertUtf8Call(args, /Get-Net(Route|Adapter)/, 'tunPlatform');

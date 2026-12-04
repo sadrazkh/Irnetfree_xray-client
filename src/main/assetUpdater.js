@@ -180,4 +180,4 @@ class AssetUpdater {
   }
 }
 
-module.exports = { AssetUpdater, cmpVersion, versionNumber, WEEK_MS, CORES };
+module.exports = { AssetUpdater, cmpVersion, versionNumber, WEEK_MS };

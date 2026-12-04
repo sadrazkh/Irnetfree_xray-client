@@ -15,7 +15,7 @@ Data dir: Electron `userData` (`dataDir` in `main.js`); headless `IRNETFREE_DATA
 |---|---|---|---|
 | `store.json` | Servers, subscriptions, settings, chains, groups, pool, routing profiles, lanUsers, selection | `Store`: atomic tmp + fsync + rename, bad file quarantined as `.corrupt-<ts>` | `src/main/store.js`; `store = new Store` |
 | `usage.json` | Traffic per config, `multiWanUsage` | Same class, its own file so counters do not rewrite the server list | comment at `usage` in `main.js` |
-| `site-usage.json` | Traffic by site, router | `siteStore` | `service.js` |
+| `site-usage.json` | Traffic by site (desktop since phase 4 — read once from the old `usage.json` key `siteUsage`, which goes at the first save — and router) | `siteStore` | `main.js`, `service.js` |
 | `tun-state.json` | Leak guard's record of what to restore after a crash | Written before the first adapter is touched | `leakGuard.js` header, `STATE_FILE` |
 | `proxy-journal.json` (`proxy-journal-server.json` headless) | System proxy as it was | `useProxyJournal` | `main.js`, `service.js` |
 | `remote.json` (mode 0600) | Relay and cloudflared settings, device token; never in a backup | `src/server/remote/api.js` | header of `api.js` |

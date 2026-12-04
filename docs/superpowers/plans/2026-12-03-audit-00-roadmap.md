@@ -23,8 +23,8 @@ The work is done in ten phases, one after the other. **Each phase starts only wh
 | 1 | v1.48.0-beta.1 | Release safety, CI, test foundations (no change in app behaviour) | 07 B1, B2, B3, B5 (interim: install the latest release), B7, B8, B10, B11, B12, B13, B18; 01 step 0; 03 U12, U14; 04 C6; 06 F4; 02 W0. Also: `main`'s CI, red since v1.47.5, made green | **done** (published 2026-12-03) |
 | 2 | beta.2 | Android: behaviour that is wrong today | 06 O1, I4, O2, O3, O6, O7, O9, I2, S1; 05 A1; 04 R4, C5, C11; 06 F1–F3 | **done** |
 | 3 | beta.3 | Desktop and router service: behaviour that is wrong today | 01 A1–A14; 06 O5, I7, I3, I5; 07 B5 (rest), B6 | **done** |
-| 3R | beta.4 | Reconnect without leaks (owner's report of 2026-12-03): one hard reconnect per platform, block during the gap, verify, fewer Android drops | [2026-12-03-reconnect-without-leaks.md](2026-12-03-reconnect-without-leaks.md) | — |
-| 4 | beta.5 | Windows connect speed | 02 W1–W19 | — |
+| 3R | beta.4 | Reconnect without leaks (owner's report of 2026-12-03): one hard reconnect per platform, block during the gap, verify, fewer Android drops | [2026-12-03-reconnect-without-leaks.md](2026-12-03-reconnect-without-leaks.md) | **done** |
+| 4 | beta.5 | Windows connect speed | 02 W1–W19 | **done** |
 | 5 | beta.6 | Renderer and router web UI speed | 03 U1–U11, U15–U17 | — |
 | 6 | beta.7 | Android runtime and core speed | 04 R1–R18, C1–C4, C8, C9, C12–C14 | — |
 | 7 | beta.8 | Android UI, and the smaller parity items | 05 A2–A17; 06 O8, O10–O16, I1, I6, I8–I16, G1 | — |

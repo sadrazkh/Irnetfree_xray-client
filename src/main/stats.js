@@ -141,13 +141,6 @@ class StatsPoller {
     this.cancelQuery = null;
   }
 
-  /**
-   * No-op: the metrics endpoint needs no binary. Kept because main.js and
-   * service.js mirror each other's call sites and both call it — removing it
-   * would break them, and that is out of this change's scope.
-   */
-  setBin(p) { this.binPath = p; }
-
   query() {
     const generation = this.generation;
     return new Promise((resolve) => {
@@ -346,7 +339,8 @@ function wgRides(plan) {
  * `proxy/wireguard: unexpected closed > io: read/write on closed pipe`, with
  * no name — said once a connection with the WireGuard and the config named:
  * that config is what is not working, not the WireGuard. reset(plan) at connect.
- *   onLine(line, lang) → { line, level } | null
+ *   onLine(line, lang) → { line, level } | null — `lang` may be a function, asked only for the
+ *   line that is said (plan 02 W18: every core line used to merge the whole settings for it)
  */
 class WgHopWatch {
   constructor() { this.rides = []; this.said = false; }
@@ -354,7 +348,7 @@ class WgHopWatch {
   onLine(line, lang) {
     if (this.said || !this.rides.length || !/proxy\/wireguard: unexpected closed|proxy\/wireguard:.*closed pipe/.test(String(line))) return null;
     this.said = true;
-    const fa = lang !== 'en';
+    const fa = (typeof lang === 'function' ? lang() : lang) !== 'en';
     const pairs = this.rides.map((r) => (fa ? `«${r.wg}» از «${r.hop}»` : `“${r.wg}” through “${r.hop}”`)).join(fa ? '، ' : ', ');
     return {
       line: this.rides.length === 1
