@@ -129,6 +129,10 @@ class DeepLinkTest {
         assertNull(DeepLink.pctDecode("%4"))
         assertNull(DeepLink.pctDecode("%ff"))
         assertNull(DeepLink.pctDecode("%C3%28"))
+        // ASCII hex only: Persian / Arabic-Indic digits are not hex, as decodeURIComponent (plan 06 I14)
+        assertNull(DeepLink.pctDecode("%۵۰"))
+        assertNull(DeepLink.pctDecode("%٥0"))
+        assertNull(DeepLink.pctDecode("%４１"))
         // the host of an http(s) URL, as the dialog names it
         assertEquals("h.example", DeepLink.hostOf("https://u:p@h.example:443/x?y#z"))
         assertNull(DeepLink.hostOf("https:///x"))

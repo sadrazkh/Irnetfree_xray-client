@@ -1206,7 +1206,7 @@ object LinkParser {
      * An ASCII hex digit's value, else -1. Not Character.digit, which also takes
      * every other script's digits — "%۵۰" (Persian five, zero) decoded to "P".
      */
-    private fun hexDigit(c: Char): Int = when (c) {
+    internal fun hexDigit(c: Char): Int = when (c) {
         in '0'..'9' -> c - '0'
         in 'a'..'f' -> c - 'a' + 10
         in 'A'..'F' -> c - 'A' + 10

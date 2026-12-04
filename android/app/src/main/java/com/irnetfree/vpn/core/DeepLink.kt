@@ -149,7 +149,8 @@ object DeepLink {
     /**
      * decodeURIComponent: every %XX is a byte, the bytes are UTF-8, and a `+` is
      * a `+`. A lone `%`, a non-hex digit or bytes that are not UTF-8 → null, as
-     * the JavaScript throws.
+     * the JavaScript throws. Hex digits are ASCII only (LinkParser.hexDigit, not
+     * Character.digit, which takes other scripts' digits: plan 06 I14).
      */
     internal fun pctDecode(s: String): String? {
         if (s.indexOf('%') < 0) return s
@@ -160,8 +161,8 @@ object DeepLink {
             val c = s[i]
             if (c != '%') { run.append(c); i++; continue }
             if (i + 2 >= s.length) return null
-            val hi = Character.digit(s[i + 1], 16)
-            val lo = Character.digit(s[i + 2], 16)
+            val hi = LinkParser.hexDigit(s[i + 1])
+            val lo = LinkParser.hexDigit(s[i + 2])
             if (hi < 0 || lo < 0) return null
             if (run.isNotEmpty()) { bytes.write(run.toString().toByteArray(Charsets.UTF_8)); run.setLength(0) }
             bytes.write(hi * 16 + lo)
