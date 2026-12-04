@@ -225,6 +225,17 @@ class Store(private val prefs: Prefs) {
         I18n.setLang(s.lang)   // the app's language: every screen redraws in it at once
     }
 
+    /**
+     * One change to the settings, made to the store's current value and saved (plan 05 A7):
+     * a screen's own copy, read when it opened and written back whole, undid what another
+     * screen had saved since. [change] is pure: it is handed the settings as they are now.
+     * → the settings as saved.
+     */
+    fun updateSettings(change: (AppSettings) -> AppSettings): AppSettings {
+        saveSettings(change(settings))
+        return settings
+    }
+
     /** Write the routing profiles, and `rp-default` into the settings keys (an older app and an old backup read those). */
     fun saveProfiles() {
         writeProfiles()

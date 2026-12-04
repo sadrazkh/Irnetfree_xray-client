@@ -384,6 +384,27 @@ class StoreTest {
         assertEquals(listOf("a", "b", "c", "d"), storedIds(prefs, "servers"))
     }
 
+    @Test fun updateSettings_eachChangeLandsOnTheCurrentSettings_noScreensCopyUndoesAnother_A7() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        // two screens opened on the same settings
+        val subsCopy = store.settings
+        val moreCopy = store.settings
+        // the old way: each writes its own copy back whole — the second undoes the first
+        store.saveSettings(subsCopy.copy(autoUpdateSubs = false))
+        store.saveSettings(moreCopy.copy(advancedMode = false))
+        assertEquals(true, store.settings.autoUpdateSubs)
+        // the reducer: each change is made to what is there now
+        store.updateSettings { cur: AppSettings -> cur.copy(autoUpdateSubs = false) }
+        val saved = store.updateSettings { cur: AppSettings -> cur.copy(logLevel = "debug") }
+        assertEquals(false, saved.autoUpdateSubs)
+        assertEquals("debug", saved.logLevel)
+        assertEquals(false, saved.advancedMode)
+        assertEquals(saved, store.settings)
+        // and written: the next store reads it
+        assertEquals(saved, Store(prefs).settings)
+    }
+
     @Test fun addServers_atTheEnd_theFirstSelectedOnlyWhenNothingIs_A14() {
         val store = Store(MapPrefs())
         assertTrue(store.addServers(listOf(srv("a"), srv("b"))))

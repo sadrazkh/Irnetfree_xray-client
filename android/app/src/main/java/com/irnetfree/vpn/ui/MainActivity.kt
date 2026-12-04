@@ -3751,7 +3751,7 @@ private fun proOption(fld: SfField, o: String): String {
 @Composable
 private fun SubsScreen(store: Store) {
     val ctx = LocalContext.current
-    observeStore()
+    val rev = observeStore()
     var url by remember { mutableStateOf("") }; var name by remember { mutableStateOf("") }
     // Fetches run in AppWork, one at a time, and apply even if you leave the
     // tab; this screen only shows them. It used to run them itself and end
@@ -3767,7 +3767,8 @@ private fun SubsScreen(store: Store) {
     // needs no background work and no extra permission: a list you are looking at
     // is the list worth being current. A failed attempt counts too (SubRefresh.due),
     // so a subscription that fails is not fetched again on every visit.
-    var settings by remember { mutableStateOf(store.settings) }
+    // read again whenever the store moves (plan 05 A7): never a copy older than what another screen saved
+    var settings by remember(rev) { mutableStateOf(store.settings) }
     LaunchedEffect(Unit) {
         if (!settings.autoUpdateSubs) return@LaunchedEffect
         val maxAge = settings.autoUpdateInterval.coerceAtLeast(5) * 60_000L
@@ -3787,7 +3788,7 @@ private fun SubsScreen(store: Store) {
                         Text(t("subs.auto"), color = TXT, fontSize = 13.sp)
                         Text(tf("subs.autoLine", "n" to settings.autoUpdateInterval), color = MUTED, fontSize = 11.sp, fontFamily = MONO)
                     }
-                    Switch(settings.autoUpdateSubs, { v -> settings = settings.copy(autoUpdateSubs = v); store.saveSettings(settings) },
+                    Switch(settings.autoUpdateSubs, { v -> settings = store.updateSettings { cur: AppSettings -> cur.copy(autoUpdateSubs = v) }; AppWork.touch() },
                         colors = SwitchDefaults.colors(checkedThumbColor = ON_PRIMARY, checkedTrackColor = PRIMARY, uncheckedThumbColor = MUTED, uncheckedTrackColor = CARD2, uncheckedBorderColor = STROKE))
                 }
             }
@@ -4262,7 +4263,8 @@ private fun strategyHelpWord(strategy: String): String {
 private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit) {
     val ctx = LocalContext.current
     val rev = observeStore()
-    var s by remember { mutableStateOf(store.settings) }
+    // read again whenever the store moves (plan 05 A7): never a copy older than what another screen saved
+    var s by remember(rev) { mutableStateOf(store.settings) }
     // Without geoip.dat/geosite.dat the core drops every geo rule, so the two
     // bypass modes and Block ads would do exactly nothing. Show that instead.
     val geo = remember { GeoAssets.available(ctx) }
@@ -4919,7 +4921,9 @@ private fun importRouting(store: Store, payload: JSONObject) {
 @Composable
 private fun SettingsScreen(store: Store, back: () -> Unit, openModules: () -> Unit) {
     val ctx = LocalContext.current
-    var s by remember { mutableStateOf(store.settings) }
+    // read again whenever the store moves (plan 05 A7): never a copy older than what another screen saved
+    val rev = observeStore()
+    var s by remember(rev) { mutableStateOf(store.settings) }
     // touch(): everything here reads s or a state of its own; the whole-tree rebuild it used to take lost the scroll and the focus
     fun save(n: AppSettings) { store.saveSettings(n); s = store.settings; AppWork.touch() }
     Screen(t("set.title"), back, {}) {
@@ -5322,9 +5326,9 @@ private fun ModulesScreen(store: Store, back: () -> Unit) {
  * on shows the same chains and rules, untouched.
  */
 @Composable private fun MoreMenu(store: Store, open: (String) -> Unit) {
-    observeStore()   // plan 05 A6
+    val rev = observeStore()   // plan 05 A6
     val ctx = LocalContext.current
-    var s by remember { mutableStateOf(store.settings) }
+    var s by remember(rev) { mutableStateOf(store.settings) }   // plan 05 A7
     val connectedSince by VpnState.connectedSince.collectAsState()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar(t("more.title")) {}
@@ -5335,7 +5339,7 @@ private fun ModulesScreen(store: Store, back: () -> Unit) {
                         Text(t("more.advanced"), color = TXT, fontWeight = FontWeight.Medium)
                         Text(t("more.advancedSub"), color = MUTED, fontSize = 11.sp)
                     }
-                    Switch(s.advancedMode, { v -> store.saveSettings(s.copy(advancedMode = v)); s = store.settings; AppWork.touch() },
+                    Switch(s.advancedMode, { v -> s = store.updateSettings { cur: AppSettings -> cur.copy(advancedMode = v) }; AppWork.touch() },
                         colors = SwitchDefaults.colors(checkedThumbColor = ON_PRIMARY, checkedTrackColor = PRIMARY, uncheckedThumbColor = MUTED, uncheckedTrackColor = CARD2, uncheckedBorderColor = STROKE))
                 }
             }
