@@ -24,7 +24,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const R = (...p) => path.join(__dirname, '..', 'src', 'renderer', ...p);
-const APP = fs.readFileSync(R('app.js'), 'utf8');
+const APP = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
 const CSS = fs.readFileSync(R('styles.css'), 'utf8');
 
 /** The vendored library, loaded the way the renderer loads it (a plain script). */
