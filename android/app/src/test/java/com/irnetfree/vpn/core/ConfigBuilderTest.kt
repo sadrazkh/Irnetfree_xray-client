@@ -223,6 +223,22 @@ class ConfigBuilderTest {
         assertTrue(adv.getJSONObject("dns").getJSONArray("servers").toString().contains("192.168.160.1"))
     }
 
+    @Test fun routingModeDirect_theExitIsOffTheTunnel_soTheCorporateResolverIsNotOffered() {
+        // tests/configBuilder.test.js "routingMode direct: the exit is off the tunnel, so the corporate
+        // resolver is not offered" (plan 06 O11): asked off its tunnel it simply fails
+        val dns = settings { it.copy(dnsRemote = listOf("https://1.1.1.1/dns-query")) }
+        for (plan in listOf(ConnectionPlan.Single(corpWg), ConnectionPlan.Chain("C", listOf(a, corpWg), "c1"))) {
+            val c = ConfigBuilder.build(plan, settings { it.copy(routingMode = "direct", dnsRemote = listOf("https://1.1.1.1/dns-query")) }, geoAssets = true)
+            val servers = c.getJSONObject("dns").getJSONArray("servers")
+            assertEquals(listOf("https://1.1.1.1/dns-query"), (0 until servers.length()).map { i: Int -> servers.get(i).toString() })
+            assertFalse(c.getJSONObject("routing").getJSONArray("rules").toString().contains("192.168.160.1"))
+            assertEquals("direct", rules(c).last().getString("outboundTag"))
+            // any other mode: the exit is the tunnel, and the resolver is asked through it, as before
+            val global = ConfigBuilder.build(plan, dns, geoAssets = true)
+            assertTrue(global.getJSONObject("dns").getJSONArray("servers").toString().contains("192.168.160.1"))
+        }
+    }
+
     /** A routing profile whose targets may ride on [base] (ConnectionPlan.Advanced's via fields). */
     private fun viaPlan(rules: List<RouteRule>, def: String, defVia: String = RoutingProfiles.VIA_INHERIT, base: String? = null) =
         ConnectionPlan.Advanced(rules, def, mapOf("a" to a, "wgcorp" to corpWg), emptyMap(), defVia = defVia, base = base)

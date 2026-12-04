@@ -129,8 +129,12 @@ object ConfigBuilder {
         val sniffing = sniffingFor(s, plan, customIps)
         val inbounds = standardInbounds(s, listen, sniffing, inboundAuth)
         val lanTags = addLanInbounds(inbounds, share, sniffing, setOf(s.socksPort, s.httpPort))
+        // The exit carries the resolver — unless it is `direct` (routingMode
+        // direct): a corporate resolver asked off its tunnel simply fails, so it
+        // is not offered at all (configBuilder.js, plan 06 O11).
+        val resolverTargets = if (catchAllTag == "direct") emptyList() else targets
         return assemble(s, inbounds, outbounds, rules,
-            geoAssets, catchAllTag, dnsSettings, targetResolversFor(targets), wgEndpointIps, lanTags,
+            geoAssets, catchAllTag, dnsSettings, targetResolversFor(resolverTargets), wgEndpointIps, lanTags,
             groupSkip = groupSkip, metricsPort = metricsPort, relayPort = relayPort, relayPass = inboundAuth?.pass, cutHello = cutHello)
     }
 
