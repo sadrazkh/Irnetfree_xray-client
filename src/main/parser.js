@@ -874,7 +874,7 @@ function buildProxyOutbound(proto, address, port, user, pass) {
  * The userinfo is either a standard-alphabet base64 blob (which may contain '/')
  * or a plain `user:pass`; the host never contains a '/', so a subscription URL
  * with an '@' in its path still fails to match.
- * (Kept in sync with the copy in src/renderer/app.js smartImport.)
+ * (Kept in sync with the copy in src/renderer/serversPage.js smartImport.)
  */
 const HTTP_PROXY_LINK = /^http:\/\/(?:(?:[A-Za-z0-9+/=]+|[^/?#\s@]+)@)?[^/?#\s@]+:\d{1,5}(?:#\S*)?$/i;
 function isHttpProxyLink(s) { return HTTP_PROXY_LINK.test(String(s || '').trim()); }
@@ -1629,7 +1629,7 @@ function formText(k, v) {
 }
 
 /**
- * A record's fields as the edit form shows and writes them (app.js
+ * A record's fields as the edit form shows and writes them (serverEditor.js
  * readServerFields / #editSave), in applyServerEdits' own names — so a
  * value read here can be handed straight back to it.
  */
