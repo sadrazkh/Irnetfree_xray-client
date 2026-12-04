@@ -751,7 +751,8 @@ private fun HomeScreen(store: Store) {
             val geo = remember { GeoAssets.available(ctx) }
             // The core a plan would actually run on, asked the same way the service
             // asks it — not just the default setting.
-            val core = remember(settings.defaultEngine, store.selection) {
+            // rev: an edit of the selected chain, group or profile changes its plan, and with it the core (plan 05 A6)
+            val core = remember(rev, settings.defaultEngine, store.selection) {
                 EngineChoice.chooseEngine(runCatching { store.buildPlan() }.getOrNull(), settings.defaultEngine)
             }
             FlowChips(listOf(
@@ -923,6 +924,7 @@ private fun HomeScreen(store: Store) {
  * the picker; tapping the ping measures it again (a TCP handshake, nothing more).
  */
 @Composable private fun ExitChip(store: Store, result: TestState?, pinging: Boolean, modifier: Modifier, onPick: () -> Unit, onPing: () -> Unit) {
+    observeStore()   // reads the store's lists: redrawn when they change, not only when its caller is (plan 05 A6)
     val srv = store.serverById(store.selection)
     val (flag, label) = if (srv != null) ServerLabel.split(srv.name) else null to selectionWord(store)
     // a routing profile whose traffic rides on a base says which (spec §3: the small path's "via <base>")
@@ -4011,6 +4013,7 @@ private fun setChainMembers(store: Store, c: ChainConfig, members: List<String>)
 
 /** The chains extension's half of the chains & groups screen: every chain, its hops, share, select, delete. */
 @Composable private fun ChainsSection(store: Store, onShare: (ChainConfig) -> Unit) {
+    observeStore()   // plan 05 A6
     Text(t("chain.section"), color = MUTED2, fontSize = 9.sp, fontFamily = MONO, letterSpacing = 0.1.em)
     if (store.chains.isEmpty()) EmptyHint(t("chain.empty"))
     store.chains.toList().forEach { c: ChainConfig ->
@@ -4094,6 +4097,7 @@ private fun strategyHelpWord(strategy: String): String {
  * for Connect, test it, edit it, delete it.
  */
 @Composable private fun GroupCard(store: Store, g: GroupConfig, onEdit: () -> Unit) {
+    observeStore()   // plan 05 A6
     val ctx = LocalContext.current
     val rec = store.groupRecord(g.id)
     val size = Groups.sizeOf(rec)
@@ -4493,6 +4497,7 @@ private object RoutingUi { @Volatile var focus = "" }
     store: Store, p: RoutingProfile, editing: Boolean, inUse: Boolean,
     onEdit: () -> Unit, onUse: () -> Unit, onShare: () -> Unit, onDuplicate: () -> Unit, onDelete: (() -> Unit)?
 ) {
+    observeStore()   // plan 05 A6
     var menu by remember { mutableStateOf(false) }
     val dv = RoutingProfiles.effectiveDefVia(p)
     Row(
@@ -4539,6 +4544,7 @@ private object RoutingUi { @Volatile var focus = "" }
 
 /** One rule's editor row: type, value, target, and — for a target that can take one — the base it rides on. */
 @Composable private fun RuleEditor(store: Store, p: RoutingProfile, r: RouteRule, onChange: (RouteRule) -> Unit, onDelete: () -> Unit) {
+    observeStore()   // plan 05 A6
     Row(verticalAlignment = Alignment.CenterVertically) {
         DropPick(t("rt.type"), listOf("domain" to t("rt.typeDomain"), "ip" to "IP", "port" to t("rt.typePort")), r.type) { nt: String -> onChange(r.copy(type = nt)) }
         Spacer(Modifier.weight(1f))
@@ -4670,6 +4676,7 @@ private fun targetGlyph(t: String): String = when {
  * What is gone is red, with what connecting does about it.
  */
 @Composable private fun FlowList(store: Store, p: RoutingProfile, s: AppSettings, geo: Boolean, onRule: (Int) -> Unit, onNode: (String) -> Unit) {
+    observeStore()   // plan 05 A6
     val lanes = RoutingProfiles.lanes(p) { t: String -> store.targetExists(t) }
     Text(t("rt.flow"), color = MUTED2, fontSize = 9.sp, fontFamily = MONO, letterSpacing = 0.1.em)
     Text(t("rt.flowHint"), color = MUTED, fontSize = 11.sp)
@@ -4711,6 +4718,7 @@ private fun targetGlyph(t: String): String = when {
  * red, with what connecting does about it.
  */
 @Composable private fun FlowLane(store: Store, p: RoutingProfile, lane: RoutingProfiles.Lane, onRule: (Int) -> Unit, onNode: (String) -> Unit) {
+    observeStore()   // plan 05 A6
     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
             if (lane.isDefault) {
@@ -5314,6 +5322,7 @@ private fun ModulesScreen(store: Store, back: () -> Unit) {
  * on shows the same chains and rules, untouched.
  */
 @Composable private fun MoreMenu(store: Store, open: (String) -> Unit) {
+    observeStore()   // plan 05 A6
     val ctx = LocalContext.current
     var s by remember { mutableStateOf(store.settings) }
     val connectedSince by VpnState.connectedSince.collectAsState()
