@@ -2462,12 +2462,26 @@ class XrayVpnService : VpnService() {
             // connect built — under the label of the one it was asked for.
             //
             // First: does the way out read the names in TLS hellos (HelloCut,
-            // the desktop's pathReadsHello)? Two dials, 2 s at most, on this
-            // thread — never the main one. Not through a tunnel of ours (a
-            // switch in place keeps the last answer), and a recovery has no
-            // time for it. On a path that reads names a certificate is the real
-            // site's, not the server's: nothing is learned or dropped from it.
-            if (!recovery && !tunnelUp) HelloCut.refresh { line -> VpnState.addLog(line) }
+            // the desktop's pathReadsHello)? Two dials, 2 s at most, on a
+            // thread of their own — never the main one. Not through a tunnel of
+            // ours (a switch in place keeps the last answer), and a recovery has
+            // no time for it. On a path that reads names a certificate is the
+            // real site's, not the server's: nothing is learned or dropped from
+            // it, so the pins wait for the answer.
+            //
+            // Meanwhile this thread resolves the plan's WireGuard endpoint names
+            // (TrustedDns, seconds each when the network lies): the two used to
+            // run one after the other (plan 04 R7(b)). The plan taken from the
+            // store below may name another endpoint — a server edited meanwhile —
+            // which is resolved there; nothing is resolved twice. A plan that
+            // could never be built is refused before any of it (below, again,
+            // for the plan as taken from the store).
+            EngineChoice.singboxOnlyInside(plan0).firstOrNull()?.let { srv: ServerConfig -> throw IllegalStateException(EngineChoice.singboxOnlyError(srv, EngineChoice.PLAN)) }
+            val hello: Beside? = if (!recovery && !tunnelUp) Beside.start("irnf-hellocut") { HelloCut.refresh { line -> VpnState.addLog(line) } } else null
+            val s0: AppSettings = onMain { store.settings }
+            val wgTried: List<String> = ConfigBuilder.wgEndpointHosts(plan0)
+            val wgEarly: Map<String, String> = resolveWgEndpoints(wgTried, s0)
+            hello?.join()
             if (!wanted()) superseded()
             val cutHello = HelloCut.pathCut
             val pins: List<CertPin.PinUpdate> = if (cutHello) emptyList() else CertPin.learn(plan0, System.currentTimeMillis(),
@@ -2520,9 +2534,18 @@ class XrayVpnService : VpnService() {
                 if (corp.isNotEmpty()) VpnState.addLog("⚠ Managed DNS is off, so the resolver of your WireGuard (${corp.joinToString(", ")}) is not in this config and names inside that network will not resolve — turn Settings → DNS managed by the app back on.")
             }
 
-            // Every WireGuard endpoint that is a name gets an address here, through
-            // a resolver that does not believe a fake-IP network (TrustedDns.kt).
-            val wgIps = resolveWgEndpoints(plan, s)
+            // Every WireGuard endpoint that is a name gets an address, through a
+            // resolver that does not believe a fake-IP network (TrustedDns.kt):
+            // most of them already have, beside the hello check above. The
+            // config takes the same map as when they were all resolved here —
+            // a name the plan no longer dials is in no outbound, so it changes
+            // nothing (ConfigBuilderTest …_C2) — unless the resolver settings
+            // changed meanwhile: then they are all resolved again.
+            val sameResolver = s.ipv6 == s0.ipv6 && s.dnsRemote == s0.dnsRemote
+            val wgNow: List<String> = ConfigBuilder.wgEndpointHosts(plan)
+            val wgIps: Map<String, String> =
+                if (sameResolver) wgEarly + resolveWgEndpoints(wgNow.filter { h: String -> h !in wgTried }, s)
+                else resolveWgEndpoints(wgNow, s)
             if (!wanted()) superseded()
 
             // sing-box has its own config format and only ever runs a single
@@ -2646,10 +2669,10 @@ class XrayVpnService : VpnService() {
             return lan
         }
 
-        /** The WireGuard endpoint names of the plan resolved through TrustedDns; logged as the desktop does. */
-        private fun resolveWgEndpoints(plan: ConnectionPlan, s: AppSettings): Map<String, String> {
+        /** WireGuard endpoint names ([ConfigBuilder.wgEndpointHosts]) resolved through TrustedDns; logged as the desktop does. */
+        private fun resolveWgEndpoints(hosts: List<String>, s: AppSettings): Map<String, String> {
             val map = HashMap<String, String>()
-            for (h in ConfigBuilder.wgEndpointHosts(plan)) {
+            for (h in hosts) {
                 val r = TrustedDns.resolveHost(h, ipv6 = s.ipv6, doh = s.dnsRemote)
                 if (r.ips.isEmpty()) { VpnState.addLog("Could not resolve the WireGuard endpoint $h — leaving it to the core"); continue }
                 map[h] = r.ips[0]
