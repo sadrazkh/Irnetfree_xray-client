@@ -301,7 +301,12 @@ object RouteShare {
 
     /* ----------------------------- taking one in ----------------------------- */
 
-    /** What an import would do, before it does it (the preview). [unreadable]: the servers whose link this app cannot read, by name, with why. */
+    /**
+     * What an import would do, before it does it (the preview). [unreadable]: the
+     * servers whose link this app cannot read, by name, with why. [notRun]: the
+     * kinds of the profile's rules this app keeps but does not route by — a
+     * desktop's `process` rule — each once, as written (plan 06 I11).
+     */
     data class Summary(
         val kind: String,
         val name: String,
@@ -309,8 +314,23 @@ object RouteShare {
         val chains: Int,
         val serversNew: Int,
         val serversExisting: Int,
-        val unreadable: List<String>
+        val unreadable: List<String>,
+        val notRun: List<String> = emptyList()
     )
+
+    /** The rule kinds ConfigBuilder routes by (addCustomRules / buildAdvanced); a rule of any other kind is kept and skipped. */
+    val RULE_KINDS_RUN: Set<String> = setOf("ip", "domain", "port")
+
+    /** The kinds of [rules] (a payload profile's) this app does not route by, each once, in the order met. */
+    fun kindsNotRun(rules: JSONArray?): List<String> {
+        val out = LinkedHashSet<String>()
+        for (i in 0 until (rules?.length() ?: 0)) {
+            val r = rules?.optJSONObject(i) ?: continue
+            val type = str(r, "type").ifEmpty { "domain" }
+            if (type !in RULE_KINDS_RUN) out.add(type.take(24))
+        }
+        return out.toList()
+    }
 
     /** A payload server's link read back as this app reads a pasted one (LinkParser.parseMany): its first server, or why not. */
     fun parseServer(link: String): ServerConfig {
@@ -374,7 +394,8 @@ object RouteShare {
             chains = chainList.length(),
             serversNew = inc.count { x: Incoming -> x.server != null },
             serversExisting = inc.count { x: Incoming -> x.existingId != null },
-            unreadable = inc.filter { x: Incoming -> x.error != null }.map { x: Incoming -> "${x.name.ifBlank { x.key }}: ${x.error}" }
+            unreadable = inc.filter { x: Incoming -> x.error != null }.map { x: Incoming -> "${x.name.ifBlank { x.key }}: ${x.error}" },
+            notRun = if (kind == KIND_PROFILE) kindsNotRun(p?.optJSONArray("rules")) else emptyList()
         )
     }
 

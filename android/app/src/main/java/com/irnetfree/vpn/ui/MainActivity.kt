@@ -4898,6 +4898,11 @@ private fun chainShare(store: Store, c: ChainConfig): SharedText? = try {
                         Text(t("imp.unreadable"), color = AMBER, fontSize = 12.sp)
                         summary.unreadable.forEach { u: String -> Text("· $u", color = AMBER, fontSize = 11.sp) }
                     }
+                    // a desktop's `process` rule and the like: kept, never silently dropped from view (plan 06 I11)
+                    if (summary.notRun.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(tf("imp.notRun", "kinds" to summary.notRun.joinToString(", ")), color = AMBER, fontSize = 12.sp)
+                    }
                     // a chain's link is the chains extension's, a profile's advanced routing's:
                     // imported either way, seen once that one is installed
                     val owner = if (summary.kind == RouteShare.KIND_CHAIN) Modules.CHAINS else Modules.ADVANCED_ROUTING
