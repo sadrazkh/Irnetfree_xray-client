@@ -46,12 +46,18 @@ function tmpdir(t) {
   return d;
 }
 const shPath = (p) => p.replace(/\\/g, '/');
+// The guest's busybox sed, like GNU sed, takes a bare `-i`; macOS's BSD sed reads the next word as a backup
+// suffix (`-i ''` for none), so the script's line fails there as written. The shim gives it the guest's meaning.
+const SED_SHIM = process.platform === 'darwin'
+  ? `sed() { if [ "$1" = "-i" ]; then shift; command sed -i '' "$@"; else command sed "$@"; fi; }`
+  : '';
 
 function run(t, body, feeds = DOWNLOADS) {
   const d = tmpdir(t);
   fs.writeFileSync(path.join(d, 'distfeeds.conf'), feeds);
   const script = [
     'set -eu',
+    SED_SHIM,
     `opkg() { echo "opkg $*" >> '${shPath(path.join(d, 'opkg.calls'))}'; }`,
     fnText().replace('feeds_to_archive() {', `FEEDS='${shPath(path.join(d, 'distfeeds.conf'))}'\nfeeds_to_archive() {`),
     body(shPath(d)),
