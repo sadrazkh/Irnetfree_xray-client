@@ -1995,9 +1995,23 @@ private fun ServersScreen(store: Store) {
     // follows, and redrew every visible row, on each write of each test. derivedStateOf
     // moves only when the answer does, and the results are read here only while they sort.
     val inFlight by remember { derivedStateOf { tests.values.any { t: TestState -> t.phase.isNotEmpty() } } }
-    val settled = remember { HashMap<String, NextConfig.Test>() }
-    if (sortByPing && !inFlight) { settled.clear(); for (e in tests.entries) settled[e.key] = plainTest(e.value) }
-    val sortKey: Map<String, NextConfig.Test>? = if (sortByPing) HashMap<String, NextConfig.Test>(settled) else null
+    // The results the order is taken from (plan 05 A9): read while nothing is in flight and
+    // held through a run, inside a derivedStateOf — they were read and copied here, at this
+    // level, on every redraw (each search keystroke copied the map) and written during
+    // composition. Now the screen redraws when they change, and only then. [held]: the last
+    // settled read; the sort button refreshes it.
+    val held = remember { arrayOf<Map<String, NextConfig.Test>>(emptyMap()) }
+    fun settle(): Map<String, NextConfig.Test> {
+        val m = HashMap<String, NextConfig.Test>()
+        for (e in tests.entries) m[e.key] = plainTest(e.value)
+        return m
+    }
+    val sortKey: Map<String, NextConfig.Test>? by remember {
+        derivedStateOf {
+            if (!sortByPing) null
+            else { if (!inFlight) held[0] = settle(); held[0] }
+        }
+    }
     // Everything the list is built from: the store's lists move storeRev when they
     // change. (A pin learnt on connect does not; no line of
     // the list shows one, and what dials a server looks it up by id below.)
@@ -2028,7 +2042,7 @@ private fun ServersScreen(store: Store) {
                 sortByPing = !sortByPing
                 // turned on while tests run: sorted by what is known now, not by nothing until the run ends
                 // (a click is not a composition: this read subscribes to nothing)
-                if (sortByPing) { settled.clear(); for (e in tests.entries) settled[e.key] = plainTest(e.value) }
+                if (sortByPing) held[0] = settle()
                 store.sortByPing = sortByPing
                 AppWork.snack(if (sortByPing) t("srv.sortedOn") else t("srv.sortedOff"))
             }) { Icon(Icons.Filled.Sort, t("srv.sortByPing"), tint = if (sortByPing) PRIMARY else MUTED) }
