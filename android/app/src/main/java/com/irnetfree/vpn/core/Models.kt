@@ -375,7 +375,12 @@ data class AppSettings(
     val autoConnect: Boolean = false,
     val autoUpdateSubs: Boolean = true,
     val autoUpdateInterval: Int = 60,
-    val lang: String = "fa"
+    val lang: String = "fa",
+    // How often a group's health check asks each member, in seconds
+    // (ConfigBuilder.GROUP_PROBE_CHOICES: 10, 30 or 60; plan 06 O8, the
+    // owner's OQ-28). 30 here — the desktop's is 10 — so the phone's battery
+    // pays a third of the probes. Read by the next connect (SettingsApply).
+    val groupProbeSeconds: Int = ConfigBuilder.GROUP_PROBE_DEFAULT
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("socksPort", socksPort); put("httpPort", httpPort); put("apiPort", apiPort); put("portsMoved", true)
@@ -391,6 +396,7 @@ data class AppSettings(
         put("perAppMode", perAppMode); put("perApps", JSONArray(perApps))
         put("ipv6", ipv6); put("autoConnect", autoConnect); put("autoUpdateSubs", autoUpdateSubs); put("autoUpdateInterval", autoUpdateInterval)
         put("lang", lang)
+        put("groupProbeSeconds", groupProbeSeconds)
     }
     companion object {
         /** The DoH endpoint of a public resolver the old store may have listed as a plain address. */
@@ -465,7 +471,8 @@ data class AppSettings(
                 autoConnect = o.optBoolean("autoConnect", d.autoConnect),
                 autoUpdateSubs = o.optBoolean("autoUpdateSubs", d.autoUpdateSubs),
                 autoUpdateInterval = o.optInt("autoUpdateInterval", d.autoUpdateInterval),
-                lang = o.optString("lang", d.lang)
+                lang = o.optString("lang", d.lang),
+                groupProbeSeconds = o.optInt("groupProbeSeconds", d.groupProbeSeconds)
             )
         }
     }

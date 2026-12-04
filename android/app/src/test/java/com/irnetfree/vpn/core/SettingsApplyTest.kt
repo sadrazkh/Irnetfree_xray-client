@@ -78,6 +78,14 @@ class SettingsApplyTest {
         assertEquals(listOf("Routing profile “Work”"), pending(applied, base, prof.copy(useMode = true)))
     }
 
+    @Test fun theGroupHealthCheckIsNamed_asTheBuilderWritesIt_O8() {
+        val applied = SettingsApply.Applied(base, null)
+        assertEquals(listOf("Group health check"), pending(applied, base.copy(groupProbeSeconds = 10)))
+        assertEquals(listOf("Group health check"), pending(applied, base.copy(groupProbeSeconds = 60)))
+        // a value the builder does not offer writes the default: no change
+        assertEquals(emptyList<String>(), pending(applied, base.copy(groupProbeSeconds = 15)))
+    }
+
     @Test fun whatNoConnectionReadsIsNotNamed() {
         val applied = SettingsApply.Applied(base, null)
         assertEquals(emptyList<String>(), pending(applied, base.copy(autoConnect = true, autoUpdateInterval = 5, lang = "en", advancedMode = false)))
@@ -144,7 +152,7 @@ class SettingsApplyTest {
         // plan 04 C9: the English name and the word the screen shows it by are one row
         val names = SettingsApply.WORDS.keys
         for (n in listOf("Routing mode", "Block ads", "Sniffing", "Custom rules", "Per-app routing", "DNS", "IPv6",
-                "Log level", "Default core", "Local ports", "Mux", "Routing profile (deleted)", "Chain (deleted)")) {
+                "Log level", "Default core", "Local ports", "Group health check", "Mux", "Routing profile (deleted)", "Chain (deleted)")) {
             assertTrue(n, n in names)
         }
         for ((n, key) in SettingsApply.WORDS) assertTrue("$n → $key", I18n.has(key))

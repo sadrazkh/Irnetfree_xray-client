@@ -1359,7 +1359,7 @@ function buildConfig(planArg, settings) {
 
   // groups: their members, balancers, rules (first of all) and health check —
   // less any member the app has set aside for not answering (groupEvict.js)
-  const grp = expandGroups(outbounds, s.groupSkip);
+  const grp = expandGroups(outbounds, s.groupSkip, s.groupProbeSeconds);
   outbounds = grp.outbounds;
   rules = [...grp.rules, ...rules];
 
@@ -1524,6 +1524,18 @@ function serversByTag(plan) {
 const GROUP_PROBE = { url: 'http://cp.cloudflare.com/', seconds: 10 };
 
 /**
+ * The intervals Settings offers for the health check (plan 06 O8, the owner's
+ * OQ-28, D-045): the default stays 10 s here and 30 s on Android, and the
+ * config with the default is byte for byte what it was. Anything else stored
+ * (a hand-edited store, a value from a newer version) is the default.
+ */
+const GROUP_PROBE_CHOICES = [10, 30, 60];
+function groupProbeSeconds(v) {
+  const n = Number(v);
+  return GROUP_PROBE_CHOICES.includes(n) ? n : GROUP_PROBE.seconds;
+}
+
+/**
  * Groups (groups.js): every outbound a group record became — a `loopback`
  * marked `_group`, tagged T wherever the plan put it (the selection, a rule's
  * target, a base, a chain's hop) — expanded into what the core runs:
@@ -1550,16 +1562,19 @@ const GROUP_PROBE = { url: 'http://cp.cloudflare.com/', seconds: 10 };
  * false for a group dialled through a hop and for a chain variant.
  * `skip`: the member keys (groupMemberKey) the app has set aside — left out,
  * unless that would leave the group empty.
+ * `probeSeconds`: the user's interval (Settings, `groupProbeSeconds`; one of
+ * GROUP_PROBE_CHOICES, else 10 s); a multi-internet group's own longer one
+ * still wins.
  * → { outbounds, rules, balancers, observatory | null, map }
  */
-function expandGroups(outbounds, skip) {
+function expandGroups(outbounds, skip, probeSeconds) {
   const skipped = new Set(Array.isArray(skip) ? skip : []);
   const out = [];
   const rules = [];
   const balancers = [];
   const subjects = [];
   const map = [];
-  let every = GROUP_PROBE.seconds;
+  let every = groupProbeSeconds(probeSeconds);
   const who = (m) => {
     const recs = Array.isArray(m.label) && m.label.length ? m.label : [m];
     const r = recs[0] || {};
@@ -1959,7 +1974,7 @@ function buildPoolConfig(plan, s, listen, sniffing) {
   if (pa) pa.outbounds.forEach(o => reg.add(o));
   // multi-internet, then groups — see buildConfig
   const mw = multiWanAllowed(s) && multiWanApplies(s.multiWan, s.multiWanSkip);
-  const grp = expandGroups(mw ? applyMultiWan(reg.outs, s.multiWan, s.multiWanSkip, { servers: serversByTag(plan), groupSkip: s.groupSkip }) : reg.outs, s.groupSkip);
+  const grp = expandGroups(mw ? applyMultiWan(reg.outs, s.multiWan, s.multiWanSkip, { servers: serversByTag(plan), groupSkip: s.groupSkip }) : reg.outs, s.groupSkip, s.groupProbeSeconds);
   const outs = grp.outbounds.map(sanitizeWgOutbound).map(o => applyWgEndpointIps(o, s.wgEndpointIps));
   const hosts = pinEntryHosts(outs, s.entryHostIps, s.ipv6);   // see buildConfig
   const mwSplit = mw ? finishSplit(outs) : null;
@@ -2345,4 +2360,4 @@ function fragRange(v, def, floor) {
   return min + '-' + max;
 }
 
-module.exports = { unreadableRuleNote, pinnedEntryIps, isSplitTunnelWg, targetServer, dialledRecords, applyEchOutbounds, expandGroups, groupMemberKey, relayHopDials, buildConfig, buildPoolConfig, buildTestConfig, buildMultiTestConfig, buildRoutingRules, buildChainOutbounds, resolverBypassIps, resolverBypassIpsOf, echResolverIpsOf, echQueryOf, wgResolvers, wgEndpointHosts, wgResolverAddresses, entryHosts, withHosts, serverAddressOf, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, isRawJson, rawApplies, dialerTagsOf };
+module.exports = { unreadableRuleNote, pinnedEntryIps, isSplitTunnelWg, targetServer, dialledRecords, applyEchOutbounds, expandGroups, groupMemberKey, GROUP_PROBE_CHOICES, groupProbeSeconds, relayHopDials, buildConfig, buildPoolConfig, buildTestConfig, buildMultiTestConfig, buildRoutingRules, buildChainOutbounds, resolverBypassIps, resolverBypassIpsOf, echResolverIpsOf, echQueryOf, wgResolvers, wgEndpointHosts, wgResolverAddresses, entryHosts, withHosts, serverAddressOf, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, isRawJson, rawApplies, dialerTagsOf };

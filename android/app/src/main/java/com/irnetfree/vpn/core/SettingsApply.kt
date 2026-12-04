@@ -64,7 +64,9 @@ object SettingsApply {
         Key("IPv6", "apply.ipv6") { s: AppSettings -> s.ipv6 },
         Key("Log level", "set.logLevel") { s: AppSettings -> s.logLevel },
         Key("Default core", "set.defaultCore") { s: AppSettings -> s.defaultEngine },
-        Key("Local ports", "apply.localPorts") { s: AppSettings -> Pair(s.socksPort, s.httpPort) }
+        Key("Local ports", "apply.localPorts") { s: AppSettings -> Pair(s.socksPort, s.httpPort) },
+        // as the builder writes it: a stored value it does not offer is its default (plan 06 O8)
+        Key("Group health check", "set.groupProbe") { s: AppSettings -> ConfigBuilder.groupProbeSeconds(s.groupProbeSeconds) }
     )
 
     private const val MUX = "Mux"

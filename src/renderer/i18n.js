@@ -763,6 +763,9 @@ const I18N = {
     /* mux per server (spec §4): the control in Settings and the name the apply dialog lists */
     'set.mux': 'Mux (مالتی‌پلکس)',
     'mux.auto': 'خودکار', 'mux.on': 'روشن', 'mux.off': 'خاموش',
+    'set.groupProbeSeconds': 'فاصلهٔ بررسی سلامت گروه',
+    'gprobe.hint': 'هر چند ثانیه گروه از هر عضوش جواب می‌خواهد تا عضو مرده را کنار بگذارد. کمتر یعنی واکنش سریع‌تر و کمی ترافیک بیشتر.',
+    'gprobe.s': '{n} ثانیه',
     'mux.hint': '«خودکار» هر سرورِ WebSocket / HTTPUpgrade را یک بار می‌آزماید و mux را فقط جایی روشن می‌کند که کار کند: اتصال‌های زیاد روی چند اتصال سوار می‌شوند و شبکهٔ شلوغ سریع می‌ماند.',
     /* several internets used together (multiWan.js): the Settings card, and the name the apply dialog lists */
     'set.multiWan': 'ترکیب اینترنت‌ها',
@@ -2471,6 +2474,9 @@ const I18N = {
     /* mux per server (spec §4): the control in Settings and the name the apply dialog lists */
     'set.mux': 'Mux (multiplexing)',
     'mux.auto': 'Auto', 'mux.on': 'On', 'mux.off': 'Off',
+    'set.groupProbeSeconds': 'Group health check interval',
+    'gprobe.hint': 'How often a group asks each member for an answer, to set a dead one aside. Shorter reacts faster for a little more traffic.',
+    'gprobe.s': '{n} s',
     'mux.hint': 'Auto tests each WebSocket / HTTPUpgrade server once and turns mux on only where it works: many connections then ride a few, so a busy network stays fast.',
     /* several internets used together (multiWan.js): the Settings card, and the name the apply dialog lists */
     'set.multiWan': 'Combine internets',

@@ -4960,6 +4960,17 @@ private fun SettingsScreen(store: Store, back: () -> Unit, openModules: () -> Un
             }
         }
         Text(muxHelp(mux), color = MUTED, fontSize = 11.sp)
+        // A group's health check (plan 06 O8): the observatory's probeInterval,
+        // read by the next connect (SettingsApply names it). Shown while the
+        // groups extension is installed, like the desktop's row.
+        if (store.moduleOn(Modules.GROUPS)) {
+            DropPick(
+                t("set.groupProbe"),
+                ConfigBuilder.GROUP_PROBE_CHOICES.map { n: Int -> n.toString() to tf("gprobe.s", "n" to n) },
+                ConfigBuilder.groupProbeSeconds(s.groupProbeSeconds).toString()
+            ) { v: String -> save(s.copy(groupProbeSeconds = v.toIntOrNull() ?: ConfigBuilder.GROUP_PROBE_DEFAULT)) }
+            Text(t("gprobe.hint"), color = MUTED, fontSize = 11.sp)
+        }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = STROKE)
         Text(t("set.perApp"), color = TXT, fontWeight = FontWeight.Bold)
         listOf("off" to t("set.perAppOff"), "allow" to t("set.perAppAllow"), "disallow" to t("set.perAppDisallow")).forEach { (v, l) ->

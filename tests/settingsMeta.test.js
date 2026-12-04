@@ -112,6 +112,8 @@ test('every reconnect-relevant key is detected when it changes', () => {
     tunAppTargets: { 'Telegram.exe': 'srv-1' },
     defaultEngine: 'xray-pattn',
     mux: 'auto',
+    // the group health check's interval: the observatory's probeInterval (plan 06 O8)
+    groupProbeSeconds: 30,
     multiWan: { enabled: true, mode: 'balance', links: [], split: { up: '', down: '' } },
     // the users extension installed: its inbound is written into the config (modules.js)
     modules: { lanUsers: true }

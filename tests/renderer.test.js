@@ -792,7 +792,8 @@ test('the mux select shows what is stored — off unless auto or on — and Save
     state: { settings: {}, platform: 'win32' }, $, $$: () => [],
     renderSettingCards() {}, syncPreset() {}, updateGuardRows() {}, updateTunAppRows() {}, renderDirectPorts() {},
     customRulesToText: () => '', listFromInput: () => [], readTunApps: () => [],
-    sayCustomRulesUnreadable() {}   // the custom rules' unreadable values (plan 06 O5)
+    sayCustomRulesUnreadable() {},   // the custom rules' unreadable values (plan 06 O5)
+    fillGroupProbe() {}, GROUP_PROBE_DEFAULT: 10   // the group health check's interval (plan 06 O8)
   });
   vm.runInContext([fnSource('applySettingsToUI'), fnSource('readSettingsForm')].join('\n'), ctx);
   for (const [stored, shown] of [[undefined, 'off'], ['auto', 'auto'], ['on', 'on'], ['off', 'off'], ['always', 'off'], [true, 'off']]) {
@@ -801,6 +802,24 @@ test('the mux select shows what is stored — off unless auto or on — and Save
     assert.equal($('#optMux').value, shown, `stored ${JSON.stringify(stored)}`);
     assert.equal(ctx.readSettingsForm().mux, shown);
   }
+});
+
+test('the group health check select (plan 06 O8): 10, 30 and 60 s, what is stored shown — 10 for anything else — and saved as a number', () => {
+  const vm = require('node:vm');
+  const sel = { value: '', innerHTML: '' };
+  const ctx = vm.createContext({ $: () => sel, t: (k) => (k === 'gprobe.s' ? '{n} s' : k), escapeHtml: (s) => String(s) });
+  const src = [rendererSource.constOf('GROUP_PROBE_CHOICES'), rendererSource.constOf('GROUP_PROBE_DEFAULT'), fnSource('fillGroupProbe')].join('\n');
+  vm.runInContext(src.replace(/(^|\n)const /g, '$1var ') + '\nthis.fill = fillGroupProbe;', ctx);
+  for (const [stored, shown] of [[undefined, '10'], [10, '10'], [30, '30'], ['60', '60'], [15, '10'], ['often', '10']]) {
+    ctx.fill(stored);
+    assert.equal(sel.value, shown, `stored ${JSON.stringify(stored)}`);
+    assert.deepEqual([...sel.innerHTML.matchAll(/value="(\d+)"/g)].map((m) => m[1]), ['10', '30', '60']);
+  }
+  // the renderer's choices are the builder's
+  assert.equal(vm.runInContext('JSON.stringify(GROUP_PROBE_CHOICES)', ctx), JSON.stringify(require('../src/main/configBuilder').GROUP_PROBE_CHOICES));
+  assert.match(APP, /\n\$\('#optGroupProbe'\)\.onchange = \(\) => saveSettings\(\{ groupProbeSeconds: Number\(\$\('#optGroupProbe'\)\.value\) \|\| GROUP_PROBE_DEFAULT \}\);/);
+  assert.match(APP, /groupProbeSeconds: Number\(\$\('#optGroupProbe'\)\.value\) \|\| GROUP_PROBE_DEFAULT,/);
+  for (const k of ['set.groupProbeSeconds', 'gprobe.hint', 'gprobe.s']) assert.equal(I18N.split(`'${k}':`).length - 1, 2, `${k} in fa and en`);
 });
 
 test('a group ⚡ or a "⚡ Fastest — <subscription>" row tapped while a connect is in flight does not cancel it — it says so; the global ⚡ Auto row still cancels', async () => {

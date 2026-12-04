@@ -49,7 +49,12 @@ object GroupEvict {
     const val RELOAD_GAP_MS = 60_000L
     const val KEEP_MS = 30 * 60_000L
 
-    /** How often the service reads the core's health check while a group runs (its observatory probes every 30 s here — ConfigBuilder). */
+    /**
+     * How often the service reads the core's health check while a group runs
+     * (its observatory probes every 30 s by default here; Settings offers 10,
+     * 30 or 60 — ConfigBuilder.GROUP_PROBE_CHOICES). Kept at 30 s whatever
+     * the interval: a member is set aside on what the core last measured.
+     */
     const val TICK_MS = 30_000L
 
     /** At most this many set-aside members are tested in one tick, one at a time; the rest wait for the next. */

@@ -51,6 +51,7 @@ function applySettingsToUI() {
   $('#optAutoConnect').checked = !!s.autoConnect;
   $('#optAutoUpdateAssets').value = ['off', 'geo', 'all'].includes(s.autoUpdateAssets) ? s.autoUpdateAssets : 'geo';
   $('#optMux').value = ['auto', 'on', 'off'].includes(s.mux) ? s.mux : 'off';   // off unless the user turned it on
+  fillGroupProbe(s.groupProbeSeconds);
   $('#optBlockAds').checked = !!s.blockAds;
   $('#optSniff').checked = s.enableSniffing !== false;
   $('#optAutoUpdate').checked = s.autoUpdateSubs !== false;
@@ -64,6 +65,22 @@ function applySettingsToUI() {
   syncPreset('#dnsDirectPreset', '#dnsDirectInput');
   updateGuardRows();
   updateTunAppRows();
+}
+
+/**
+ * How often a group's health check asks each member (plan 06 O8, the owner's
+ * OQ-28): the choices configBuilder.js offers (GROUP_PROBE_CHOICES), 10 s the
+ * desktop's and the router's default. A value it does not offer shows as 10,
+ * which is what the builder writes for it.
+ */
+const GROUP_PROBE_CHOICES = [10, 30, 60];
+const GROUP_PROBE_DEFAULT = 10;
+function fillGroupProbe(seconds) {
+  const sel = $('#optGroupProbe');
+  const n = Number(seconds);
+  const now = GROUP_PROBE_CHOICES.includes(n) ? n : GROUP_PROBE_DEFAULT;
+  sel.innerHTML = GROUP_PROBE_CHOICES.map((c) => `<option value="${c}">${escapeHtml(t('gprobe.s').replace('{n}', String(c)))}</option>`).join('');
+  sel.value = String(now);
 }
 
 /**
@@ -483,6 +500,7 @@ function readSettingsForm() {
     autoConnect: $('#optAutoConnect').checked,
     autoUpdateAssets: $('#optAutoUpdateAssets').value,
     mux: $('#optMux').value,
+    groupProbeSeconds: Number($('#optGroupProbe').value) || GROUP_PROBE_DEFAULT,
     blockAds: $('#optBlockAds').checked,
     enableSniffing: $('#optSniff').checked
   };
@@ -751,6 +769,8 @@ $('#optAutoConnect').onchange = () => saveSettings({ autoConnect: $('#optAutoCon
 $('#optAutoUpdateAssets').onchange = () => saveSettings({ autoUpdateAssets: $('#optAutoUpdateAssets').value });
 // mux is written into the config: saved, then offered as a reconnect like the other config keys
 $('#optMux').onchange = () => saveSettings({ mux: $('#optMux').value });
+// the group health check's interval (plan 06 O8): written into the config, so offered as a reconnect too
+$('#optGroupProbe').onchange = () => saveSettings({ groupProbeSeconds: Number($('#optGroupProbe').value) || GROUP_PROBE_DEFAULT });
 // Deliberately NOT in readSettingsForm(): a plain "save" must never re-run the
 // OS registration. Main refuses and reverts when the OS says no — the switch
 // then follows what was actually stored, and the reason is shown.

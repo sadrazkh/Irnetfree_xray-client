@@ -330,6 +330,35 @@ class GroupsTest {
         }
     }
 
+    @Test fun theHealthCheckInterval_O8_theDefaultIsByteForByteTheConfigBefore_10And60ChangeProbeIntervalAlone() {
+        assertEquals(listOf(10, 30, 60), ConfigBuilder.GROUP_PROBE_CHOICES)
+        assertEquals(30, AppSettings().groupProbeSeconds)
+        val g = groupOf(listOf("de", "nl"))
+        // every place a group's observatory is written: selected, a chain's hop, a rule's target, the pool
+        val plans = listOf(
+            ConnectionPlan.Single(g),
+            ConnectionPlan.Chain("c", listOf(g, cdn)),
+            ConnectionPlan.Advanced(listOf(RouteRule("domain", "example.org", "grp-g")), "de", byId + ("grp-g" to g), emptyMap()),
+            ConnectionPlan.Pool(listOf(PoolEntry("p1", "P", "grp-g", 41090, 0, true)), "grp-g", byId + ("grp-g" to g), emptyMap())
+        )
+        for (plan in plans) {
+            val before = ConfigBuilder.build(plan, settings).toString()
+            assertTrue(plan.toString(), before.contains("\"probeInterval\":\"30s\""))
+            // the default, and a stored value the builder does not offer, write the very same config
+            for (v in listOf(30, 0, 15, -1)) assertEquals("$v", before, ConfigBuilder.build(plan, settings.copy(groupProbeSeconds = v)).toString())
+            for (v in listOf(10, 60)) {
+                val cfg = ConfigBuilder.build(plan, settings.copy(groupProbeSeconds = v))
+                assertEquals("${v}s", cfg.getJSONObject("observatory").getString("probeInterval"))
+                cfg.getJSONObject("observatory").put("probeInterval", "30s")
+                assertEquals("$v", before, cfg.toString())
+            }
+        }
+        // no group, no observatory, whatever the interval
+        assertFalse(ConfigBuilder.build(ConnectionPlan.Single(de), settings.copy(groupProbeSeconds = 10)).has("observatory"))
+        // and a stored interval survives a write and a read
+        assertEquals(60, AppSettings.fromJson(AppSettings(groupProbeSeconds = 60).toJson()).groupProbeSeconds)
+    }
+
     @Test fun inThePoolAndTheLatencyTest_expandedTheSameWay_theTestWithoutAHealthCheck() {
         val g = groupOf(listOf("de", "nl"))
         val pool = ConfigBuilder.build(ConnectionPlan.Pool(listOf(PoolEntry("p1", "P", "grp-g", 41090, 0, true)), "grp-g", byId + ("grp-g" to g), emptyMap()), settings)
