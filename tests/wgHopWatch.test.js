@@ -58,3 +58,18 @@ test('WgHopWatch: the core’s nameless line becomes one that names the WireGuar
   w.reset({ mode: 'single', server: WARP });
   assert.equal(w.onLine(CORE_LINE, 'en'), null);
 });
+
+test('plan 02 W18: the language is asked only for the line that is said — never for every core line', () => {
+  const w = new WgHopWatch();
+  w.reset({ mode: 'chain', chain: [UK, WARP] });
+  let asked = 0;
+  const lang = () => { asked++; return 'en'; };
+  for (let i = 0; i < 100; i++) assert.equal(w.onLine('[Info] app/dispatcher: taking detour [proxy] for [tcp:a.example:443]', lang), null);
+  assert.equal(asked, 0, 'a hundred ordinary lines: the settings never read');
+  assert.match(w.onLine(CORE_LINE, lang).line, /^WireGuard “☁ WARP”/);
+  assert.equal(asked, 1);
+  assert.equal(w.onLine(CORE_LINE, lang), null);
+  assert.equal(asked, 1, 'said once: asked once');
+  const { text } = require('./hostSource');
+  for (const host of ['main', 'service']) assert.match(text(host), /const hop = wgHops\.onLine\(line, \(\) => getSettings\(\)\.lang\);/, host);
+});

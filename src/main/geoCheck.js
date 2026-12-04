@@ -116,4 +116,4 @@ function geoCodeHint(error, lang) {
     + (known ? ` (فهرست دامنه‌های ایران «${known}» است).` : '.');
 }
 
-module.exports = { geoTokensOf, buildGeoProbeConfig, tokenFromError, checkGeoTokens, geoCodeHint, GEO_TOKEN, MISSING_CODE };
+module.exports = { geoTokensOf, buildGeoProbeConfig, tokenFromError, checkGeoTokens, geoCodeHint };

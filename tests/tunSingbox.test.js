@@ -69,6 +69,11 @@ function canned(table) {
   };
 }
 const execLines = () => execs.map(([c, a]) => [c, ...a].join(' '));
+/** The adapter-DNS netsh lines per family, each in the order it ran (the families run side by side: W6). */
+const netshByFamily = () => {
+  const netsh = execs.filter(([c]) => c === 'netsh').map(([, a]) => a);
+  return { ip: netsh.filter((a) => a[1] === 'ip'), ipv6: netsh.filter((a) => a[1] === 'ipv6') };
+};
 
 /** A fake bin dir with the given files, removed after the (async) body. */
 async function withBin(files, platform, fn) {
@@ -79,6 +84,11 @@ async function withBin(files, platform, fn) {
   const logs = [];
   const tun = new TunSingbox({ extraDirs: [dir], onLog: (line, level) => logs.push([level, line]), platform, lang: 'en' });
   tun.dirs = () => [dir];
+  // The adapter wait reads Node's interface list first (plan 02 W6). Never this
+  // machine's — the owner's live IRNetFree adapter would answer for the fake —
+  // and the PowerShell poll at once, so the tests below see it run as before.
+  tun.listInterfaces = () => ({});
+  tun.adapterFallbackMs = 0;
   try { return await fn(tun, dir, logs); }
   finally { fs.rmSync(dir, { recursive: true, force: true }); fakeSpawn = null; answer = null; }
 }
@@ -476,12 +486,16 @@ test('win32 start: two v4 servers → set + add index=2; the v6 side is loopback
     fakeSpawn = killable();
     canned([[/Get-NetAdapter -Name 'IRNetFree'.*Status/, 'Up\r\n']]);
     await tun.start(10808, ['1.2.3.4'], ['1.1.1.1', '8.8.8.8'], { ipv6: false });
-    const netsh = execs.filter(([c]) => c === 'netsh').map(([, a]) => a);
-    assert.deepEqual(netsh, [
-      ['interface', 'ip', 'set', 'dnsservers', 'name=IRNetFree', 'static', '1.1.1.1', 'primary', 'validate=no'],
-      ['interface', 'ip', 'add', 'dnsservers', 'name=IRNetFree', '8.8.8.8', 'index=2', 'validate=no'],
-      ['interface', 'ipv6', 'set', 'dnsservers', 'name=IRNetFree', 'static', '::1', 'primary', 'validate=no']
-    ]);
+    // the two families run side by side (plan 02 W6): each family's lines in order
+    assert.deepEqual(netshByFamily(), {
+      ip: [
+        ['interface', 'ip', 'set', 'dnsservers', 'name=IRNetFree', 'static', '1.1.1.1', 'primary', 'validate=no'],
+        ['interface', 'ip', 'add', 'dnsservers', 'name=IRNetFree', '8.8.8.8', 'index=2', 'validate=no']
+      ],
+      ipv6: [
+        ['interface', 'ipv6', 'set', 'dnsservers', 'name=IRNetFree', 'static', '::1', 'primary', 'validate=no']
+      ]
+    });
     assert.equal(JSON.parse(fs.readFileSync(spawns[0][1][2], 'utf8')).inbounds[0].strict_route, false);
     await tun.stop();
     assert.equal(tun.proc, null);
@@ -540,11 +554,15 @@ test('win32 start: without the tunnel peer on v4 the v6 resolver sing-tun set is
     canned([[/Get-NetAdapter -Name 'IRNetFree'.*Status/, 'Up\r\n']]);
     await tun.start(10808, ['1.2.3.4'], ['1.1.1.1', '8.8.8.8'], { ipv6: true });
     const netsh = execs.filter(([c]) => c === 'netsh').map(([, a]) => a);
-    assert.deepEqual(netsh, [
-      ['interface', 'ip', 'set', 'dnsservers', 'name=IRNetFree', 'static', '1.1.1.1', 'primary', 'validate=no'],
-      ['interface', 'ip', 'add', 'dnsservers', 'name=IRNetFree', '8.8.8.8', 'index=2', 'validate=no'],
-      ['interface', 'ipv6', 'set', 'dnsservers', 'name=IRNetFree', 'static', '::1', 'primary', 'validate=no']
-    ]);
+    assert.deepEqual(netshByFamily(), {
+      ip: [
+        ['interface', 'ip', 'set', 'dnsservers', 'name=IRNetFree', 'static', '1.1.1.1', 'primary', 'validate=no'],
+        ['interface', 'ip', 'add', 'dnsservers', 'name=IRNetFree', '8.8.8.8', 'index=2', 'validate=no']
+      ],
+      ipv6: [
+        ['interface', 'ipv6', 'set', 'dnsservers', 'name=IRNetFree', 'static', '::1', 'primary', 'validate=no']
+      ]
+    });
     assert.equal(netsh.some(a => a.includes(TUN_PEER6)), false, 'the dead peer is never written');
     await tun.stop();
   });
@@ -650,6 +668,50 @@ test('win32 start: adapter never comes Up → stop + throw', async () => {
     assert.ok(spawns.some(([c]) => c === 'taskkill'), 'the half-started process is killed');
     assert.ok(!execs.some(([c]) => c === 'netsh'));
   });
+});
+
+test('win32 start (W6): an adapter Node already lists needs no PowerShell; the two DNS families are set side by side', async () => {
+  await withBin(['sing-box.exe', 'wintun.dll'], 'win32', async (tun) => {
+    tun.isElevated = () => true;
+    fakeSpawn = killable();
+    let looks = 0;
+    tun.listInterfaces = () => (++looks < 3 ? {} : { IRNetFree: [{ address: '172.19.0.1', family: 'IPv4', internal: false }] });
+    tun.adapterFallbackMs = 60000;   // never reached here
+    canned([[/Get-NetAdapter/, 'Up\r\n']]);
+    const t0 = Date.now();
+    await tun.start(10808, ['1.2.3.4'], ['1.1.1.1', '8.8.8.8'], { ipv6: false });
+    assert.equal(tun.active, true);
+    assert.equal(looks, 3, 'looked every 100 ms until it was listed');
+    assert.ok(Date.now() - t0 < 2000);
+    assert.ok(!execLines().some((l) => /^powershell /.test(l)), 'no PowerShell for the wait: ' + execLines().join(' | '));
+    // the v6 set was asked before the v4 pair finished: side by side
+    const order = execs.filter(([c]) => c === 'netsh').map(([, a]) => `${a[1]} ${a[2]}`);
+    assert.deepEqual(order, ['ip set', 'ipv6 set', 'ip add']);
+    await tun.stop();
+  });
+});
+
+test('W6: Node never lists the adapter — the PowerShell poll joins after the fallback delay, with the rest of the time; a dead backend ends the wait', async () => {
+  const platform = require('../src/main/tunPlatform');
+  const asked = [];
+  const slow = async (name, timeout, cancelled) => { asked.push([name, timeout, cancelled()]); return true; };
+  assert.equal(await platform.waitForAdapterListed('IRNetFree', 12000, { list: () => ({}), fallbackAfterMs: 30, slow }), true);
+  assert.deepEqual(asked, [['IRNetFree', 11970, false]]);
+  // listed before the fallback is due: the PowerShell poll never starts
+  asked.length = 0;
+  assert.equal(await platform.waitForAdapterListed('IRNetFree', 12000, { list: () => ({ IRNetFree: [] }), fallbackAfterMs: 30, slow }), true);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(asked, []);
+  // the PowerShell poll gave up: false
+  assert.equal(await platform.waitForAdapterListed('IRNetFree', 12000, { list: () => ({}), fallbackAfterMs: 0, slow: async () => false }), false);
+  // the backend died: false, at once
+  let dead = false;
+  setTimeout(() => { dead = true; }, 20);
+  const t0 = Date.now();
+  assert.equal(await platform.waitForAdapterListed('IRNetFree', 12000, { list: () => ({}), fallbackAfterMs: 60000, cancelled: () => dead }), false);
+  assert.ok(Date.now() - t0 < 1000);
+  // a list that throws is no answer: the slow way decides
+  assert.equal(await platform.waitForAdapterListed('IRNetFree', 12000, { list: () => { throw new Error('x'); }, fallbackAfterMs: 0, slow: async () => true }), true);
 });
 
 test('win32 start: refuses without a wintun.dll anywhere, and without elevation', async () => {

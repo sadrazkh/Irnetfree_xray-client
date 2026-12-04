@@ -154,4 +154,19 @@ class HelloCutTest {
         assertEquals("an address that answered as itself is an answer", false, HelloCut.pathReadsHello(timeoutMs = 100, dial = fake(mapOf("1.1.1.1" to asItself, "8.8.8.8" to "hang"))))
         assertNull(HelloCut.pathReadsHello(samples = emptyList(), timeoutMs = 100, dial = fake(emptyMap())))
     }
+
+    @Test fun theCheckOneAnswerAsItselfGivesTheOtherAShortGraceNotTheWholeLimit() {
+        // the other address is blackholed: the answer at the grace, not at the 3 s limit (desktop plan 02 W8)
+        val t0 = System.currentTimeMillis()
+        assertEquals(false, HelloCut.pathReadsHello(timeoutMs = 3000, graceMs = 100, dial = fake(mapOf("1.1.1.1" to asItself, "8.8.8.8" to "hang"))))
+        assertTrue(System.currentTimeMillis() - t0 < 1500)
+        // a proof inside the grace still wins
+        val slowProof: (String, String) -> List<String>? = { ip: String, _: String ->
+            if (ip == "8.8.8.8") {
+                Thread.sleep(50)
+                asCloudflare
+            } else asItself
+        }
+        assertEquals(true, HelloCut.pathReadsHello(timeoutMs = 3000, graceMs = 1000, dial = slowProof))
+    }
 }

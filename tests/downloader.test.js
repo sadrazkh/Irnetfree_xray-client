@@ -131,3 +131,33 @@ test('each Xray engine downloads from its own GitHub repo', () => {
   assert.equal(Downloader.releaseApiUrl('xray-pattn'), 'https://api.github.com/repos/patterniha/Xray-core/releases/latest');
   assert.throws(() => Downloader.releaseApiUrl('sing-box'), /not an Xray-format engine/);
 });
+
+/* ------------- plan 02 W11: unzip without freezing the app, and the paths quoted ------------- */
+
+test('W11: the extraction is asynchronous, bounded in time, and a path with an apostrophe stays one literal', async () => {
+  const { unzip, untar, expandArchiveArgs } = require('../src/main/downloader');
+  const calls = [];
+  const run = (cmd, args, opts) => { calls.push({ cmd, args, opts }); return new Promise((r) => setImmediate(() => r(''))); };
+  const zip = "C:\Users\O'Brien\AppData\Local\Temp\irnf-xray-1\Xray-windows-64.zip";
+  const dest = "C:\Users\O'Brien\AppData\Local\Temp\irnf-xray-1";
+  const p = unzip(zip, dest, { run, platform: 'win32' });
+  assert.ok(p && typeof p.then === 'function', 'a promise: the main thread is not held');
+  assert.equal(await p, undefined);
+  assert.equal(calls[0].cmd, 'powershell');
+  assert.ok(calls[0].opts.timeout > 0, 'never without a limit');
+  assert.equal(calls[0].opts.windowsHide, true);
+  const script = calls[0].args.at(-1);
+  assert.equal(script, "Expand-Archive -LiteralPath 'C:\Users\O''Brien\AppData\Local\Temp\irnf-xray-1\Xray-windows-64.zip' -DestinationPath 'C:\Users\O''Brien\AppData\Local\Temp\irnf-xray-1' -Force");
+  // every quote inside a literal is doubled: the literals open and close exactly where the arguments do
+  const literals = script.match(/'(?:[^']|'')*'/g);
+  assert.deepEqual(literals.map((l) => l.slice(1, -1).replace(/''/g, "'")), [zip, dest]);
+  assert.deepEqual(expandArchiveArgs('a.zip', 'b').slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command']);
+  // off Windows: unzip / tar, the same way
+  calls.length = 0;
+  await unzip('/tmp/a b/x.zip', '/tmp/a b', { run, platform: 'linux' });
+  assert.deepEqual(calls[0].args, ['-o', '/tmp/a b/x.zip', '-d', '/tmp/a b']);
+  await untar('/tmp/x.tar.gz', '/tmp', { run });
+  assert.deepEqual([calls[1].cmd, calls[1].args], ['tar', ['-xzf', '/tmp/x.tar.gz', '-C', '/tmp']]);
+  // a failure rejects with what the command said
+  await assert.rejects(unzip(zip, dest, { run: async () => { throw new Error('Expand-Archive : The path is not a valid zip'); }, platform: 'win32' }), /not a valid zip/);
+});

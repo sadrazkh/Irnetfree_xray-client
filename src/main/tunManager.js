@@ -147,13 +147,16 @@ const routeSweeps = new Map();
  * Remove what a previous process of this boot journaled and never removed.
  * `elevated` false (a netsh delete would be refused): nothing is run and
  * nothing forgotten, and a later call — the elevated TUN connect — sweeps.
+ * `elevated` may be a function: it is asked only when the journal holds
+ * something to remove (plan 02 W1 — the launch calls this before the window
+ * exists, and the question is a synchronous `net session`).
  */
 function recoverRoutesWindows(userData, onLog = () => {}, elevated = true) {
   if (!userData) return Promise.resolve(0);
   const key = path.resolve(userData);
   if (!routeSweeps.has(key)) {
-    if (!elevated) return Promise.resolve(0);
     const left = readRouteJournal(userData);
+    if (left.length && !(typeof elevated === 'function' ? elevated() : elevated)) return Promise.resolve(0);
     routeSweeps.set(key, (async () => {
       const now = bootNow();
       const stale = left.filter(r => !sameBoot(r, now));
@@ -251,7 +254,7 @@ class TunManager {
   getDefaultGatewayWin() { return platform.getDefaultGatewayWin(); }
 
   /** Remove the bypass routes a previous process journaled and never removed (once per launch, elevated). */
-  recoverRoutesWindows() { return recoverRoutesWindows(this.userData, this.onLog, this.isElevated()); }
+  recoverRoutesWindows() { return recoverRoutesWindows(this.userData, this.onLog, () => this.isElevated()); }
 
   /** Get the interface index of our TUN adapter once it exists. */
   getTunIfIndex() { return platform.getTunIfIndex(ADAPTER); }

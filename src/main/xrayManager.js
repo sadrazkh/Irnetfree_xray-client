@@ -734,6 +734,7 @@ class XrayManager {
     // it replaced is not mixed in.
     let recent = '';
     let earlyExit = null;
+    let started = null;   // ends the grace below early: the core said it started (W10)
     this.recent = '';
     this._recentOf = proc;
 
@@ -744,6 +745,7 @@ class XrayManager {
       const text = buf.toString('utf8');
       recent = (recent + text).slice(-4000);
       if (this._recentOf === proc) this.recent = recent;
+      if (started && STARTED_LINE.test(recent)) started();
       for (const line of text.split(/\r?\n/)) {
         if (line.trim()) gate.line(line.trim(), level);
       }
@@ -773,10 +775,18 @@ class XrayManager {
 
     // Grace period to detect an immediate crash (bad chain / routing config).
     // If xray dies within this window, throw the REAL core error so the UI can
-    // show it instead of a silent "connected then dropped".
+    // show it instead of a silent "connected then dropped". It ends early once
+    // the core says it started (plan 02 W10): Xray logs "Xray <v> started" —
+    // sing-box "sing-box started" — only after every inbound is listening and
+    // every outbound is up, so nothing a start can fail at is left. 1.2 s on
+    // every connect, and a traffic gap on every in-place reload, was the
+    // whole window whatever the core did. A log level that hides the line
+    // (error, none) waits the full window, as before.
     const crashed = await new Promise((resolve) => {
-      const timer = setTimeout(() => { earlyExit = null; resolve(null); }, 1200);
-      earlyExit = (info) => { clearTimeout(timer); resolve(info); };
+      const timer = setTimeout(() => { earlyExit = null; started = null; resolve(null); }, START_GRACE_MS);
+      earlyExit = (info) => { clearTimeout(timer); started = null; resolve(info); };
+      started = () => { clearTimeout(timer); earlyExit = null; started = null; resolve(null); };
+      if (STARTED_LINE.test(recent)) started();
     });
 
     if (crashed) {
@@ -846,8 +856,11 @@ class XrayManager {
     // an unhandled rejection, which is the same crash by another route. The
     // caller finds out the ordinary way: the test through it times out.
     failed.catch(() => {});
-    // give it a moment to bind — and lose the race if it never starts
-    await Promise.race([delay(500), failed]);
+    // give it a moment to bind — and lose the race if it never starts. The
+    // moment ends once its SOCKS port takes a connection (plan 02 W10): the
+    // port was picked free for this core a moment ago, so what answers is it.
+    const sock = socksInboundOf(testConfig);
+    await Promise.race([sock ? untilListening(sock.port, TEST_GRACE_MS) : delay(TEST_GRACE_MS), failed]);
     return {
       proc,
       cleanup: () => {
@@ -862,6 +875,55 @@ class XrayManager {
 }
 
 function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+/** The most a core start waits for an early crash (start) — ended early by STARTED_LINE. */
+const START_GRACE_MS = 1200;
+/** The most a test core is given to bind (startTest) — ended early by its SOCKS port answering. */
+const TEST_GRACE_MS = 500;
+/** What Xray logs once Start() succeeded ("core: Xray 26.3.27 started"), and sing-box ("sing-box started (0.12s)"). */
+const STARTED_LINE = /\b(?:Xray|sing-box)\s+(?:\S+\s+)?started\b/i;
+
+/** The loopback port of a config's SOCKS inbound (`socks-in` first), or null. */
+function socksInboundOf(config) {
+  const list = (config && Array.isArray(config.inbounds) ? config.inbounds : []).filter((i) => i && i.protocol === 'socks' && Number(i.port) > 0);
+  const ib = list.find((i) => i.tag === 'socks-in') || list[0];
+  return ib ? { port: Number(ib.port) } : null;
+}
+
+/**
+ * Resolves true once 127.0.0.1:`port` takes a TCP connection, false at `capMs`.
+ * A new attempt every `everyMs` without waiting for the last to fail: on
+ * Windows a refused loopback connect takes about a second to say so (the SYN
+ * is retried), so one attempt at a time would see the listener late.
+ */
+function untilListening(port, capMs, everyMs = 50) {
+  return new Promise((resolve) => {
+    const socks = new Set();
+    let over = false;
+    let tick = null;
+    const finish = (v) => {
+      if (over) return;
+      over = true;
+      clearTimeout(cap);
+      clearTimeout(tick);
+      for (const s of socks) { try { s.destroy(); } catch { /* gone */ } }
+      resolve(v);
+    };
+    const cap = setTimeout(() => finish(false), capMs);
+    const attempt = () => {
+      if (over) return;
+      let s = null;
+      try { s = net.connect({ host: '127.0.0.1', port }); } catch { s = null; }
+      if (s) {
+        socks.add(s);
+        s.once('connect', () => finish(true));
+        s.once('error', () => { socks.delete(s); try { s.destroy(); } catch { /* gone */ } });
+      }
+      tick = setTimeout(attempt, everyMs);
+    };
+    attempt();
+  });
+}
 
 /** A validation's `killed` (validate: its -test never gave a verdict), carried into validateWithFallback's answer. */
 function killedOf(r) { return r && r.killed ? { killed: true } : {}; }
@@ -918,8 +980,45 @@ function getFreePorts(n) {
   });
 }
 
+/** Can a listener take 127.0.0.1:`port` right now? (bound and closed again at once) */
+function portIsFree(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once('error', () => resolve(false));
+    try {
+      srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(true)));
+    } catch { resolve(false); }
+  });
+}
+
+/**
+ * The loopback ports a connect writes into its config — the control API's and
+ * the chain relay's — kept across connects while they are free (plan 02 W5).
+ * Each connect took two new random ports, so a chain, a group or an advanced
+ * plan with a hop built new bytes every time and its `-test` (1-6 s) never hit
+ * the validation cache, whose key is the config's bytes. `take(n)` hands back
+ * the last n ports when every one of them is still free, n new ones otherwise.
+ * Nothing else in the config changes: only which numbers it carries.
+ */
+function portKeeper({ fresh = getFreePorts, isFree = portIsFree } = {}) {
+  let last = null;
+  return {
+    async take(n) {
+      if (last && last.length === n) {
+        const free = await Promise.all(last.map((p) => isFree(p).catch(() => false)));
+        if (free.every(Boolean)) return last.slice();
+      }
+      last = await fresh(n);
+      return last.slice();
+    }
+  };
+}
+
 module.exports = {
+  portIsFree, portKeeper,
   XrayManager, getFreePort, getFreePorts, PLAINTEXT_REJECT, FINALMASK_SINCE, ECH_SINCE, usesEch,
   MASQUE_SINCE, MASQUE_WARP_SINCE, usesMasque, usesMasqueWarp, ECH_OUTBOUND_SINCE, usesEchOutbound,
-  GROUP_LOOPBACK_SINCE, runsGroup, versionBelow, floodGate, floodKey, PATTN_OOB_SINCE, pattnOobNeeds, pattnOobWhat
+  GROUP_LOOPBACK_SINCE, runsGroup, versionBelow, floodGate, floodKey, PATTN_OOB_SINCE, pattnOobNeeds, pattnOobWhat,
+  START_GRACE_MS, TEST_GRACE_MS, STARTED_LINE, socksInboundOf, untilListening
 };

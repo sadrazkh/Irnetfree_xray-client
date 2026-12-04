@@ -857,9 +857,9 @@ async function testAll(opts = {}) {
 }
 
 module.exports = {
-  KINDS, LINKS_PS, SPEED_HOST, DOWN_BYTES, UP_BYTES, UP_PART, SPEED_TIMEOUT_MS,
+  KINDS, LINKS_PS, SPEED_HOST,
   listLinks, speedTest, testAll, bindToInterface, measureThroughSocks,
   // the parsers, for the tests
-  linksFromWin, kindWin, parseNetstatDefaults, parseHardwarePorts, parseServiceOrder, kindMac,
-  parseIpDefaultRoutes, parseIpAddrs, kindLinux, logicalByDev, chunkedCounter, HttpConn
+  kindWin, parseNetstatDefaults, parseHardwarePorts, parseServiceOrder, kindMac,
+  parseIpDefaultRoutes, parseIpAddrs, kindLinux, logicalByDev, chunkedCounter
 };

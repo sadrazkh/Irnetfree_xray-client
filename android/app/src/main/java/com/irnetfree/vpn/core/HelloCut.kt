@@ -124,12 +124,18 @@ object HelloCut {
      *
      * Blocks the calling thread for [timeoutMs] at most (never the main one):
      * every dial runs on a daemon thread of its own, with the same limit, and the
-     * first proof ends the wait. [dial] answers a sample with the DNS names of
-     * the certificate it got, or null for no answer; the device's is [dialSans].
+     * first proof ends the wait. Once one sample has answered as itself, the
+     * others get [graceMs] to prove otherwise, not the whole limit (the desktop's
+     * plan 02 W8, this plan's 04 R7a): on a network that blackholes one of the
+     * two addresses every connect used to wait the full 2 s. Still evidence — an
+     * address that answered as itself — never a guess. [dial] answers a sample
+     * with the DNS names of the certificate it got, or null for no answer; the
+     * device's is [dialSans].
      */
     fun pathReadsHello(
         samples: List<Sample> = SAMPLES,
         timeoutMs: Long = 2000,
+        graceMs: Long = 300,
         dial: (String, String) -> List<String>? = { ip: String, name: String -> dialSans(ip, name, timeoutMs.toInt()) }
     ): Boolean? {
         if (samples.isEmpty()) return null
@@ -146,6 +152,7 @@ object HelloCut {
             t.start()
         }
         val deadline = System.currentTimeMillis() + timeoutMs
+        var keptAt = 0L   // when the first sample answered as itself; 0: none yet
         while (true) {
             var proved = false
             var kept = false
@@ -155,7 +162,10 @@ object HelloCut {
                 if (a == false) kept = true
             }
             if (proved) return true
-            val left = deadline - System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            if (kept && keptAt == 0L) keptAt = now
+            val graceLeft = if (keptAt == 0L) Long.MAX_VALUE else keptAt + graceMs - now
+            val left = minOf(deadline - now, graceLeft)
             if (latch.count == 0L || left <= 0) return if (kept) false else null
             latch.await(if (left < 50L) left else 50L, TimeUnit.MILLISECONDS)
         }

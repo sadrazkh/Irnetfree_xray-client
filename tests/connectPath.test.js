@@ -59,8 +59,14 @@ test('the router remembers the WireGuard endpoint of the last connect too, as th
 
 test('the connect resolves both kinds of name BEFORE the tunnel and the guard, and hands every pinned address to the bypass', () => {
   for (const [label, body] of Object.entries(CONNECT)) {
-    const resolve = body.indexOf('await Promise.all([withWgEndpointIps(serverId, settings), withEntryHostIps(serverId, settings)]);');
-    assert.notEqual(resolve, -1, `${label}: the two lookups are not made side by side any more`);
+    // plan 02 W9: started beside the hello check and the pins, awaited (and gated) at their own step
+    const started = body.indexOf('const lookups = Promise.all([withWgEndpointIps(serverId, settings), withEntryHostIps(serverId, settings)]);');
+    assert.notEqual(started, -1, `${label}: the two lookups are not made side by side any more`);
+    const resolve = body.indexOf('const [wgSet, entrySet] = await lookups;\n');
+    assert.ok(started < resolve, `${label}: awaited after they start`);
+    assert.match(body.slice(resolve), /^const \[wgSet, entrySet\] = await lookups;\n\s*if \(stale\(\)\) return abandoned;\n/, `${label}: gated where the answer is used`);
+    // after the held guard is given back (names are needed), and never awaited before the pins have the hello's answer
+    assert.ok(body.indexOf('const released = await releaseStrandedGuard(leakGuard);') < started, label);
     for (const later of ['tun = makeTun(settings)', 'buildActive(serverId, settings)', 'myTun.start(', 'leakGuard.engage(']) {
       const at = body.indexOf(later);
       assert.notEqual(at, -1, `${label}: ${later} is gone`);
@@ -354,8 +360,11 @@ test('both mirrors: a drop marks what the live connection muxed for a re-test; a
 test('every connect reads the NIC again — a live tunnel keeps its old name only when the read names nothing usable', () => {
   for (const [label, body] of Object.entries(CONNECT)) {
     assert.doesNotMatch(body, /let name = \(tun\.active && liveDirectInterface\) \|\| null;/, `${label}: a live tunnel skips the read again`);
-    assert.match(body, /if \(settings\.tunMode\) \{\n\s*const phys = await tun\.physicalInterface\(\)\.catch\(\(\) => null\);\n\s*if \(stale\(\)\) return abandoned;\n\s*const name = \(phys && phys\.name && !isOwnTunInterface\(phys\.name\)\) \? phys\.name : \(\(tun\.active && liveDirectInterface\) \|\| null\);/,
+    // plan 02 W9: the read starts at the top of the connect (beside the steps before it) and is awaited — and gated — here
+    assert.match(body, /if \(settings\.tunMode\) \{\n\s*const phys = await \(nicRead \|\| tun\.physicalInterface\(\)\.catch\(\(\) => null\)\);\n\s*if \(stale\(\)\) return abandoned;\n\s*const name = \(phys && phys\.name && !isOwnTunInterface\(phys\.name\)\) \? phys\.name : \(\(tun\.active && liveDirectInterface\) \|\| null\);/,
       `${label}: the read is unconditional, the live name only its fallback`);
+    assert.match(body, /const nicRead = early\.tunMode \? \(tun \|\| makeTun\(early, \{ quiet: true \}\)\)\.physicalInterface\(\)\.catch\(\(\) => null\) : null;/, `${label}: started early, never an unhandled rejection`);
+    assert.ok(body.indexOf('const nicRead = ') < body.indexOf("timing.step('settings');"), `${label}: before the first step it overlaps`);
   }
 });
 

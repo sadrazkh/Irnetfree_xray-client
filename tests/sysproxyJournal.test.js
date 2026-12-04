@@ -63,13 +63,30 @@ function tmpJournal(t) {
 }
 
 /**
- * A fake Windows: the registry values as PowerShell's snapshot reports them,
- * reg add / delete applied to them, every call recorded — and whether the
- * journal existed at the moment of each call.
+ * A fake Windows: the registry values as PowerShell's snapshot (and `reg
+ * query`) reports them, reg add / delete — and the enable script's
+ * Set-ItemProperty lines (plan 02 W7) — applied to them, every call recorded,
+ * and whether the journal existed at the moment of each call. `failWrite(name,
+ * value)` makes one of the script's writes fail: the script stops there, as
+ * `$ErrorActionPreference = 'Stop'` does.
  */
 function fakeWin(journal, values = {}) {
   const reg = Object.assign({}, values);
   const calls = [];
+  const writes = [];   // [name, type, data] in the order they landed, from reg add or the enable script
+  const fake = { failWrite: () => false };
+  const runScript = (script) => {
+    const re = /^\s*Set-ItemProperty -Path \$k -Name (\w+) -Value ('(?:[^']|'')*'|\d+) -Type (\w+)$/gm;
+    for (const m of script.matchAll(re)) {
+      const value = m[2].startsWith("'") ? m[2].slice(1, -1).replace(/''/g, "'") : Number(m[2]);
+      if (fake.failWrite(m[1], value)) throw new Error('Set-ItemProperty : Requested registry access is not allowed.');
+      reg[m[1]] = value;
+      writes.push([m[1], m[3] === 'DWord' ? 'REG_DWORD' : 'REG_SZ', String(value)]);
+    }
+  };
+  const query = () => ['', 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
+    ...Object.entries(reg).map(([k, v]) => `    ${k}    ${typeof v === 'number' ? 'REG_DWORD' : 'REG_SZ'}    ${typeof v === 'number' ? '0x' + v.toString(16) : v}`),
+    ''].join('\r\n');
   const apply = (cmd, args) => {
     if (cmd !== 'reg') return;
     const name = args[args.indexOf('/v') + 1];
@@ -80,6 +97,7 @@ function fakeWin(journal, values = {}) {
       const type = args[args.indexOf('/t') + 1];
       const data = args[args.indexOf('/d') + 1];
       reg[name] = type === 'REG_DWORD' ? Number(data) : data;
+      writes.push([name, type, data]);
     }
   };
   const snapshot = () => JSON.stringify({
@@ -90,12 +108,19 @@ function fakeWin(journal, values = {}) {
   }) + '\r\n';
   const exec = async (cmd, args) => {
     calls.push({ cmd, args, journal: fs.existsSync(journal) });
-    if (cmd === 'powershell') return /Get-ItemProperty/.test(args[args.length - 1]) ? snapshot() : '';
+    if (cmd === 'powershell') {
+      const script = args[args.length - 1];
+      if (/Get-ItemProperty/.test(script)) return snapshot();
+      runScript(script);
+      return '';
+    }
+    if (cmd === 'reg' && args[0] === 'query') return query();
     apply(cmd, args);
     return '';
   };
   const execSync = (cmd, args) => { calls.push({ cmd, args, journal: fs.existsSync(journal), sync: true }); apply(cmd, args); return ''; };
-  return { reg, calls, exec, execSync, regCalls: () => calls.filter(c => c.cmd === 'reg').map(c => c.args) };
+  // regCalls: the reg WRITES (add / delete) — a `reg query` reads
+  return Object.assign(fake, { reg, calls, writes, exec, execSync, regCalls: () => calls.filter(c => c.cmd === 'reg' && c.args[0] !== 'query').map(c => c.args) });
 }
 
 const ON = { host: '127.0.0.1', httpPort: 10809, socksPort: 10808 };
@@ -108,13 +133,20 @@ test('win: the previous state is journaled before the first registry write, then
   const journal = tmpJournal(t);
   const w = fakeWin(journal, { ProxyEnable: 0, AutoConfigURL: 'http://wpad.corp/proxy.pac' });
   await setSystemProxy(true, Object.assign({ journal, exec: w.exec, platform: 'win32' }, ON));
-  const firstReg = w.calls.find(c => c.cmd === 'reg');
-  assert.equal(firstReg.journal, true, 'the journal must exist before anything is overwritten — a crash in between still has a record');
-  assert.deepEqual(w.regCalls(), [
-    regAdd('ProxyServer', 'REG_SZ', '127.0.0.1:10809'),
-    regAdd('ProxyOverride', 'REG_SZ', WIN_BYPASS),
-    regAdd('ProxyEnable', 'REG_DWORD', 1)
+  // plan 02 W7: two PowerShells — the snapshot, then ONE script with the three writes and the WinINet refresh
+  const ps = w.calls.filter(c => c.cmd === 'powershell');
+  assert.deepEqual(w.calls.map(c => c.cmd), ['powershell', 'powershell'], 'no reg.exe for the enable any more');
+  assert.match(ps[0].args.at(-1), /Get-ItemProperty/, 'the snapshot first, a step of its own');
+  assert.equal(ps[0].journal, false);
+  assert.equal(ps[1].journal, true, 'the journal must exist before anything is overwritten — a crash in between still has a record');
+  assert.match(ps[1].args.at(-1), /InternetSetOption/, 'the refresh rides the same script');
+  assert.ok(ps[1].args.at(-1).indexOf('ProxyEnable') < ps[1].args.at(-1).indexOf('InternetSetOption'));
+  assert.deepEqual(w.writes, [
+    ['ProxyServer', 'REG_SZ', '127.0.0.1:10809'],
+    ['ProxyOverride', 'REG_SZ', WIN_BYPASS],
+    ['ProxyEnable', 'REG_DWORD', '1']
   ], 'the switch goes on LAST: a write that fails before it leaves no proxy aimed at a half-set server');
+  assert.match(ps[1].args.at(-1), /\$ErrorActionPreference = 'Stop'/, 'a failed write stops the script before the switch');
   const j = JSON.parse(fs.readFileSync(journal, 'utf8'));
   assert.deepEqual(j.win, { ProxyEnable: 0, ProxyServer: null, ProxyOverride: null, AutoConfigURL: 'http://wpad.corp/proxy.pac' });
   assert.equal(j.ours, '127.0.0.1:10809');
@@ -268,6 +300,39 @@ test('win launch: our own proxy left by a build that kept no journal is switched
   assert.deepEqual(n.regCalls(), []);
 });
 
+test('win launch (plan 02 W7): the leftover check with no journal is one `reg query`, no PowerShell', async (t) => {
+  const journal = tmpJournal(t);
+  const w = fakeWin(journal, { ProxyEnable: 1, ProxyServer: '127.0.0.1:10809', ProxyOverride: WIN_BYPASS });
+  assert.equal(await repairSystemProxy({ journal, exec: w.exec, platform: 'win32', legacyServer: '127.0.0.1:10809', probe: FREE }), 'legacy');
+  assert.deepEqual(w.calls[0].cmd, 'reg');
+  assert.deepEqual(w.calls[0].args, ['query', WIN_REG]);
+  const quiet = fakeWin(journal, { ProxyEnable: 0, ProxyServer: 'proxy.corp:8080' });
+  assert.equal(await repairSystemProxy({ journal, exec: quiet.exec, platform: 'win32', legacyServer: '127.0.0.1:10809', probe: FREE }), null);
+  assert.deepEqual(quiet.calls.map((c) => c.cmd), ['reg'], 'nothing of ours: one read, nothing else');
+});
+
+test('parseRegProxy reads `reg query` as the snapshot does: a DWORD in hex, an empty string, a value that is not there', () => {
+  const { parseRegProxy, parseWinProxy } = require('../src/main/sysproxy');
+  const out = [
+    '',
+    'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
+    '    CertificateRevocation    REG_DWORD    0x1',
+    '    ProxyEnable    REG_DWORD    0x1',
+    '    ProxyServer    REG_SZ    127.0.0.1:10809',
+    `    ProxyOverride    REG_SZ    ${WIN_BYPASS}`,
+    '    ZonesSecurityUpgrade    REG_BINARY    E2B7',
+    '',
+    'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\\5.0',
+    ''
+  ].join('\r\n');
+  assert.deepEqual(parseRegProxy(out), { ProxyEnable: 1, ProxyServer: '127.0.0.1:10809', ProxyOverride: WIN_BYPASS, AutoConfigURL: null });
+  assert.deepEqual(parseRegProxy(out), parseWinProxy(JSON.stringify({ ProxyEnable: 1, ProxyServer: '127.0.0.1:10809', ProxyOverride: WIN_BYPASS, AutoConfigURL: null })));
+  assert.deepEqual(parseRegProxy('    ProxyEnable    REG_DWORD    0x0\r\n    ProxyOverride    REG_SZ    \r\n'),
+    { ProxyEnable: 0, ProxyServer: null, ProxyOverride: '', AutoConfigURL: null });
+  assert.equal(parseRegProxy(''), null);
+  assert.equal(parseRegProxy('ERROR: The system was unable to find the specified registry key or value.'), null);
+});
+
 test('win exit hook: the journal is restored synchronously, and only when there is one', async (t) => {
   const journal = tmpJournal(t);
   const w = fakeWin(journal, { ProxyEnable: 1, ProxyServer: 'proxy.corp:8080', ProxyOverride: '<local>' });
@@ -413,8 +478,9 @@ test('win: a proxy the user changed while connected is theirs — the disconnect
 test('win: a half-done enable is still ours at the disconnect', async (t) => {
   const journal = tmpJournal(t);
   const w = fakeWin(journal, { ProxyEnable: 0 });
-  const flaky = async (cmd, args) => { if (cmd === 'reg' && args.includes('ProxyOverride') && args[0] === 'add') throw new Error('timed out'); return w.exec(cmd, args); };
-  await assert.rejects(setSystemProxy(true, Object.assign({ journal, exec: flaky, platform: 'win32' }, ON)));
+  w.failWrite = (name) => name === 'ProxyOverride';   // the enable script stops at its second write
+  await assert.rejects(setSystemProxy(true, Object.assign({ journal, exec: w.exec, platform: 'win32' }, ON)));
+  w.failWrite = () => false;
   assert.equal(w.reg.ProxyServer, '127.0.0.1:10809');
   assert.notEqual(w.reg.ProxyEnable, 1, 'the switch was never turned on over a half-set proxy');
   await setSystemProxy(false, { journal, exec: w.exec, platform: 'win32' });
@@ -436,8 +502,9 @@ test('win: every port written this session stays ours — a port change whose se
   const journal = tmpJournal(t);
   const w = fakeWin(journal, { ProxyEnable: 0 });
   await setSystemProxy(true, Object.assign({ journal, exec: w.exec, platform: 'win32' }, ON));
-  const flaky = async (cmd, args) => { if (cmd === 'reg' && args.includes('127.0.0.1:20809')) throw new Error('timed out'); return w.exec(cmd, args); };
-  await assert.rejects(setSystemProxy(true, Object.assign({ journal, exec: flaky, platform: 'win32' }, ON, { httpPort: 20809 })));
+  w.failWrite = (name, value) => value === '127.0.0.1:20809';
+  await assert.rejects(setSystemProxy(true, Object.assign({ journal, exec: w.exec, platform: 'win32' }, ON, { httpPort: 20809 })));
+  w.failWrite = () => false;
   assert.equal(w.reg.ProxyServer, '127.0.0.1:10809', 'the old server is still there');
   await setSystemProxy(false, { journal, exec: w.exec, platform: 'win32' });
   assert.equal(w.reg.ProxyEnable, 0);

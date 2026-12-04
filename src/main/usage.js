@@ -289,6 +289,20 @@ function grandTotal(totals, opts) {
  * reason to delete a user's history. DIRECT_ID always survives: it belongs to
  * no config, so no list of configs can vouch for it.
  */
+/**
+ * Every id a total can be kept under (tagMapFor): a server's, a group's, a
+ * named chain's as `chain:<id>`, the legacy `chain` — the targets a plan, a
+ * pool entry or a rule can name. What the hosts hand prune() at launch (plan 02
+ * W19): never at a delete, which the window can still undo.
+ */
+function usageKeepIds({ servers, groups, chains } = {}) {
+  const ids = new Set(['chain']);
+  for (const s of Array.isArray(servers) ? servers : []) if (s && s.id) ids.add(String(s.id));
+  for (const g of Array.isArray(groups) ? groups : []) if (g && g.id) ids.add(String(g.id));
+  for (const c of Array.isArray(chains) ? chains : []) if (c && c.id) ids.add('chain:' + c.id);
+  return ids;
+}
+
 function pruneTotals(totals, keepIds) {
   if (!totals || typeof totals !== 'object' || !keepIds) return totals;
   const keep = keepIds instanceof Set ? keepIds : new Set(keepIds);
@@ -411,6 +425,6 @@ class UsageMeter {
 }
 
 module.exports = {
-  DIRECT_ID, SAVE_EVERY_MS, idForTag, tagMapFor, tagForTarget,
-  accumulate, nextSample, normalizeTotals, usageOf, grandTotal, pruneTotals, UsageMeter
+  DIRECT_ID, SAVE_EVERY_MS, idForTag, tagMapFor,
+  accumulate, nextSample, normalizeTotals, usageOf, grandTotal, pruneTotals, usageKeepIds, UsageMeter
 };

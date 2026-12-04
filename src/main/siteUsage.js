@@ -36,6 +36,12 @@ const { fetchSnapshot, appOf } = require('./connectionsWatch');
 
 /** Often, because a connection that opens and ends between two reads has no name to count under. */
 const POLL_MS = 1000;
+/**
+ * The timer’s pace while the feature is OFF (plan 02 W15): it ticked every second for the life of the app to
+ * learn that it had nothing to do. Off is the default; turning it on asks for a reconnect anyway (the sniff is
+ * the tunnel’s), so the first read is never held back by more than this.
+ */
+const IDLE_MS = 10000;
 const SAVE_MS = 30000;
 /** A day holds at most this many rows; past it, a new site joins `u`. */
 const MAX_KEYS_PER_DAY = 500;
@@ -44,9 +50,9 @@ const KEEP_DAYS = 92;
 const MAX_ROWS = 300;
 const RANGE_DAYS = { today: 1, 7: 7, 30: 30 };
 /** A desktop's. A router's are ROUTER_LIMITS; 0 for maxReadShare: every pollMs, however long a read takes. */
-const DESKTOP_LIMITS = { pollMs: POLL_MS, maxPollMs: POLL_MS, maxReadShare: 0, saveMs: SAVE_MS, keepDays: KEEP_DAYS, maxKeys: MAX_KEYS_PER_DAY, deviceKeepDays: 0, maxDeviceKeys: 0, maxDevices: 0, deviceRefreshMs: 0 };
+const DESKTOP_LIMITS = { idleMs: IDLE_MS, pollMs: POLL_MS, maxPollMs: POLL_MS, maxReadShare: 0, saveMs: SAVE_MS, keepDays: KEEP_DAYS, maxKeys: MAX_KEYS_PER_DAY, deviceKeepDays: 0, maxDeviceKeys: 0, maxDevices: 0, deviceRefreshMs: 0 };
 const ROUTER_LIMITS = {
-  pollMs: 5000, maxPollMs: 60000, maxReadShare: 0.02,
+  idleMs: IDLE_MS, pollMs: 5000, maxPollMs: 60000, maxReadShare: 0.02,
   saveMs: 30 * 60 * 1000, keepDays: 31, maxKeys: 200,
   deviceKeepDays: 14, maxDeviceKeys: 30, maxDevices: 64, deviceRefreshMs: 2 * 60 * 1000
 };
@@ -399,8 +405,9 @@ function createSiteUsage(o) {
     }
   }
 
-  /** How long until the next read: pollMs, or longer if reading takes more than its share of the time. */
+  /** How long until the next read: pollMs, or longer if reading takes more than its share of the time; idleMs while off. */
   function nextDelay() {
+    if (!opts.enabled()) return Math.max(limits.pollMs, limits.idleMs || 0);
     if (!limits.maxReadShare || !cost) return limits.pollMs;
     return Math.min(limits.maxPollMs, Math.max(limits.pollMs, cost.ms / limits.maxReadShare));
   }
@@ -482,4 +489,4 @@ function createSiteUsage(o) {
   return { start, stop, tick, report, clear, flush, status, nextDelay };
 }
 
-module.exports = { createSiteUsage, bucketOf, describe, serviceOfHost, registrable, ipServiceOf, dayOf, readDays, readDevices, readNames, deviceTable, deviceOfSource, ROUTER_LIMITS, DESKTOP_LIMITS, ROUTER_DEVICE, POLL_MS, MAX_KEYS_PER_DAY, KEEP_DAYS };
+module.exports = { createSiteUsage, bucketOf, describe, serviceOfHost, registrable, dayOf, readDays, readDevices, readNames, deviceTable, deviceOfSource, ROUTER_LIMITS, ROUTER_DEVICE, POLL_MS, IDLE_MS, MAX_KEYS_PER_DAY, KEEP_DAYS };

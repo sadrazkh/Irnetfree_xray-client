@@ -460,7 +460,7 @@ function describeApps(apps, labelOf) {
 }
 
 module.exports = {
-  TAG_PREFIX, OUT_PREFIX,
-  loopbackTargets, bindAppTargets, goneLine, reservedPorts, freePortsFor, connectAppRoutes, reloadAppRoutes, namesFor, createPerApp,
+  OUT_PREFIX,
+  loopbackTargets, bindAppTargets, goneLine, reservedPorts, connectAppRoutes, reloadAppRoutes, namesFor, createPerApp,
   appRoutesOf, applies, appRouteOutbounds, applyAppRoutes, missingInbounds, blockRoutes, describeApps
 };
