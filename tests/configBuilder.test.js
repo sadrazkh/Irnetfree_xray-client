@@ -2545,3 +2545,39 @@ test('via: a migrated profile (no vias, no base) builds exactly today’s advanc
     }
   }
 });
+
+test('wgEndpointHosts: a pool or an advanced plan names only the WireGuard endpoints it dials, and its config is the same (KI-060)', () => {
+  // the store behind a pool or a profile holds every server the user has; only what the plan dials is resolved
+  const cl = (s) => JSON.parse(JSON.stringify(s));
+  const store = () => ({
+    'sv-vless': cl(VLESS_WS_TLS), 'sv-trojan': cl(TROJAN_TCP_TLS), 'sv-wgcorp': cl(WG_CORP), 'sv-wg': cl(WG_BAD_MASK),
+    'sv-other': wgAt('unused.example:51820'), 'sv-base': wgAt('base.example:51820'), 'sv-hop': wgAt('unusedhop.example:51820')
+  });
+  const chains = (by) => ({ c1: [by['sv-vless'], by['sv-wgcorp']], c9: [by['sv-trojan'], by['sv-hop']] });
+  const plans = () => {
+    const by = store();
+    const adv = advancedPlan({ serversById: by, chainsById: chains(by), def: 'sv-wg',
+      rules: [{ type: 'ip', value: '10.0.0.0/8', target: 'chain:c1' }, { type: 'domain', value: 'example.org', target: 'sv-vless', via: 'sv-base' }] });
+    const none = advancedPlan({ serversById: by, chainsById: chains(by), def: 'sv-vless',
+      rules: [{ type: 'domain', value: 'example.com', target: 'sv-trojan' }] });
+    const pool = Object.assign(poolPlan([{ id: 'e1', target: 'sv-vless', socksPort: 60001 }, { id: 'e2', target: 'chain:c1', socksPort: 60002 }], 'sv-vless'),
+      { serversById: by, chainsById: chains(by) });
+    const primary = Object.assign({}, pool, { primary: 'sv-wg' });
+    return [['advanced', adv], ['advanced, no WireGuard dialled', none], ['pool', pool], ['pool, its primary in no entry', primary]];
+  };
+  const expect = [['vpnhost.example', 'd.example.com', 'base.example'], [], ['vpnhost.example'], ['vpnhost.example', 'd.example.com']];
+  const every = { 'vpnhost.example': '203.0.113.7', 'd.example.com': '203.0.113.8', 'unused.example': '203.0.113.9', 'base.example': '203.0.113.10', 'unusedhop.example': '203.0.113.11' };
+  const mine = plans();
+  const before = plans();
+  mine.forEach(([name, plan], i) => {
+    const hosts = wgEndpointHosts(plan);
+    assert.deepEqual(hosts, expect[i], name);
+    const only = Object.fromEntries(hosts.map((h) => [h, every[h]]));
+    // every endpoint the store has resolved (the old walk) or only these: the config is the same
+    assert.deepEqual(buildConfig(plan, settings({ wgEndpointIps: only })), buildConfig(before[i][1], settings({ wgEndpointIps: every })), name);
+  });
+  // a bag of records with no entries (tunAppTargets, lanUsers) is every record in it, as before
+  const by = store();
+  assert.deepEqual(wgEndpointHosts({ mode: 'pool', serversById: by, chainsById: chains(by) }),
+    ['vpnhost.example', 'd.example.com', 'unused.example', 'base.example', 'unusedhop.example']);
+});

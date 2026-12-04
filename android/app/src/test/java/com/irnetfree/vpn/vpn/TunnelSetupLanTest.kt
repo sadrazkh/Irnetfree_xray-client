@@ -131,6 +131,43 @@ class TunnelSetupLanTest {
         } finally { held.close() }
     }
 
+    @Test fun aCoresInboundIsWaitedForUntilItAnswers_notForAFixedTime_R2() {
+        // The tester's in-process core used to sleep 600 ms after every start,
+        // bound or not: "test all" with no tunnel paid it per server.
+        val open = ServerSocket()
+        open.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0))
+        try {
+            val t0 = System.nanoTime()
+            assertTrue(LocalPort.waitOpen(open.localPort, 600))
+            assertTrue("an inbound already bound costs no wait", (System.nanoTime() - t0) / 1_000_000 < 300)
+        } finally { open.close() }
+        val closed = ServerSocket(0).use { s: ServerSocket -> s.localPort }
+        val t1 = System.nanoTime()
+        assertFalse(LocalPort.waitOpen(closed, 300, stepMs = 50))
+        val waited = (System.nanoTime() - t1) / 1_000_000
+        assertTrue("capped at its limit ($waited ms)", waited in 250..1500)
+        // a core that is gone ends the wait at once
+        val t2 = System.nanoTime()
+        assertFalse(LocalPort.waitOpen(closed, 5000) { false })
+        assertTrue((System.nanoTime() - t2) / 1_000_000 < 300)
+    }
+
+    @Test fun aPortThatOpensLateIsSeenWithinTheWait() {
+        val port = ServerSocket(0).use { s: ServerSocket -> s.localPort }
+        val late = ServerSocket()
+        val binder = Thread { Thread.sleep(150); late.reuseAddress = true; late.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port)) }
+        binder.start()
+        try {
+            assertTrue(LocalPort.waitOpen(port, 3000, stepMs = 50))
+        } finally { binder.join(); late.close() }
+    }
+
+    @Test fun aFreePortIsNoneOfThoseAvoided() {
+        val p = LocalPort.free()
+        assertTrue(p > 0)
+        repeat(5) { assertTrue(LocalPort.free(setOf(p)) != p) }
+    }
+
     /* ---------------- where the other devices point their proxy ---------------- */
 
     @Test fun theLanAddressesAreWifiHotspotAndTethers_neverTheCarrierOrTheTunnel() {

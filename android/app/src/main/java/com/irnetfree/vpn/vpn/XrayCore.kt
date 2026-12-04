@@ -11,21 +11,21 @@ import java.lang.reflect.Proxy
  * (github.com/2dust/AndroidLibXrayLite). Reflection keeps compilation independent
  * of the exact .aar version.
  *
- * Modern flow: the VpnService TUN fd is handed straight to the Go core via
- *   StartLoop(configContent string, tunFd int32)
- * and the core does tun2socks internally. The app package is excluded from the
- * VPN (addDisallowedApplication) so xray's own sockets bypass the tunnel — the
- * new API has no Protect callback by design.
+ * The core runs inbounds only: `StartLoop(configContent string, tunFd int32)`
+ * is always handed 0 here, and hev-socks5-tunnel carries the VpnService TUN to
+ * the config's local SOCKS inbound, as for the subprocess cores. The app
+ * package is excluded from the VPN (addDisallowedApplication) so xray's own
+ * sockets bypass the tunnel — the API has no Protect callback by design.
  *
  * CoreCallbackHandler: Startup()int, Shutdown()int, OnEmitStatus(int,string)int.
  */
 class XrayCore(private val onStatus: (Long, String?) -> Unit = { _, _ -> }) {
     private var controller: Any? = null
     private var stopMethod: Method? = null
-    private var queryAllMethod: Method? = null
 
-    /** Start xray, handing it the TUN fd (0 = no tun, run inbounds only). */
-    fun start(configJson: String, tunFd: Int): Boolean {
+    /** Start xray with its inbounds only (StartLoop's TUN fd 0). */
+    fun start(configJson: String): Boolean {
+        val tunFd = 0
         return try {
             val libv2ray = Class.forName("libv2ray.Libv2ray")
             val handlerIf = Class.forName("libv2ray.CoreCallbackHandler")
@@ -52,8 +52,7 @@ class XrayCore(private val onStatus: (Long, String?) -> Unit = { _, _ -> }) {
             cls.getMethod("startLoop", String::class.java, Int::class.javaPrimitiveType).invoke(ctrl, configJson, tunFd)
             controller = ctrl
             stopMethod = cls.getMethod("stopLoop")
-            queryAllMethod = runCatching { cls.getMethod("queryAllOutboundTrafficStats") }.getOrNull()
-            Log.i(TAG, "xray started (tunFd=$tunFd)")
+            Log.i(TAG, "xray started")
             true
         } catch (t: Throwable) {
             // Surface the REAL core error (unwrap InvocationTargetException).
@@ -75,21 +74,7 @@ class XrayCore(private val onStatus: (Long, String?) -> Unit = { _, _ -> }) {
         val c = controller
         controller = null
         if (c != null) runCatching { stopMethod?.invoke(c) }
-        stopMethod = null; queryAllMethod = null
-    }
-
-    /** (uplinkDelta, downlinkDelta) bytes since the previous call (counters reset). */
-    fun queryTraffic(): Pair<Long, Long> {
-        val s = runCatching { queryAllMethod?.invoke(controller) as? String }.getOrNull() ?: return 0L to 0L
-        var up = 0L; var down = 0L
-        for (entry in s.split(";")) {
-            val p = entry.split(",")
-            if (p.size >= 3) {
-                val v = p[2].toLongOrNull() ?: 0L
-                if (p[1].equals("uplink", true)) up += v else if (p[1].equals("downlink", true)) down += v
-            }
-        }
-        return up to down
+        stopMethod = null
     }
 
     companion object {

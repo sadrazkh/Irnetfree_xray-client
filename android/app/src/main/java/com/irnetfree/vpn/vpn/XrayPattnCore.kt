@@ -1,10 +1,8 @@
 package com.irnetfree.vpn.vpn
 
 import android.content.Context
-import android.util.Log
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.util.concurrent.TimeUnit
 
 /**
  * Runs the bundled Xray-PattN CLI as a subprocess — the second Xray-format core,
@@ -22,146 +20,63 @@ import java.net.Socket
  * advanced. What it cannot do is take the TUN fd — a subprocess has no handle on
  * it — so it runs socks-inbound-only, exactly like the sing-box path, and
  * hev-socks5-tunnel carries the device's packets to that port (XrayVpnService).
+ * Start, watch and stop are SubprocessCore's.
  *
- * The binary ships as `libxraypattn.so` in jniLibs because nativeLibraryDir is
- * the only place Android will execute a file from; filesDir is mounted noexec.
  * arm64 only by default, so `available()` is the question every caller has to
  * ask first — everywhere else the in-process core runs instead, and says so.
- *
- * start() returns true only once the socks port actually accepts a connection,
- * so "connected" never lies.
  */
-class XrayPattnCore {
-    private var proc: Process? = null
-    @Volatile private var reader: Thread? = null
-    @Volatile private var tail: String = ""   // most recent core output, for error reports
-    @Volatile private var cfgFile: File? = null
-    /** Set by stop(): an exit after it is ours, not the core's. */
-    @Volatile private var stopping = false
+class XrayPattnCore(launcher: SubprocessCore.Launcher = SubprocessCore.DEVICE) :
+    SubprocessCore("Xray-PattN", SO_NAME, "using the in-process core", "XrayPattnCore", launcher) {
 
-    /**
-     * Start PattN and wait until its socks port is live. False on any failure,
-     * and then nothing it launched is left running. [onExit] hears the exit
-     * code if the core dies later on its own (not after stop()).
-     */
-    fun start(ctx: Context, configJson: String, socksPort: Int, onLog: (String) -> Unit, onExit: ((Int) -> Unit)? = null): Boolean {
-        stopping = false
-        val bin = binary(ctx)
-        if (bin == null) {
-            val f = File(ctx.applicationInfo.nativeLibraryDir, SO_NAME)
-            onLog(if (!f.exists()) "Xray-PattN: $SO_NAME not bundled for this device (arm64 only) — using the in-process core"
-                  else "Xray-PattN: $SO_NAME present but not executable — using the in-process core")
-            return false
-        }
-        // "Ready" below is "the port answers", which anyone already listening
-        // there satisfies too — so the port has to be ours before the launch.
-        if (!LocalPort.waitFree(socksPort)) {
-            onLog("Xray-PattN: 127.0.0.1:$socksPort is already taken by another app — nothing launched; choose another SOCKS port in Settings")
-            return false
-        }
-        return try {
-            onLog("Xray-PattN: launching ${bin.name} (${bin.length() / 1024 / 1024} MB)")
-            // Named for the port, not fixed: a latency test spins up its own PattN
-            // while the tunnel may already be running on one, and the two must not
-            // write over each other's config.
-            val cfg = File(ctx.filesDir, "xray-pattn-$socksPort.json").apply { writeText(configJson) }
-            cfgFile = cfg
-            val pb = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
-                .directory(ctx.filesDir)
-                .redirectErrorStream(true)
-            // The geo files live in filesDir (XrayCore.prepareAssets put them there
-            // for the in-process core); a separate process finds them only through
-            // this variable, and without it every geosite:/geoip: rule in the config
-            // is a load error rather than a silent miss.
-            pb.environment()["XRAY_LOCATION_ASSET"] = ctx.filesDir.absolutePath
-            pb.environment()["HOME"] = ctx.filesDir.absolutePath
-            val p = pb.start()
-            proc = p
-            reader = Thread {
-                runCatching {
-                    p.inputStream.bufferedReader().forEachLine { line ->
-                        if (line.isNotBlank()) { tail = line.take(300); onLog("Xray-PattN: ${line.take(300)}") }
-                    }
-                }
-            }.also { it.isDaemon = true; it.start() }
+    override fun configFile(socksPort: Int): String = "xray-pattn-$socksPort.json"
 
-            // Probing MUST happen off the caller's thread: start() is reached from
-            // onStartCommand() (main thread), where Android rejects any socket —
-            // even to loopback — with NetworkOnMainThreadException.
-            val ready = java.util.concurrent.atomic.AtomicBoolean(false)
-            val died = java.util.concurrent.atomic.AtomicBoolean(false)
-            val prober = Thread {
-                val deadline = System.currentTimeMillis() + 6000
-                while (System.currentTimeMillis() < deadline) {
-                    if (!p.isAlive) { died.set(true); return@Thread }
-                    if (portOpen(socksPort)) { ready.set(true); return@Thread }
-                    try { Thread.sleep(200) } catch (i: InterruptedException) { return@Thread }
-                }
-            }
-            prober.start()
-            runCatching { prober.join(7000) }
-            // Anything but ready stops what was launched: a process left behind
-            // holds the port and makes the next start's probe lie.
-            when {
-                ready.get() && p.isAlive -> { watch(p, onExit); onLog("Xray-PattN: socks ready on 127.0.0.1:$socksPort"); Log.i(TAG, "pattn ready"); true }
-                died.get() || !p.isAlive -> { onLog("Xray-PattN exited (code ${runCatching { p.exitValue() }.getOrNull()}) — ${tail.ifBlank { "no output; check the config" }}"); stop(); false }
-                else -> { onLog("Xray-PattN: socks port $socksPort did not open in time — ${tail.ifBlank { "no output" }}; stopped it"); stop(); false }
-            }
-        } catch (t: Throwable) {
-            Log.e(TAG, "Xray-PattN start failed", t)
-            onLog("Xray-PattN error: ${t.message ?: t}")
-            stop()
-            false
-        }
-    }
+    override fun argv(bin: File, cfg: File, filesDir: File): List<String> = listOf(bin.absolutePath, "run", "-c", cfg.absolutePath)
 
-    /** A thread waiting on the child, so a core that exits later is noticed. */
-    private fun watch(p: Process, onExit: ((Int) -> Unit)?) {
-        if (onExit == null) return
-        Thread {
-            val code = try { p.waitFor() } catch (e: InterruptedException) { return@Thread }
-            if (!stopping) onExit(code)
-        }.also { it.isDaemon = true; it.name = "pattn-watch"; it.start() }
-    }
-
-    fun stop() {
-        stopping = true
-        runCatching { cfgFile?.delete() }; cfgFile = null
-        runCatching { proc?.destroy() }
-        runCatching {
-            val p = proc
-            if (p != null && p.isAlive) { Thread.sleep(300); if (p.isAlive) p.destroyForcibly() }
-        }
-        proc = null; reader = null
-    }
-
-    private fun portOpen(port: Int): Boolean = try {
-        Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 300); true }
-    } catch (e: Exception) { false }
+    // The geo files live in filesDir (XrayCore.prepareAssets put them there
+    // for the in-process core); a separate process finds them only through
+    // XRAY_LOCATION_ASSET, and without it every geosite:/geoip: rule in the
+    // config is a load error rather than a silent miss.
+    override fun env(filesDir: File): Map<String, String> =
+        mapOf("XRAY_LOCATION_ASSET" to filesDir.absolutePath, "HOME" to filesDir.absolutePath)
 
     companion object {
-        private const val TAG = "XrayPattnCore"
         private const val SO_NAME = "libxraypattn.so"
 
+        /** How long `version` may take before it is given up (it used to be waited for without a limit). */
+        const val VERSION_WAIT_MS = 3000L
+
+        private val VERSION = Regex("Xray[^\\n]*?(\\d+\\.\\d+\\.\\d+)")
+
         /** The executable shipped as a jniLib, or null if not bundled/executable. */
-        fun binary(ctx: Context): File? {
-            val f = File(ctx.applicationInfo.nativeLibraryDir, SO_NAME)
-            if (!f.exists()) return null
-            if (!f.canExecute()) runCatching { f.setExecutable(true) }
-            return if (f.canExecute()) f else null
-        }
+        fun binary(ctx: Context): File? = SubprocessCore.executable(SubprocessCore.libDir(ctx), SO_NAME)
 
         fun available(ctx: Context): Boolean = binary(ctx) != null
 
-        /** The core's own version string, for the More screen. Blank if it cannot be asked. */
+        /** What `version` said once in this process; the APK's binary does not change while it runs. Blank: not asked yet, or no answer. */
+        @Volatile private var known: String = ""
+
+        /**
+         * The core's own version string (More, Settings, and CoreCompat for a
+         * config with mKCP or Hysteria). Blank if it cannot be asked. Asked once
+         * per process (plan 04 R3): every connect, every test that needed it and
+         * the screens each started a process of their own, and waited for it
+         * without a limit. A failed ask is not remembered: the next caller asks again.
+         */
         fun version(ctx: Context): String {
+            known.let { v: String -> if (v.isNotEmpty()) return v }
             val bin = binary(ctx) ?: return ""
-            return try {
-                val p = ProcessBuilder(bin.absolutePath, "version").redirectErrorStream(true).start()
-                val out = p.inputStream.bufferedReader().use { it.readText() }
-                p.waitFor()
-                Regex("Xray[^\\n]*?(\\d+\\.\\d+\\.\\d+)").find(out)?.groupValues?.get(1) ?: ""
-            } catch (t: Throwable) { "" }
+            return askVersion(bin, SubprocessCore.DEVICE).also { v: String -> if (v.isNotEmpty()) known = v }
         }
+
+        /**
+         * `[bin] version`, its number, or blank — given [waitMs] to finish, then
+         * killed. Its output (a few lines) is read once it has exited: far
+         * below a pipe's buffer, so it cannot block on a reader.
+         */
+        internal fun askVersion(bin: File, launcher: SubprocessCore.Launcher, waitMs: Long = VERSION_WAIT_MS): String = try {
+            val p = launcher.launch(listOf(bin.absolutePath, "version"), null, emptyMap())
+            if (!p.waitFor(waitMs, TimeUnit.MILLISECONDS)) { runCatching { p.destroyForcibly() }; "" }
+            else VERSION.find(p.inputStream.bufferedReader().use { r -> r.readText() })?.groupValues?.get(1) ?: ""
+        } catch (t: Throwable) { "" }
     }
 }

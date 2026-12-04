@@ -199,3 +199,15 @@ test('main.js and the router: a stats tick feeds the evictor, the reload keeps t
   assert.match(svc, /setTimeout\(\(\) => recoverFromDrop\('reload-failed'\), 0\);/, '...is rebuilt like a drop');
   assert.match(svc, /const DROP_REASONS = new Set\(\[[^\]]*'reload-failed'/);
 });
+
+test('a pool or a profile watches only the groups it dials, not every group the store holds (Android plan 04 C2)', () => {
+  const other = groupRecord({ id: 'grp-y', name: 'Y', members: [{ id: 'b' }] }, byId);
+  const hop = groupRecord({ id: 'grp-z', name: 'Z', members: [{ id: 'c' }] }, byId);
+  const serversById = Object.assign({}, byId, { 'grp-x': grp, 'grp-y': other, 'grp-z': hop });
+  const chainsById = { c1: [byId.a, hop] };
+  const adv = { mode: 'advanced', serversById, chainsById, chain: [], rules: [{ type: 'domain', value: 'example.com', target: 'grp-x' }], def: 'chain:c1' };
+  assert.deepEqual(groupRecordsOf(adv).map((g) => g.id), ['grp-x', 'grp-z']);
+  const pool = { mode: 'pool', serversById, chainsById, chain: [], entries: [{ id: 'p1', target: 'grp-x', socksPort: 40001 }], primary: 'grp-x' };
+  assert.deepEqual(groupRecordsOf(pool).map((g) => g.id), ['grp-x']);
+  assert.deepEqual(groupRecordsOf({ mode: 'chain', chain: [byId.a, grp] }).map((g) => g.id), ['grp-x']);
+});

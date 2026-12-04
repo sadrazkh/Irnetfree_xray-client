@@ -26,6 +26,11 @@ import javax.net.ssl.X509TrustManager
  * Every probe blocks — run it off the main thread.
  */
 object CertPin {
+    // Compiled once, not per call (plan 04 C3).
+    private val RX_PIN_SEPARATORS = Regex("[\\s:]")
+    private val RX_PIN_HEX = Regex("^[0-9a-f]{64}$")
+    private val RX_COMMON_NAME = Regex("CN=([^,]+)")
+
     /** A pin is re-verified against the live server at most this often. */
     const val RECHECK_AFTER_MS = 6L * 3600L * 1000L
 
@@ -35,8 +40,10 @@ object CertPin {
 
     /** The core accepts the hash in any case, with or without `:` separators; the record keeps one canonical form. */
     fun normalizePin(s: String?): String {
-        val hex = (s ?: "").replace(Regex("[\\s:]"), "").lowercase()
-        return if (Regex("^[0-9a-f]{64}$").matches(hex)) hex else ""
+        // every record is read through here at store load, almost all without a pin
+        if (s.isNullOrEmpty()) return ""
+        val hex = s.replace(RX_PIN_SEPARATORS, "").lowercase()
+        return if (RX_PIN_HEX.matches(hex)) hex else ""
     }
 
     /**
@@ -75,7 +82,7 @@ object CertPin {
     /** CN if there is one, else the whole DN — an X.500 name is unreadable in a toast. */
     private fun shortName(dn: String?): String {
         val s = dn ?: return "?"
-        return Regex("CN=([^,]+)").find(s)?.groupValues?.get(1)?.trim() ?: s
+        return RX_COMMON_NAME.find(s)?.groupValues?.get(1)?.trim() ?: s
     }
 
     /** One trust-all handshake; [use] gets the leaf certificate and the address reached. */

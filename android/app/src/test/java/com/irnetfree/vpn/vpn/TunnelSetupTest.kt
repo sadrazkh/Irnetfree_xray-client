@@ -347,4 +347,23 @@ class TunnelSetupTest {
         assertEquals("singbox-10808.json", SingboxCore.configName(10808))
         assertNotEquals(SingboxCore.configName(10808), SingboxCore.configName(41234))
     }
+
+    @Test fun aSubprocessCoreThatExitsIsRestartedThenRebuiltOnceThenTheSessionEnds_R13() {
+        val m = 60_000L
+        // the first exit of a session: restarted in place, TUN held
+        assertEquals(CoreExit.Step.RESTART, CoreExit.step(0L, 0L, 10 * m))
+        // dead again within a minute of that restart: the whole session rebuilt, once
+        assertEquals(CoreExit.Step.REBUILD, CoreExit.step(10 * m, 0L, 10 * m + 59_999L))
+        // a minute or more later it is a new exit: restarted again
+        assertEquals(CoreExit.Step.RESTART, CoreExit.step(10 * m, 0L, 11 * m))
+        // gone again within five minutes of that rebuild: the end, said
+        assertEquals(CoreExit.Step.END, CoreExit.step(20 * m, 18 * m, 20 * m + 1_000L))
+        assertEquals(CoreExit.Step.END, CoreExit.gone(18 * m, 22 * m))
+        // five minutes after the rebuild, a rebuild again
+        assertEquals(CoreExit.Step.REBUILD, CoreExit.gone(18 * m, 23 * m))
+        // a restart that failed is "gone" too: rebuilt unless one was just done
+        assertEquals(CoreExit.Step.REBUILD, CoreExit.gone(0L, 1L))
+        assertEquals(5 * m, CoreExit.REBUILD_EVERY_MS)
+        assertEquals(m, CoreExit.RESTART_WINDOW_MS)
+    }
 }

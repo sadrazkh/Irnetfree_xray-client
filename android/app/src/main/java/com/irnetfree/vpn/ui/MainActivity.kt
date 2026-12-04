@@ -72,6 +72,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -941,7 +942,7 @@ private fun HomeScreen(store: Store) {
             Text(
                 when {
                     srv != null -> badge(srv.protocol) + " · " + t("exit.tapChange")
-                    grp != null -> configsWord(Groups.sizeOf(store.groupRecord(grp.id))) + " · " + strategyWord(grp.strategy).lowercase() + " · " + t("exit.tapChange")
+                    grp != null -> configsWord(store.groupSize(grp.id)) + " · " + strategyWord(grp.strategy).lowercase() + " · " + t("exit.tapChange")
                     viaBase != null -> tf("exit.via", "name" to targetWord(store, viaBase)) + " · " + t("exit.tapChange")
                     else -> t("exit.tapChange")
                 },
@@ -1372,8 +1373,10 @@ private object AppWork {
                         tests[s.id] = TestState(tcp = ping, phase = "down")
                         val down = Diagnostics.httpLatency(h.port)
                         tests[s.id] = TestState(tcp = ping, down = down, phase = "up")
-                        val up = Diagnostics.uploadTest(h.port)
-                        TestState(tcp = ping, down = down, up = up)
+                        // Only after a round trip that answered (Diagnostics.uploadAfter, the
+                        // owner's OQ-24): the row then says the upload was not run, not ×
+                        val up: Long? = Diagnostics.uploadAfter(down) { Diagnostics.uploadTest(h.port) }
+                        TestState(tcp = ping, down = down, up = up, upNotRun = up == null)
                     } finally { XrayTester.stop(h) }
                 }
                 tests[s.id] = result
@@ -1486,7 +1489,8 @@ private object AppWork {
             // the merge started from the old record, and a refresh must not lose an edit.
             // Merged again from what is there now, here; rare, and it costs what every refresh used to.
             if (!sameRecords(store.servers, seen, sub.id)) applied = SubRefresh.applyFetch(store.servers.toList(), sub, r.servers, r.usage, r.errors, now)
-            store.subs[at] = applied.sub
+            // ...and its switch as it is now: flipped while this merged, it stays flipped (C12)
+            store.subs[at] = applied.sub.copy(autoUpdate = store.subs[at].autoUpdate)
             val m = applied.merged
             if (applied.servers == null || m == null) {
                 note = tf("subs.keptServers", "name" to sub.name, "error" to applied.sub.lastError, "n" to sub.serverCount)
@@ -1811,7 +1815,7 @@ private fun needsNotificationAsk(ctx: Context, store: Store): Boolean =
                 .forEach { c: ChainConfig -> add("chain:${c.id}" to "⛓ ${c.name}") }
             // a group (Groups.kt) is selected by its bare id, like a server
             store.groups.forEach { g: GroupConfig ->
-                val n = Groups.sizeOf(store.groupRecord(g.id))
+                val n = store.groupSize(g.id)
                 if (n > 0 && Modules.pickerShows(mods, Modules.GROUPS, g.id, selKey)) add(g.id to "⧉ ${g.name} · ${configsWord(n)}")
             }
         }
@@ -2445,7 +2449,8 @@ private fun AddConfigSheets(store: Store, sheet: String?, setSheet: (String?) ->
 }
 
 /** One test's measurements. `phase` = the metric currently measuring. */
-data class TestState(val tcp: Long? = null, val down: Long? = null, val up: Long? = null, val phase: String = "", val error: String? = null)
+/** [upNotRun]: the upload leg was skipped because the round trip failed (Diagnostics.uploadAfter) — said, not shown as a failure. */
+data class TestState(val tcp: Long? = null, val down: Long? = null, val up: Long? = null, val phase: String = "", val error: String? = null, val upNotRun: Boolean = false)
 
 /** A TestState as NextConfig's order reads it. A core that would not start measured nothing but failed: it sorts with the failures. */
 private fun plainTest(t: TestState): NextConfig.Test =
@@ -2576,7 +2581,8 @@ private fun latColor(ms: Long?): Color = when {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Tile(Modifier.weight(1f), t("tile.tcp"), result?.tcp, result?.phase == "tcp", latColor(result?.tcp))
             Tile(Modifier.weight(1f), t("tile.real"), result?.down, result?.phase == "down", latColor(result?.down))
-            Tile(Modifier.weight(1f), t("tile.up"), result?.up, result?.phase == "up", latColor(result?.up))
+            Tile(Modifier.weight(1f), t("tile.up"), result?.up, result?.phase == "up", latColor(result?.up),
+                note = if (result != null && result.upNotRun && result.phase.isEmpty()) t("tile.notRun") else null)
         }
         result?.error?.let {
             Text(it, color = BAD, fontSize = 10.sp, fontFamily = MONO, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
@@ -2610,13 +2616,14 @@ private fun latColor(ms: Long?): Color = when {
     )
 }
 
-@Composable private fun Tile(modifier: Modifier, label: String, ms: Long?, measuring: Boolean, tint: Color) {
+/** [note]: a word in place of the figure — the upload that was not run (R17). */
+@Composable private fun Tile(modifier: Modifier, label: String, ms: Long?, measuring: Boolean, tint: Color, note: String? = null) {
     Column(modifier.clip(RoundedCornerShape(10.dp)).background(TILE).padding(9.dp)) {
         Text(label, color = MUTED2, fontSize = 8.sp, fontFamily = MONO, letterSpacing = 0.08.em)
         Spacer(Modifier.height(6.dp))
         Text(
-            if (measuring) "…" else fmtLat(ms),
-            color = if (measuring) AMBER else tint,
+            if (measuring) "…" else note ?: fmtLat(ms),
+            color = if (measuring) AMBER else if (note != null) MUTED else tint,
             fontSize = 13.sp, fontFamily = MONO, fontWeight = FontWeight.Bold, maxLines = 1
         )
     }
@@ -2940,7 +2947,7 @@ private fun protoTags(s: ServerConfig): String {
                             val note = if (st != null) " — " + tf("warp.stoppedAfter", "made" to st.made, "wanted" to st.wanted) else ""
                             AppWork.snack(tf("warp.addedSnack", "names" to r.added.joinToString(t("sep.list")) { s: ServerConfig -> s.name }) + note)
                         } else {
-                            error = warpMessage(r.code, r.detail)
+                            error = Warp.messageFor(r.code, r.detail, Words.SHOWN)
                         }
                         result = r
                         running = false
@@ -2975,27 +2982,6 @@ private fun defaultWarpHop(store: Store, hops: List<Pair<String, String>>): Stri
 }
 
 /**
- * Warp.messageFor in the app's language: the same codes as the desktop's
- * warp.err.* (Warp.kt keeps the English its tests and the log read). A bad key
- * of several is named by its number; "At most N keys" is Warp.kt's own line.
- */
-private fun warpMessage(code: String, detail: String): String {
-    if (code == "badLicense") {
-        val m = Regex("^Key (\\d+) ").find(detail)
-        if (m != null) return tf("warp.keyN", "n" to m.groupValues[1]) + " " + t("warp.err.badLicense")
-        if (detail.startsWith("At most")) return detail
-    }
-    val key = "warp.err.$code"
-    return if (I18n.has(key)) tf(key, "msg" to detail) else tf("warp.err.failed", "msg" to detail)
-}
-
-/** Warp.warningText in the app's language; a code the dictionary does not know keeps Warp.kt's words. */
-private fun warpWarning(w: Warp.Warning): String {
-    val key = "warp.warn." + w.code
-    return if (I18n.has(key)) tf(key, "msg" to w.message) else Warp.warningText(w)
-}
-
-/**
  * Warp.licenseReadBack in the app's language: (ok, the line). A bad key keeps
  * Warp.kt's words (it names the key by its number); a good list is counted the
  * same way (one key on every account, several one each, the rest free).
@@ -3013,34 +2999,12 @@ private fun warpReadBack(keysText: String, count: Int): Pair<Boolean, String> {
     return Pair(true, tf("warp.rb", "n" to n, "parts" to parts.joinToString(t("sep.list"))))
 }
 
-/** Warp.accountLines in the app's language; premium_data / quota / usage stay Cloudflare's own names. */
-private fun warpAccountLines(info: Warp.AccountInfo): List<String> {
-    if (info.imported) return listOf(t("warp.acctImported"))
-    val out = ArrayList<String>()
-    val type = if (info.type in listOf("free", "limited", "unlimited", "team")) info.type else "unknown"
-    out.add(tf("warp.acctType", "type" to t("warp.type.$type")))
-    val tail = if (info.licenseTail.isNotEmpty()) " …${info.licenseTail}" else ""
-    when (info.license) {
-        "applied" -> {
-            out.add(tf("warp.keyApplied", "tail" to tail))
-            if (info.type == "free") out.add(t("warp.keyStillFree"))
-        }
-        "refused" -> out.add(tf("warp.keyRefused", "tail" to tail) + (if (info.licenseError.isNotEmpty()) " — ${info.licenseError}" else ""))
-        else -> out.add(t("warp.noKey"))
-    }
-    out.add(listOf("premium_data" to info.premiumData, "quota" to info.quota, "usage" to info.usage)
-        .joinToString(" · ") { p: Pair<String, Long?> -> p.first + " " + (p.second?.let { v: Long -> Warp.humanBytes(v) } ?: "—") })
-    val d = info.devices
-    if (d != null) out.add(tf("warp.devices", "n" to d))
-    return out
-}
-
 /** The WARP sheet's answer: a batch stopped part-way, one box per account, and what to do next. */
 @Composable private fun WarpDone(res: Warp.AddResult, kind: String, done: () -> Unit) {
     Text(t("warp.added"), color = PRIMARY, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
     val st = res.stopped
     if (st != null) {
-        Text(tf("warp.madeOf", "made" to st.made, "wanted" to st.wanted) + " — " + warpMessage(st.code, st.detail), color = AMBER, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+        Text(tf("warp.madeOf", "made" to st.made, "wanted" to st.wanted) + " — " + Warp.messageFor(st.code, st.detail, Words.SHOWN), color = AMBER, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
     }
     val byId = res.added.associateBy { s: ServerConfig -> s.id }
     for (acct in res.accounts) {
@@ -3066,12 +3030,12 @@ private fun warpAccountLines(info: Warp.AccountInfo): List<String> {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp).border(1.dp, STROKE, RoundedCornerShape(10.dp)).padding(10.dp)) {
         if (name.isNotEmpty()) Text(name, color = TXT, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         for (s in servers) Text("• ${s.name} — ${s.address}:${s.port}", color = TXT2, fontSize = 12.sp, fontFamily = MONO)
-        for (line in warpAccountLines(info)) Text(line, color = MUTED, fontSize = 11.sp)
+        for (line in Warp.accountLines(info, words = Words.SHOWN)) Text(line, color = MUTED, fontSize = 11.sp)
         if (!info.imported && info.checkedAt.isNotEmpty()) {
             Text(tf("warp.asOf", "when" to info.checkedAt.replace('T', ' ').take(16) + " UTC"), color = MUTED, fontSize = 10.sp)
         }
         if (chainName != null) Text("⛓ $chainName", color = PRIMARY, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
-        for (w in warnings) Text("⚠ " + warpWarning(w), color = AMBER, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        for (w in warnings) Text("⚠ " + Warp.warningText(w, Words.SHOWN), color = AMBER, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -3482,7 +3446,7 @@ private fun warpAccountLines(info: Warp.AccountInfo): List<String> {
                 val nf = if (proView) ServerEditor.fromDraft(server.protocol, draft, simpleFields()) else simpleFields()
                 val p = ServerEditor.problem(server.protocol, if (proView) HashMap<String, String>(draft) else ServerEditor.toDraft(server.protocol, nf), false, encOn.value)
                 if (p != null) {
-                    Toast.makeText(ctx, problemTextUi(server.protocol, p), Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, ServerEditor.problemText(server.protocol, p, Words.SHOWN), Toast.LENGTH_LONG).show()
                     if (proView) tab.value = p.second
                 } else {
                     // over the record as it is now: a refresh while the sheet was open keeps what it changed (ServerEditor.rebase)
@@ -3495,13 +3459,6 @@ private fun warpAccountLines(info: Warp.AccountInfo): List<String> {
 }
 
 /* ---------- the full server editor: the Pro view and a server made by hand (ServerFields) ---------- */
-
-/** ServerEditor.problemText in the app's language: the table's strings through t() (ServerEditor keeps the English). */
-private fun problemTextUi(protocol: String, p: Triple<String, String, String>): String {
-    val label = t("sf.${p.first}.$protocol").takeIf { x: String -> !x.startsWith("sf.") } ?: t("sf.${p.first}")
-    return if (p.third == "edit.err.required") t(p.third).replace("{field}", label)
-    else t("edit.err.in").replace("{field}", label).replace("{why}", t(p.third))
-}
 
 /** The editor's view, remembered while the app runs: the sheet opens in the one used last. */
 private object EditView { var pro: Boolean = false }
@@ -3725,7 +3682,7 @@ private fun proOption(fld: SfField, o: String): String {
             Button(onClick = {
                 val p = ServerEditor.problem(protocol, draft, true, encOn.value)
                 if (p != null) {
-                    Toast.makeText(ctx, problemTextUi(protocol, p), Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, ServerEditor.problemText(protocol, p, Words.SHOWN), Toast.LENGTH_LONG).show()
                     tab.value = p.second
                 } else {
                     try {
@@ -3838,6 +3795,11 @@ private fun SubsScreen(store: Store) {
                                 Text(if (daysLeft >= 0) tf("subs.daysLeft", "n" to daysLeft) else t("subs.expired"), color = if (daysLeft < 0) BAD else if (daysLeft <= 3) AMBER else MUTED, fontSize = 11.sp)
                             }
                         }
+                        // This subscription's own auto update (subscription.js setAutoUpdate; plan 04 C12):
+                        // off, opening this screen never fetches it — the button beside it still does
+                        Switch(sub.autoUpdate, { on: Boolean -> if (SubRefresh.setAutoUpdate(store.subs, sub.id, on)) { store.saveSubs(); AppWork.touch() } },
+                            modifier = Modifier.semantics { contentDescription = tf("subs.autoOne", "name" to sub.name) },
+                            colors = SwitchDefaults.colors(checkedThumbColor = ON_PRIMARY, checkedTrackColor = PRIMARY, uncheckedThumbColor = MUTED, uncheckedTrackColor = CARD2, uncheckedBorderColor = STROKE))
                         IconButton(onClick = { AppWork.refreshSub(ctx, store, sub.id, announce = true) }, enabled = sub.id !in busy) {
                             if (sub.id in busy) CircularProgressIndicator(color = PRIMARY, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                             else Icon(Icons.Filled.Refresh, t("a11y.refresh"), tint = MUTED)
@@ -4033,7 +3995,7 @@ private fun chainHopLabel(store: Store, id: String): Pair<String, Boolean> {
     val s = store.serverById(id)
     if (s != null) return Pair(s.name, true)
     val g = store.groupById(id) ?: return Pair(if (Groups.isGroupId(id)) t("chain.missingGroup") else t("chain.missingServer"), false)
-    return if (store.groupRecord(id) != null) Pair("⧉ ${g.name}", true) else Pair("⧉ " + tf("chain.groupEmpty", "name" to g.name), false)
+    return if (store.groupSize(id) > 0) Pair("⧉ ${g.name}", true) else Pair("⧉ " + tf("chain.groupEmpty", "name" to g.name), false)
 }
 
 /** What can be added to [c]: every server and every group with a server left, not already in it (groups while their extension is installed). */
@@ -4049,7 +4011,7 @@ private fun chainHopOptions(store: Store, c: ChainConfig): List<Pair<String, Str
  */
 private fun groupOptions(store: Store, keep: String = ""): List<Pair<String, String>> {
     val mods = store.modules
-    return store.groups.filter { g: GroupConfig -> store.groupRecord(g.id) != null && Modules.pickerShows(mods, Modules.GROUPS, g.id, keep) }
+    return store.groups.filter { g: GroupConfig -> store.groupSize(g.id) > 0 && Modules.pickerShows(mods, Modules.GROUPS, g.id, keep) }
         .map { g: GroupConfig -> g.id to "⧉ ${g.name}" }
 }
 
@@ -5403,39 +5365,9 @@ private fun routingModeLabel(mode: String): String = when (mode) {
     if (keys.isEmpty()) return
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(10.dp)).background(CARD2).padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(tf("apply.pending", "list" to keys.joinToString(t("sep.list")) { k: String -> applyName(k) }), color = AMBER, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(tf("apply.pending", "list" to keys.joinToString(t("sep.list")) { k: String -> SettingsApply.shown(k) }), color = AMBER, fontSize = 12.sp, modifier = Modifier.weight(1f))
         TextButton(onClick = { AppWork.reconnect(ctx, store) }) { Text(t("apply.reconnect"), color = PRIMARY) }
     }
-}
-
-/** SettingsApply.pending's English names, in the app's language (SettingsApply keeps the English its tests read). */
-private val APPLY_NAMES: Map<String, String> = mapOf(
-    "Routing mode" to "rt.mode",
-    "Block ads" to "rt.blockAds",
-    "Sniffing" to "rt.sniffing",
-    "Custom rules" to "apply.customRules",
-    "Advanced routing" to "rt.advanced",
-    "Routing mode under the rules" to "apply.useMode",
-    "Per-app routing" to "set.perApp",
-    "DNS" to "apply.dns",
-    "IPv6" to "apply.ipv6",
-    "Log level" to "set.logLevel",
-    "Default core" to "set.defaultCore",
-    "Local ports" to "apply.localPorts",
-    "Mux" to "set.mux"
-)
-
-/** One of SettingsApply.pending's names on screen; a name this table does not know stays as it is. */
-private fun applyName(name: String): String {
-    val key = APPLY_NAMES[name]
-    if (key != null) return t(key)
-    if (name == "Routing profile (deleted)") return t("apply.profileDeleted")
-    if (name == "Chain (deleted)") return t("apply.chainDeleted")
-    if (name.startsWith("Chain “") && name.endsWith("”")) return tf("apply.chain", "name" to name.removePrefix("Chain “").removeSuffix("”"))
-    if (name.startsWith("Routing profile “") && name.endsWith("”")) {
-        return tf("apply.profile", "name" to name.removePrefix("Routing profile “").removeSuffix("”"))
-    }
-    return name
 }
 
 /** Left to right whatever the language: addresses, keys, links, JSON, logs and the brand read that way. */

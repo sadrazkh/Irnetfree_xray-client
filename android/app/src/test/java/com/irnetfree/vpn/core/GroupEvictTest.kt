@@ -436,4 +436,17 @@ class GroupEvictTest {
         assertTrue(single.groups.isEmpty())
         assertFalse(JSONObject(single.json).has("metrics"))
     }
+
+    @Test fun aPoolOrAProfileWatchesOnlyTheGroupsItDials_C2() {
+        // plan 04 C2: not every group the store holds, which serversById carries too
+        val other = groupOf("""{"id":"grp-y","name":"Y","members":[{"id":"b"}]}""")
+        val hop = groupOf("""{"id":"grp-z","name":"Z","members":[{"id":"c"}]}""")
+        val all = LinkedHashMap<String, ServerConfig>(byId).apply { put("grp-x", grp); put("grp-y", other); put("grp-z", hop) }
+        val chains = mapOf("c1" to listOf(a, hop))
+        val adv = ConnectionPlan.Advanced(listOf(RouteRule("domain", "example.com", "grp-x")), "chain:c1", all, chains)
+        assertEquals(listOf("grp-x", "grp-z"), GroupEvict.groupRecordsOf(adv).map { s: ServerConfig -> s.id })
+        val pool = ConnectionPlan.Pool(listOf(PoolEntry("p1", "P", "grp-x", 40001, 0, true)), "grp-x", all, chains)
+        assertEquals(listOf("grp-x"), GroupEvict.groupRecordsOf(pool).map { s: ServerConfig -> s.id })
+        assertEquals(listOf("grp-x"), GroupEvict.groupRecordsOf(ConnectionPlan.Chain("C", listOf(a, grp))).map { s: ServerConfig -> s.id })
+    }
 }

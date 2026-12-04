@@ -432,31 +432,34 @@ data class AppSettings(
                 remote = r
                 if (direct.isEmpty() && d.isNotEmpty()) direct = d
             }
+            // Every fallback is the constructor's own default: declared once,
+            // above (plan 04 C9; AppSettingsTest reads an empty store).
+            val d = AppSettings()
             return AppSettings(
-                socksPort = movedPort(o, "socksPort", 10808, 30808),
-                httpPort = movedPort(o, "httpPort", 10809, 30809),
-                apiPort = movedPort(o, "apiPort", 10085, 30085),
-                dnsManaged = o.optBoolean("dnsManaged", true),
-                dnsRemote = remote.ifEmpty { DnsPlan.DEFAULT_REMOTE },
-                dnsDirect = direct.ifEmpty { DnsPlan.DEFAULT_DIRECT_IR },
-                routingMode = o.optString("routingMode", "global"),
-                blockAds = o.optBoolean("blockAds", true),
-                enableSniffing = o.optBoolean("enableSniffing", true),
-                logLevel = o.optString("logLevel", "warning"),
-                advancedRouting = o.optBoolean("advancedRouting", false),
-                advancedUseMode = o.optBoolean("advancedUseMode", false),
-                defaultEngine = o.optString("defaultEngine", EngineChoice.XRAY).ifBlank { EngineChoice.XRAY },
-                advancedMode = o.optBoolean("advancedMode", true),
+                socksPort = movedPort(o, "socksPort", 10808, d.socksPort),
+                httpPort = movedPort(o, "httpPort", 10809, d.httpPort),
+                apiPort = movedPort(o, "apiPort", 10085, d.apiPort),
+                dnsManaged = o.optBoolean("dnsManaged", d.dnsManaged),
+                dnsRemote = remote.ifEmpty { d.dnsRemote },
+                dnsDirect = direct.ifEmpty { d.dnsDirect },
+                routingMode = o.optString("routingMode", d.routingMode),
+                blockAds = o.optBoolean("blockAds", d.blockAds),
+                enableSniffing = o.optBoolean("enableSniffing", d.enableSniffing),
+                logLevel = o.optString("logLevel", d.logLevel),
+                advancedRouting = o.optBoolean("advancedRouting", d.advancedRouting),
+                advancedUseMode = o.optBoolean("advancedUseMode", d.advancedUseMode),
+                defaultEngine = o.optString("defaultEngine", d.defaultEngine).ifBlank { d.defaultEngine },
+                advancedMode = o.optBoolean("advancedMode", d.advancedMode),
                 routeRules = ruleList(o.optJSONArray("routeRules")),
-                routeDefault = o.optString("routeDefault", "proxy"),
+                routeDefault = o.optString("routeDefault", d.routeDefault),
                 customRules = ruleList(o.optJSONArray("customRules")),
-                perAppMode = o.optString("perAppMode", "off"),
+                perAppMode = o.optString("perAppMode", d.perAppMode),
                 perApps = strList(o.optJSONArray("perApps")),
-                ipv6 = o.optBoolean("ipv6", false),
-                autoConnect = o.optBoolean("autoConnect", false),
-                autoUpdateSubs = o.optBoolean("autoUpdateSubs", true),
-                autoUpdateInterval = o.optInt("autoUpdateInterval", 60),
-                lang = o.optString("lang", "fa")
+                ipv6 = o.optBoolean("ipv6", d.ipv6),
+                autoConnect = o.optBoolean("autoConnect", d.autoConnect),
+                autoUpdateSubs = o.optBoolean("autoUpdateSubs", d.autoUpdateSubs),
+                autoUpdateInterval = o.optInt("autoUpdateInterval", d.autoUpdateInterval),
+                lang = o.optString("lang", d.lang)
             )
         }
     }

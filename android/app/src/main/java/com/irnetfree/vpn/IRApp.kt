@@ -8,7 +8,6 @@ import android.util.Log
 import com.irnetfree.vpn.vpn.VpnState
 import com.irnetfree.vpn.vpn.XrayVpnService
 import java.security.Security
-import javax.net.ssl.SSLContext
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -38,7 +37,8 @@ import java.io.StringWriter
 class IRApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        // the log on disk first, so every line from here on (and the run before's) survives a kill
+        // the log on disk first, so every line from here on (and the run before's) survives a kill;
+        // the run before's file is read on the log's own thread, not this one
         VpnState.attachLog(filesDir)
         // what the store could not save (a record org.json cannot write, JsonSafe) is said in the log
         com.irnetfree.vpn.core.Store.warn = { line: String -> VpnState.addLog(line) }
@@ -119,8 +119,11 @@ class IRApp : Application() {
         try {
             val provider = org.conscrypt.Conscrypt.newProvider()
             Security.insertProviderAt(provider, 1)
-            Log.i("IRNetFree", "TLS: Conscrypt ${provider.version} installed; protocols now " +
-                SSLContext.getDefault().supportedSSLParameters.protocols.joinToString(","))
+            // Only the version: the protocols took SSLContext.getDefault(), the whole
+            // default context built on the main thread at every process start just
+            // for this logcat line (plan 04 R11). A failed subscription fetch still
+            // says which protocols the phone has (Subscriptions).
+            Log.i("IRNetFree", "TLS: Conscrypt ${provider.version} installed")
         } catch (t: Throwable) {
             // The platform's own TLS then — fine on Android 10+, and the
             // subscription failure message says which protocols it has.

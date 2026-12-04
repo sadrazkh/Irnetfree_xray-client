@@ -22,7 +22,8 @@ class Store(private val prefs: Prefs) {
     /** Moves with every [saveServers], so an older list written late can tell it was overtaken. Up here: the init block below saves. */
     private val serversWrites = AtomicInteger()
 
-    val servers: MutableList<ServerConfig> = read("servers") { ServerConfig.fromJson(it) }
+    /** The servers. A RevList (plan 04 C4): [serverById] and the plans look them up in an index rebuilt only when the list changed. */
+    val servers: RevList<ServerConfig> = RevList(read("servers") { ServerConfig.fromJson(it) })
     val chains: MutableList<ChainConfig> = read("chains") { ChainConfig.fromJson(it) }
     val pool: MutableList<PoolEntry> = read("pool") { PoolEntry.fromJson(it) }
     val subs: MutableList<Subscription> = read("subs") { Subscription.fromJson(it) }
@@ -335,14 +336,42 @@ class Store(private val prefs: Prefs) {
     private fun loadSettings(): AppSettings =
         try { AppSettings.fromJson(JSONObject(prefs.getString("settings", "{}"))) } catch (_: Exception) { AppSettings() }
 
+    /*
+     * The servers by id, as of [ServerIndex.rev] (plan 04 C4): [ServerIndex.first]
+     * is what serverById answers — the first server of an id, as the scan it
+     * replaces did — and [ServerIndex.last] what `servers.associateBy` gave the
+     * group records and the plans: the last of an id, in the list's order. The
+     * two differ only if two servers share an id, which the load repairs.
+     */
+    private class ServerIndex(val rev: Long, val first: Map<String, ServerConfig>, val last: Map<String, ServerConfig>)
+    @Volatile private var serverIndex: ServerIndex? = null
+
+    /** The index of [servers] as the list is now: the last one built while the list has not changed since. */
+    private fun index(): ServerIndex {
+        val rev = servers.rev   // read before the list: an index never claims a newer list than it saw
+        serverIndex?.let { x: ServerIndex -> if (x.rev == rev) return x }
+        val last = LinkedHashMap<String, ServerConfig>(servers.size * 2)
+        var shared = false
+        for (s in servers) if (last.put(s.id, s) != null) shared = true
+        val first: Map<String, ServerConfig> = if (!shared) last else HashMap<String, ServerConfig>(servers.size * 2).also { m: HashMap<String, ServerConfig> ->
+            for (s in servers) m.putIfAbsent(s.id, s)
+        }
+        return ServerIndex(rev, first, last).also { x: ServerIndex -> serverIndex = x }
+    }
+
     /* ------------- helpers ------------- */
-    fun serverById(id: String) = servers.firstOrNull { it.id == id }
+    fun serverById(id: String): ServerConfig? = index().first[id]
     fun chainById(id: String) = chains.firstOrNull { it.id == id }
     fun groupById(id: String) = groups.firstOrNull { g: GroupConfig -> g.id == id }
     /** A group as a plan carries it (Groups.groupRecord): null when there is no such group, or none of its servers is left. */
     fun groupRecord(id: String): ServerConfig? {
         val g = groupById(id) ?: return null
-        return Groups.groupRecord(g, servers.associateBy { s: ServerConfig -> s.id })
+        return Groups.groupRecord(g, index().last)
+    }
+    /** How many servers group [id] dials — Groups.sizeOf(groupRecord(id)), without making the record; 0: no such group, or none left. */
+    fun groupSize(id: String): Int {
+        val g = groupById(id) ?: return 0
+        return Groups.memberCount(g, index().last)
     }
     /** What a server id or a group id names: the server, or the group as its record. */
     fun recordById(id: String): ServerConfig? = serverById(id) ?: groupRecord(id)
@@ -378,7 +407,6 @@ class Store(private val prefs: Prefs) {
     fun poolEnabledValid() = pool.filter { it.enabled && it.socksPort > 0 && poolTargetValid(it.target) }
     /** A profile the home picker offers: advanced routing is on, and it has rules or a default. */
     fun profileReady(p: RoutingProfile) = settings.advancedRouting && (p.rules.isNotEmpty() || p.def.isNotEmpty())
-    fun advancedReady() = profiles.any { p: RoutingProfile -> profileReady(p) }
     fun profileById(id: String) = profiles.firstOrNull { p: RoutingProfile -> p.id == id }
     /** The profile the selection connects (`__advanced__` = the first one), or null when it names none. */
     fun selectedProfile(): RoutingProfile? = RoutingProfiles.profileIdOf(selection, profiles)?.let { id: String -> profileById(id) }
@@ -475,13 +503,20 @@ class Store(private val prefs: Prefs) {
 
     fun buildPlan(): ConnectionPlan {
         val sel = selection
-        val plainById = servers.associateBy { it.id }
+        // What a plan carries beside its own servers, worked out only by the
+        // kinds that carry it (plan 04 C4): a server's or a chain's plan made
+        // every group record and every chain's hops first, and threw them away.
+        // The same maps as before, in the same order, when a kind does use them.
+        val plainById: Map<String, ServerConfig> by lazy(LazyThreadSafetyMode.NONE) { index().last }
         // a group is a record beside the servers (Groups.groupRecord), so its id is a
         // target, a base, a pool entry and a selection like a server's (main.js buildPlan)
-        val groupRecs = Groups.groupRecordsById(groups, plainById)
-        val serversById = LinkedHashMap<String, ServerConfig>(plainById)
-        for ((k, v) in groupRecs) { if (!serversById.containsKey(k)) serversById[k] = v }
-        val chainsById = chains.associate { it.id to chainMembers(it) }
+        val groupRecs: Map<String, ServerConfig> by lazy(LazyThreadSafetyMode.NONE) { Groups.groupRecordsById(groups, plainById) }
+        val serversById: Map<String, ServerConfig> by lazy(LazyThreadSafetyMode.NONE) {
+            val m = LinkedHashMap<String, ServerConfig>(plainById)
+            for ((k, v) in groupRecs) { if (!m.containsKey(k)) m[k] = v }
+            m
+        }
+        val chainsById: Map<String, List<ServerConfig>> by lazy(LazyThreadSafetyMode.NONE) { chains.associate { it.id to chainMembers(it) } }
         return when {
             sel == POOL_ID -> {
                 val entries = poolEnabledValid()
@@ -518,27 +553,8 @@ class Store(private val prefs: Prefs) {
         }
     }
 
-    /** Server addresses to bypass in the TUN (avoid loop). A group is entered at each of its members. */
-    fun entryAddresses(plan: ConnectionPlan): List<String> = when (plan) {
-        is ConnectionPlan.Single -> entriesOf(plan.server)
-        is ConnectionPlan.Chain -> entriesOf(plan.members.firstOrNull())
-        is ConnectionPlan.Pool -> plan.entries.flatMap { e: PoolEntry -> entryAddr(e.target, plan.serversById, plan.chainsById) }.distinct()
-        // a target through a base is not an entry; its base is (RoutingProfiles.dialTargets)
-        is ConnectionPlan.Advanced -> {
-            val ts = RoutingProfiles.dialTargets(plan).toSet()
-            ts.flatMap { t: String -> entryAddr(t, plan.serversById, plan.chainsById) }.distinct()
-        }
-    }
-    private fun entriesOf(s: ServerConfig?): List<String> = Groups.serversOf(s).map { m: ServerConfig -> m.address }.distinct()
-    private fun entryAddr(t: String, sById: Map<String, ServerConfig>, cById: Map<String, List<ServerConfig>>): List<String> = when {
-        t.startsWith("chain:") -> entriesOf(cById[t.substring(6)]?.firstOrNull())
-        t == "direct" || t == "block" || t == "proxy" -> emptyList()
-        else -> entriesOf(sById[t])
-    }
-
     companion object {
         const val POOL_ID = Selection.POOL
-        const val ADV_ID = Selection.ADVANCED
 
         /** The mux verdicts' read-modify-write: the connect thread remembers, the service forgets. */
         private val MUX_LOCK = Any()
