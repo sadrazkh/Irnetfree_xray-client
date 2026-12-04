@@ -19,6 +19,11 @@ import org.json.JSONObject
  * (a corporate WireGuard's DNS) asked through that target's own outbound.
  */
 object DnsPlan {
+    // Compiled once, not per call (plan 04 C3).
+    private val RX_V6_HOST_PORT = Regex("^\\[([^\\]]+)\\]:(\\d{1,5})$")
+    private val RX_HOST_PORT = Regex("^([^:/]+):(\\d{1,5})$")
+    private val RX_PRIVATE_V6 = Regex("^(fc|fd|fe80:|::1$)", RegexOption.IGNORE_CASE)
+
     const val DNS_TAG = "dns-internal"
     const val HIJACK_TAG = "dns-out"
     val DEFAULT_REMOTE = listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")
@@ -47,12 +52,10 @@ object DnsPlan {
         val directResolverIps: List<String>
     )
 
-    fun isDohUrl(s: String?): Boolean = Regex("^https(\\+local)?://", RegexOption.IGNORE_CASE).containsMatchIn((s ?: "").trim())
-
     /** "host:port" / "[v6]:port" → host to port; anything else keeps port null. */
     fun splitHostPort(e: String): Pair<String, Int?> {
-        Regex("^\\[([^\\]]+)\\]:(\\d{1,5})$").find(e)?.let { return it.groupValues[1] to it.groupValues[2].toInt() }
-        Regex("^([^:/]+):(\\d{1,5})$").find(e)?.let { return it.groupValues[1] to it.groupValues[2].toInt() }
+        RX_V6_HOST_PORT.find(e)?.let { return it.groupValues[1] to it.groupValues[2].toInt() }
+        RX_HOST_PORT.find(e)?.let { return it.groupValues[1] to it.groupValues[2].toInt() }
         return e to null
     }
 
@@ -98,7 +101,7 @@ object DnsPlan {
             return a == 10 || a == 127 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
                 (a == 169 && b == 254) || (a == 100 && b in 64..127)
         }
-        return Regex("^(fc|fd|fe80:|::1$)", RegexOption.IGNORE_CASE).containsMatchIn(ip)
+        return RX_PRIVATE_V6.containsMatchIn(ip)
     }
 
     /**

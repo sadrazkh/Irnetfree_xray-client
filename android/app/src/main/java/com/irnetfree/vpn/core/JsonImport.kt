@@ -91,18 +91,26 @@ object JsonImport {
         }
     }
 
-    /** The JSON [text] carries: itself, or what its base64 decodes to; null when it is neither. */
-    private fun jsonText(text: String): String? {
+    /**
+     * What [text] holds for this reader: [json], the JSON it carries (itself, or
+     * what its base64 decodes to; null when neither); and [decoded], the text
+     * its base64 decoded to when that is no JSON (a subscription of links), with
+     * [from], the text decoded, so LinkParser reads it without decoding the same
+     * body again (plan 04 C14).
+     */
+    class Body(val json: String?, val decoded: String? = null, val from: String? = null)
+
+    private fun jsonBody(text: String): Body {
         val t = clean(text)
-        if (looksLikeJson(t)) return t
-        if (t.length < 8 || !B64_TEXT.matches(t)) return null
+        if (looksLikeJson(t)) return Body(t)
+        if (t.length < 8 || !B64_TEXT.matches(t)) return Body(null)
         val decoded = try {
             String(java.util.Base64.getDecoder().decode(LinkParser.b64Normalize(t)), Charsets.UTF_8)
         } catch (e: Exception) {
-            return null
+            return Body(null)
         }
         val d = clean(decoded)
-        return if (looksLikeJson(d)) d else null
+        return if (looksLikeJson(d)) Body(d) else Body(null, decoded, t)
     }
 
     /** Every JSON value in [body], one after another (a config, an array, or several in a row). */
@@ -175,15 +183,22 @@ object JsonImport {
      * — and a StackOverflowError anywhere in reading it is caught here, at the
      * one door every pasted text and subscription body comes through.
      */
-    fun importJson(text: String): Result? {
+    fun importJson(text: String): Result? = read(text).result
+
+    /** [importJson]'s answer, and the base64 body it decoded and found to be no JSON (null: none, or not base64). */
+    class Read(val result: Result?, val body: Body)
+
+    /** [importJson], keeping what it decoded for the reader of links (LinkParser.parseMany). */
+    fun read(text: String): Read {
         val t = clean(text)
-        if (!looksLikeJson(t) && CLASH.containsMatchIn(t)) return Result(emptyList(), listOf(Problem("", CLASH_ERROR)))
-        val body = jsonText(t) ?: return null
-        if (nestingDepth(body) > MAX_DEPTH) return tooDeep()
+        if (!looksLikeJson(t) && CLASH.containsMatchIn(t)) return Read(Result(emptyList(), listOf(Problem("", CLASH_ERROR))), Body(null))
+        val found = jsonBody(t)
+        val body = found.json ?: return Read(null, found)
+        if (nestingDepth(body) > MAX_DEPTH) return Read(tooDeep(), found)
         return try {
-            importBody(body)
+            Read(importBody(body), found)
         } catch (e: StackOverflowError) {
-            tooDeep()
+            Read(tooDeep(), found)
         }
     }
 

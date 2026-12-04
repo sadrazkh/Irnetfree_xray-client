@@ -17,7 +17,7 @@
 const net = require('net');
 const { buildDnsPlan, DNS_TAG } = require('./dnsBuilder');
 const { normalizePin } = require('./certPin');
-const { planServers, isSingboxOnly, singboxOnlyError } = require('./engineChoice');
+const { planServers, planRecords, isSingboxOnly, singboxOnlyError } = require('./engineChoice');
 const { spoofsSni, sniSpoofError } = require('./sniSpoof');
 const { sniffExcludedIps, normalizeDomains, namesDecide, quicFallbackRules } = require('./sniffRules');
 const { cutHellos } = require('./helloCut');
@@ -336,10 +336,31 @@ function wgEndpointHosts(planArg) {
       out.push(ep.host);
     }
   });
-  if (plan.server) visit(plan.server);
-  for (const s of plan.chain || []) visit(s);
-  for (const s of Object.values(plan.serversById || {})) visit(s);
-  for (const list of Object.values(plan.chainsById || {})) for (const s of list || []) visit(s);
+  for (const rec of dialledRecords(plan)) visit(rec);
+  return out;
+}
+
+/**
+ * The records a plan dials: engineChoice.planRecords (a single server, a
+ * chain's hops, every target of a pool, every target and base of an advanced
+ * plan) and a pool's primary when no entry names it. Not every record the plan
+ * carries: a pool's or a profile's serversById holds every server the user has,
+ * and walking it resolved every named WireGuard endpoint of the store at each
+ * connect (Android plan 04 C2, KI-060). A bag of records with no entries
+ * ({ mode: 'pool', serversById, chainsById }: tunAppTargets, lanUsers) is every
+ * record in it, as before.
+ */
+function dialledRecords(planArg) {
+  const plan = normalizePlan(planArg);
+  if (plan.mode === 'pool' && !Array.isArray(plan.entries)) {
+    const out = Object.values(plan.serversById || {});
+    for (const list of Object.values(plan.chainsById || {})) out.push(...(list || []));
+    return out;
+  }
+  const out = planRecords(plan).slice();
+  if (plan.mode === 'pool' && plan.primary && !plan.entries.some((e) => e && e.target === plan.primary)) {
+    out.push(...planRecords(Object.assign({}, plan, { entries: [{ target: plan.primary }] })));
+  }
   return out;
 }
 
@@ -2324,4 +2345,4 @@ function fragRange(v, def, floor) {
   return min + '-' + max;
 }
 
-module.exports = { unreadableRuleNote, pinnedEntryIps, isSplitTunnelWg, targetServer, applyEchOutbounds, expandGroups, groupMemberKey, relayHopDials, buildConfig, buildPoolConfig, buildTestConfig, buildMultiTestConfig, buildRoutingRules, buildChainOutbounds, resolverBypassIps, resolverBypassIpsOf, echResolverIpsOf, echQueryOf, wgResolvers, wgEndpointHosts, wgResolverAddresses, entryHosts, withHosts, serverAddressOf, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, isRawJson, rawApplies, dialerTagsOf };
+module.exports = { unreadableRuleNote, pinnedEntryIps, isSplitTunnelWg, targetServer, dialledRecords, applyEchOutbounds, expandGroups, groupMemberKey, relayHopDials, buildConfig, buildPoolConfig, buildTestConfig, buildMultiTestConfig, buildRoutingRules, buildChainOutbounds, resolverBypassIps, resolverBypassIpsOf, echResolverIpsOf, echQueryOf, wgResolvers, wgEndpointHosts, wgResolverAddresses, entryHosts, withHosts, serverAddressOf, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, isRawJson, rawApplies, dialerTagsOf };

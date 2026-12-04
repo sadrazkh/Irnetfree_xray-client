@@ -17,6 +17,10 @@ import org.json.JSONObject
  * hands them in (`inboundAuth`, LocalAuth.kt): loopback is shared by every app.
  */
 object ConfigBuilder {
+    // Compiled once, not per call (plan 04 C3).
+    private val RX_V6_HOST_PORT = Regex("^\\[([^\\]]+)\\]:(\\d{1,5})$")
+    private val RX_HOST_PORT = Regex("^([^:]+):(\\d{1,5})$")
+
 
     /**
      * Rule values separate on either `,` or `|` (the settings page writes
@@ -672,12 +676,44 @@ object ConfigBuilder {
     }
 
     /**
+     * The records [plan] dials: EngineChoice.planRecords — a single server, a
+     * chain's hops, every target of a pool, every target and base of an
+     * advanced plan (a literal "proxy" as the first server) — and a pool's
+     * primary, which the registry dials first, when no entry names it. A group
+     * is its record ([Groups.serversOf] opens it).
+     *
+     * Not every server the plan carries: a pool's or a profile's serversById
+     * holds every server and group of the store, and walking that resolved
+     * every named WireGuard endpoint the user has, at each connect, through
+     * the local resolver before the tunnel was up (plan 04 C2, KI-060). Every
+     * outbound the registry can write comes from one of these records, so no
+     * endpoint the config dials is left out (ConfigBuilderTest compares the
+     * configs built with the old and the new answers).
+     */
+    /**
+     * The resolvers of the WireGuard records [plan] dials ([dialledRecords]):
+     * what the connect path names when managed DNS is off and these are
+     * silently absent (planInfo.js routedWgResolvers, the desktop's plan 01
+     * A12). [wgResolverAddresses] of a pool or a profile named the resolvers
+     * of every WireGuard in the store, routed to or not (plan 04 C2). A
+     * single server's and a chain's are the same either way.
+     */
+    fun routedWgResolvers(plan: ConnectionPlan): List<String> =
+        wgResolverAddresses(ConnectionPlan.Chain("", dialledRecords(plan)))
+
+    internal fun dialledRecords(plan: ConnectionPlan): List<ServerConfig> {
+        val out = EngineChoice.planRecords(plan)
+        if (plan !is ConnectionPlan.Pool || plan.primary.isEmpty() || plan.entries.any { e: PoolEntry -> e.target == plan.primary }) return out
+        return out + EngineChoice.planRecords(plan.copy(entries = listOf(PoolEntry("", "", plan.primary, 0, 0, true))))
+    }
+
+    /**
      * The WireGuard peer endpoints in a plan that are names rather than
      * addresses. They have to be resolved before the config is written: a core
      * that has to resolve the endpoint itself and fails takes the whole process
      * down with it (`close of closed channel` in proxy/wireguard — the desktop's
      * v1.7.3). The VpnService resolves them through TrustedDns and hands the map
-     * to build() as `wgEndpointIps`.
+     * to build() as `wgEndpointIps`. Only those of what the plan dials ([dialledRecords]).
      */
     fun wgEndpointHosts(plan: ConnectionPlan): List<String> {
         val out = ArrayList<String>()
@@ -696,19 +732,15 @@ object ConfigBuilder {
                 if (s.isJson) s.extraOutbounds.forEach { h: JSONObject -> visitOut(h) }
             }
         }
-        when (plan) {
-            is ConnectionPlan.Single -> visit(plan.server)
-            is ConnectionPlan.Chain -> plan.members.forEach { visit(it) }
-            is ConnectionPlan.Pool -> { plan.serversById.values.forEach { visit(it) }; plan.chainsById.values.forEach { l -> l.forEach { visit(it) } } }
-            is ConnectionPlan.Advanced -> { plan.serversById.values.forEach { visit(it) }; plan.chainsById.values.forEach { l -> l.forEach { visit(it) } } }
-        }
+        for (rec in dialledRecords(plan)) visit(rec)
         return out
     }
 
     /**
      * Every resolver the WireGuard servers in a plan bring with them, whether or
-     * not this config ends up using them — what the connect path names when
-     * managed DNS is off and these are silently absent.
+     * not this config ends up using them. It reads every record the plan
+     * carries — a pool's or a profile's, the whole store; the connect's
+     * warning reads [routedWgResolvers].
      */
     fun wgResolverAddresses(plan: ConnectionPlan): List<String> {
         val out = ArrayList<String>()
@@ -728,8 +760,8 @@ object ConfigBuilder {
     /** "host:port" / "[v6]:port" → host to port; anything else → null. */
     private fun splitEndpoint(ep: String?): Pair<String, String>? {
         val e = (ep ?: "").trim()
-        Regex("^\\[([^\\]]+)\\]:(\\d{1,5})$").find(e)?.let { return it.groupValues[1] to it.groupValues[2] }
-        Regex("^([^:]+):(\\d{1,5})$").find(e)?.let { return it.groupValues[1] to it.groupValues[2] }
+        RX_V6_HOST_PORT.find(e)?.let { return it.groupValues[1] to it.groupValues[2] }
+        RX_HOST_PORT.find(e)?.let { return it.groupValues[1] to it.groupValues[2] }
         return null
     }
 
@@ -941,7 +973,7 @@ object ConfigBuilder {
             .put("log", logSection)
             // stats + policy: the core's own counters, the desktop's shape. Nothing on
             // Android reads them now — the traffic figures come from hev
-            // (TProxyGetStats), and XrayCore.queryTraffic, which could, is never called.
+            // (TProxyGetStats); the core's own reader (XrayCore.queryTraffic) had no caller and is gone.
             .put("stats", JSONObject())
             .put("policy", JSONObject()
                 .put("levels", JSONObject().put("0", level0))

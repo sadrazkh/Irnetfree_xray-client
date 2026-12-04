@@ -132,23 +132,18 @@ object GroupEvict {
 
     fun memberKey(groupId: String?, m: Member): String = memberKey(groupId, m.id, m.address, m.port)
 
-    /** Every group record a plan can dial: a single selection, a chain's hops, the targets of advanced routing and the pool. */
+    /**
+     * Every group record a plan can dial: a single selection, a chain's hops,
+     * the targets (and bases) of advanced routing and the pool
+     * (ConfigBuilder.dialledRecords) — not every group the store holds, which
+     * a pool's or a profile's serversById carries too (plan 04 C2): a member
+     * of a group the connection does not use is nothing to watch.
+     */
     fun groupRecordsOf(plan: ConnectionPlan?): List<ServerConfig> {
         if (plan == null) return emptyList()
         val out = ArrayList<ServerConfig>()
         fun add(r: ServerConfig?) { if (r != null && Groups.isGroupRecord(r) && out.none { x: ServerConfig -> x.id == r.id }) out.add(r) }
-        when (plan) {
-            is ConnectionPlan.Single -> add(plan.server)
-            is ConnectionPlan.Chain -> plan.members.forEach { r: ServerConfig -> add(r) }
-            is ConnectionPlan.Pool -> {
-                plan.serversById.values.forEach { r: ServerConfig -> add(r) }
-                plan.chainsById.values.forEach { l: List<ServerConfig> -> l.forEach { r: ServerConfig -> add(r) } }
-            }
-            is ConnectionPlan.Advanced -> {
-                plan.serversById.values.forEach { r: ServerConfig -> add(r) }
-                plan.chainsById.values.forEach { l: List<ServerConfig> -> l.forEach { r: ServerConfig -> add(r) } }
-            }
-        }
+        for (r in ConfigBuilder.dialledRecords(plan)) add(r)
         return out
     }
 

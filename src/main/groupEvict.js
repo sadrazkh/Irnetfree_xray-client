@@ -45,7 +45,7 @@
  *   liveApplied()      they were done there: no reload is needed for them
  *   list()             what is set aside, for the window: [{ key, groupId, group, label, since, nextTest }]
  */
-const { groupMemberKey } = require('./configBuilder');
+const { groupMemberKey, dialledRecords } = require('./configBuilder');
 const { isGroupRecord } = require('./groups');
 
 const EVICT_AFTER_MS = 90 * 1000;
@@ -55,15 +55,16 @@ const PASS_AGAIN_MS = 30 * 1000;
 const RELOAD_GAP_MS = 60 * 1000;
 const KEEP_MS = 30 * 60 * 1000;
 
-/** Every group record a plan can dial: a single selection, a chain's hops, the targets of advanced routing and the pool. */
+/**
+ * Every group record a plan can dial: a single selection, a chain's hops, the targets (and bases) of advanced routing
+ * and the pool (configBuilder.dialledRecords) — not every group the store holds, which a pool's or a profile's
+ * serversById carries too (Android plan 04 C2): a member of a group the connection does not use is nothing to watch.
+ */
 function groupRecordsOf(plan) {
   if (!plan) return [];
   const out = [];
   const add = (r) => { if (isGroupRecord(r) && !out.includes(r)) out.push(r); };
-  add(plan.server);
-  for (const r of plan.chain || []) add(r);
-  for (const r of Object.values(plan.serversById || {})) add(r);
-  for (const list of Object.values(plan.chainsById || {})) for (const r of list || []) add(r);
+  for (const r of dialledRecords(plan)) add(r);
   return out;
 }
 

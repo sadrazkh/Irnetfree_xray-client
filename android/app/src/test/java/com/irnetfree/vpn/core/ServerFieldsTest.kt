@@ -220,4 +220,21 @@ class ServerFieldsTest {
         assertThrows(SingboxConfig.Unsupported::class.java) { SingboxConfig.build(s, AppSettings()) }
         assertNotNull(SingboxConfig.build(wsTls(), AppSettings()))
     }
+
+    @Test fun aSaveRefusalSaysTheAppsOwnWords_inEitherLanguage_C8() {
+        val p = Triple("password", "protocol", "edit.err.required")
+        try {
+            I18n.setLang(I18n.EN)
+            assertEquals("“Password” is empty", ServerEditor.problemText("trojan", p, Words.SHOWN))
+            I18n.setLang(I18n.FA)
+            val fa = ServerEditor.problemText("trojan", p, Words.SHOWN)
+            assertEquals(I18n.word(I18n.FA, "edit.err.required").replace("{field}", I18n.word(I18n.FA, "sf.password")), fa)
+            assertEquals("“Password” is empty", ServerEditor.problemText("trojan", p))
+            val range = Triple("xmuxMaxConcurrency", "transport", "edit.err.range")
+            val inField = ServerEditor.problemText("vless", range, Words.SHOWN)
+            assertTrue(inField, inField.contains(I18n.word(I18n.FA, "edit.err.range")) && !inField.contains("{"))
+        } finally {
+            I18n.setLang(I18n.FA)
+        }
+    }
 }
