@@ -414,11 +414,25 @@ object SubRefresh {
         sub.copy(lastTried = now, lastError = message.ifBlank { "failed" })
 
     /**
-     * Whether auto-update should fetch [sub] now: its last ATTEMPT, good or bad,
-     * is at least [maxAgeMs] old. Counting only good ones meant a failing
-     * subscription was due again the moment its fetch ended — and the Subs
-     * screen, rebuilt by that very fetch, started the next one.
+     * Whether auto-update should fetch [sub] now: its own switch is on
+     * ([Subscription.autoUpdate], as subscription.js startAuto filters — it was
+     * stored and read by nothing, plan 04 C12, the owner's OQ-23) and its last
+     * ATTEMPT, good or bad, is at least [maxAgeMs] old. Counting only good ones
+     * meant a failing subscription was due again the moment its fetch ended —
+     * and the Subs screen, rebuilt by that very fetch, started the next one.
+     * The refresh button fetches whatever its switch says.
      */
     fun due(sub: Subscription, now: Long, maxAgeMs: Long): Boolean =
-        now - maxOf(sub.lastUpdated, sub.lastTried) >= maxAgeMs
+        sub.autoUpdate && now - maxOf(sub.lastUpdated, sub.lastTried) >= maxAgeMs
+
+    /**
+     * [subs] with [id]'s auto-update switch set to [on] (subscription.js
+     * setAutoUpdate); true when that changed anything — the caller saves.
+     */
+    fun setAutoUpdate(subs: MutableList<Subscription>, id: String, on: Boolean): Boolean {
+        val at = subs.indexOfFirst { s: Subscription -> s.id == id }
+        if (at < 0 || subs[at].autoUpdate == on) return false
+        subs[at] = subs[at].copy(autoUpdate = on)
+        return true
+    }
 }

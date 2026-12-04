@@ -467,4 +467,49 @@ class SubRefreshTest {
         assertEquals(listOf(old[0].id), m3.servers.map { s: ServerConfig -> s.id })
         assertEquals(2, m3.dropped)
     }
+
+    /* plan 04 C12 (the owner's OQ-23): each subscription's own auto-update switch */
+
+    @Test fun aSubscriptionWhoseSwitchIsOffIsNeverDue_theIntervalAndTheBackOffStand_C12() {
+        val hour = 3_600_000L
+        val off = sub.copy(autoUpdate = false)
+        assertFalse(SubRefresh.due(off, 10 * hour, hour))
+        assertFalse("never fetched, still not due", SubRefresh.due(off.copy(lastUpdated = 0, lastTried = 0), 100 * hour, hour))
+        // on: as before — overdue is due, a failure a minute ago waits out the interval
+        assertTrue(SubRefresh.due(sub, 10 * hour, hour))
+        val failed = SubRefresh.failed(sub, "HTTP 403", 10 * hour - 60_000L)
+        assertFalse(SubRefresh.due(failed, 10 * hour, hour))
+        assertTrue(SubRefresh.due(failed, 11 * hour, hour))
+        // the screen's interval: 60 minutes unless set (AppSettings.autoUpdateInterval)
+        assertEquals(60, AppSettings().autoUpdateInterval)
+        val ok = sub.copy(lastUpdated = 10 * hour)
+        assertFalse(SubRefresh.due(ok, 10 * hour + 59 * 60_000L, AppSettings().autoUpdateInterval * 60_000L))
+        assertTrue(SubRefresh.due(ok, 11 * hour, AppSettings().autoUpdateInterval * 60_000L))
+    }
+
+    @Test fun theSwitchIsKept_aMissingOneIsOn_C12() {
+        // a new subscription is on (subscription.js add: autoUpdate: true)
+        assertTrue(Subscription("s", "n", "https://panel.example/sub").autoUpdate)
+        // a stored record without the field: on
+        val o = sub.toJson().apply { remove("autoUpdate") }
+        assertTrue(Subscription.fromJson(o).autoUpdate)
+        // off survives the store and a refresh's new record
+        val off = sub.copy(autoUpdate = false)
+        assertFalse(Subscription.fromJson(off.toJson()).autoUpdate)
+        assertFalse(SubRefresh.failed(off, "HTTP 500", 5L).autoUpdate)
+        val applied = SubRefresh.applyFetch(emptyList(), off, listOf(parse(link("a.example", "A"))), null, emptyList(), 7L)
+        assertFalse(applied.sub.autoUpdate)
+        assertEquals(1, applied.sub.serverCount)
+    }
+
+    @Test fun setAutoUpdateChangesThatSubscriptionAlone_C12() {
+        val other = Subscription("sub-2", "other", "https://other.example/sub")
+        val subs = mutableListOf(sub, other)
+        assertTrue(SubRefresh.setAutoUpdate(subs, "sub-2", false))
+        assertEquals(listOf(true, false), subs.map { s: Subscription -> s.autoUpdate })
+        assertFalse("no change", SubRefresh.setAutoUpdate(subs, "sub-2", false))
+        assertFalse("no such subscription", SubRefresh.setAutoUpdate(subs, "sub-9", false))
+        assertTrue(SubRefresh.setAutoUpdate(subs, "sub-2", true))
+        assertEquals(listOf(sub, other), subs)
+    }
 }

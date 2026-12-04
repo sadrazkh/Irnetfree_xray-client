@@ -72,6 +72,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -1372,8 +1373,10 @@ private object AppWork {
                         tests[s.id] = TestState(tcp = ping, phase = "down")
                         val down = Diagnostics.httpLatency(h.port)
                         tests[s.id] = TestState(tcp = ping, down = down, phase = "up")
-                        val up = Diagnostics.uploadTest(h.port)
-                        TestState(tcp = ping, down = down, up = up)
+                        // Only after a round trip that answered (Diagnostics.uploadAfter, the
+                        // owner's OQ-24): the row then says the upload was not run, not ×
+                        val up: Long? = Diagnostics.uploadAfter(down) { Diagnostics.uploadTest(h.port) }
+                        TestState(tcp = ping, down = down, up = up, upNotRun = up == null)
                     } finally { XrayTester.stop(h) }
                 }
                 tests[s.id] = result
@@ -1486,7 +1489,8 @@ private object AppWork {
             // the merge started from the old record, and a refresh must not lose an edit.
             // Merged again from what is there now, here; rare, and it costs what every refresh used to.
             if (!sameRecords(store.servers, seen, sub.id)) applied = SubRefresh.applyFetch(store.servers.toList(), sub, r.servers, r.usage, r.errors, now)
-            store.subs[at] = applied.sub
+            // ...and its switch as it is now: flipped while this merged, it stays flipped (C12)
+            store.subs[at] = applied.sub.copy(autoUpdate = store.subs[at].autoUpdate)
             val m = applied.merged
             if (applied.servers == null || m == null) {
                 note = tf("subs.keptServers", "name" to sub.name, "error" to applied.sub.lastError, "n" to sub.serverCount)
@@ -2445,7 +2449,8 @@ private fun AddConfigSheets(store: Store, sheet: String?, setSheet: (String?) ->
 }
 
 /** One test's measurements. `phase` = the metric currently measuring. */
-data class TestState(val tcp: Long? = null, val down: Long? = null, val up: Long? = null, val phase: String = "", val error: String? = null)
+/** [upNotRun]: the upload leg was skipped because the round trip failed (Diagnostics.uploadAfter) — said, not shown as a failure. */
+data class TestState(val tcp: Long? = null, val down: Long? = null, val up: Long? = null, val phase: String = "", val error: String? = null, val upNotRun: Boolean = false)
 
 /** A TestState as NextConfig's order reads it. A core that would not start measured nothing but failed: it sorts with the failures. */
 private fun plainTest(t: TestState): NextConfig.Test =
@@ -2576,7 +2581,8 @@ private fun latColor(ms: Long?): Color = when {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Tile(Modifier.weight(1f), t("tile.tcp"), result?.tcp, result?.phase == "tcp", latColor(result?.tcp))
             Tile(Modifier.weight(1f), t("tile.real"), result?.down, result?.phase == "down", latColor(result?.down))
-            Tile(Modifier.weight(1f), t("tile.up"), result?.up, result?.phase == "up", latColor(result?.up))
+            Tile(Modifier.weight(1f), t("tile.up"), result?.up, result?.phase == "up", latColor(result?.up),
+                note = if (result != null && result.upNotRun && result.phase.isEmpty()) t("tile.notRun") else null)
         }
         result?.error?.let {
             Text(it, color = BAD, fontSize = 10.sp, fontFamily = MONO, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp))
@@ -2610,13 +2616,14 @@ private fun latColor(ms: Long?): Color = when {
     )
 }
 
-@Composable private fun Tile(modifier: Modifier, label: String, ms: Long?, measuring: Boolean, tint: Color) {
+/** [note]: a word in place of the figure — the upload that was not run (R17). */
+@Composable private fun Tile(modifier: Modifier, label: String, ms: Long?, measuring: Boolean, tint: Color, note: String? = null) {
     Column(modifier.clip(RoundedCornerShape(10.dp)).background(TILE).padding(9.dp)) {
         Text(label, color = MUTED2, fontSize = 8.sp, fontFamily = MONO, letterSpacing = 0.08.em)
         Spacer(Modifier.height(6.dp))
         Text(
-            if (measuring) "…" else fmtLat(ms),
-            color = if (measuring) AMBER else tint,
+            if (measuring) "…" else note ?: fmtLat(ms),
+            color = if (measuring) AMBER else if (note != null) MUTED else tint,
             fontSize = 13.sp, fontFamily = MONO, fontWeight = FontWeight.Bold, maxLines = 1
         )
     }
@@ -3788,6 +3795,11 @@ private fun SubsScreen(store: Store) {
                                 Text(if (daysLeft >= 0) tf("subs.daysLeft", "n" to daysLeft) else t("subs.expired"), color = if (daysLeft < 0) BAD else if (daysLeft <= 3) AMBER else MUTED, fontSize = 11.sp)
                             }
                         }
+                        // This subscription's own auto update (subscription.js setAutoUpdate; plan 04 C12):
+                        // off, opening this screen never fetches it — the button beside it still does
+                        Switch(sub.autoUpdate, { on: Boolean -> if (SubRefresh.setAutoUpdate(store.subs, sub.id, on)) { store.saveSubs(); AppWork.touch() } },
+                            modifier = Modifier.semantics { contentDescription = tf("subs.autoOne", "name" to sub.name) },
+                            colors = SwitchDefaults.colors(checkedThumbColor = ON_PRIMARY, checkedTrackColor = PRIMARY, uncheckedThumbColor = MUTED, uncheckedTrackColor = CARD2, uncheckedBorderColor = STROKE))
                         IconButton(onClick = { AppWork.refreshSub(ctx, store, sub.id, announce = true) }, enabled = sub.id !in busy) {
                             if (sub.id in busy) CircularProgressIndicator(color = PRIMARY, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                             else Icon(Icons.Filled.Refresh, t("a11y.refresh"), tint = MUTED)
