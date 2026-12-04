@@ -1877,7 +1877,8 @@ private fun needsNotificationAsk(ctx: Context, store: Store): Boolean =
                 }
             }
             if (modes.isEmpty() && store.servers.isEmpty()) item { Text(t("pick.noServers"), color = MUTED, modifier = Modifier.padding(16.dp)) }
-            items(modes) { (id, lbl) -> PickRow(lbl, null, null, null, selKey == id, null) { pick(id) } }
+            // contentType, not keys (plan 05 A15): a chain's or a server's id is not promised unique here, and a key used twice ends the app
+            items(modes, contentType = { "mode" }) { (id, lbl) -> PickRow(lbl, null, null, null, selKey == id, null) { pick(id) } }
             for (g in groups) {
                 if (g.servers.isEmpty()) continue
                 item {
@@ -1886,10 +1887,12 @@ private fun needsNotificationAsk(ctx: Context, store: Store): Boolean =
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)
                     )
                 }
-                items(g.servers) { s ->
+                items(g.servers, contentType = { "server" }) { s ->
                     val (flag, label) = ServerLabel.split(s.name)
+                    // this row's own result: it redraws when that one changes, not on every test (plan 05 A15)
+                    val result by remember(s.id) { derivedStateOf { AppWork.tests[s.id] } }
                     // a UDP-only server ⚡ measured shows its real round trip (no handshake to time)
-                    PickRow(label, flag, s.protocol, s.address, store.selection == s.id, AppWork.tests[s.id]?.let { t: TestState -> t.tcp ?: t.down }) { pick(s.id) }
+                    PickRow(label, flag, s.protocol, s.address, store.selection == s.id, result?.let { t: TestState -> t.tcp ?: t.down }) { pick(s.id) }
                 }
             }
         }
@@ -5158,7 +5161,8 @@ private fun installedCount(ctx: Context, pkgs: List<String>): Int {
     var q by remember { mutableStateOf("") }
     var more by remember { mutableStateOf(0) }
     OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), placeholder = { Text(t("set.searchApps")) }, singleLine = true, colors = tfColors())
-    val view = PerAppList.view(apps, selected, q, pages = more + 1, known = loaded)
+    // built again only when what it reads changes, not on every redraw (plan 05 A15)
+    val view = remember(apps, selected, q, more, loaded) { PerAppList.view(apps, selected, q, pages = more + 1, known = loaded) }
     Column {
         if (apps.isEmpty() && !loaded) Text(t("set.appsLoading"), color = MUTED, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
         view.ticked.forEach { r: PerAppList.Row ->
