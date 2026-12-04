@@ -33,7 +33,8 @@ The work is done in ten phases, one after the other. **Each phase starts only wh
 | 10 | beta.9 | Package size | 07 B4, B9, B14, B15, B16a–c, B17 | **done** (R8 stays off, KI-114) |
 
 From 2026-12-04 phases 6 to 10 ran side by side (the owner: as many at once as can be), so each takes the next beta
-number in the order it merges; `v1.48.0` is tagged after the last of them.
+number in the order it merges; `v1.48.0` is tagged after the last of them: phase 9 (beta.11), on 2026-12-04
+([v1.48.0](../../releases/v1.48.0.md)). What the phases left is in the KI rows each names.
 
 B9 (a cache for the cores CI downloads) moved from phase 1 to phase 10: the downloads come from GitHub's own CDN in seconds, and five tests pin the text of those steps.
 
