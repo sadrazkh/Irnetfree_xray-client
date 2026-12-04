@@ -130,13 +130,23 @@ object VpnState {
         if (logFile != null) { pending.incrementAndGet(); logQueue.offer(stamped) }
     }
 
+    /**
+     * An empty log, on screen at once. A window still queued is let go (its
+     * timer, when it runs, does nothing): the next line is the first after a
+     * quiet moment and shows at once.
+     */
     fun clearLog() {
-        synchronized(shown) { shown.clear(); shownAt = 0L; _log.value = emptyList() }
+        synchronized(shown) { shown.clear(); shownAt = 0L; showQueued = false; showGen++; _log.value = emptyList() }
     }
 
-    /** The lines as they are now, published to [log] whatever the window: what the timer runs, and the tests. */
+    /** The lines as they are now, published to [log] whatever the window (the tests). */
     internal fun showLogNow() {
         synchronized(shown) { showQueued = false; publishLocked() }
+    }
+
+    /** The end of the window [gen] queued: published, unless the log was cleared since. */
+    private fun showQueuedNow(gen: Int) {
+        synchronized(shown) { if (gen == showGen) { showQueued = false; publishLocked() } }
     }
 
     /** Under [shown]'s lock: publish now after a quiet moment, else once, at the end of this window. */
@@ -145,7 +155,8 @@ object VpnState {
         val since = nowMs() - shownAt
         if (shownAt == 0L || since >= LOG_PUBLISH_MS) { publishLocked(); return }
         showQueued = true
-        runCatching { showTimer.schedule(Runnable { showLogNow() }, LOG_PUBLISH_MS - since, TimeUnit.MILLISECONDS) }
+        val gen = showGen
+        runCatching { showTimer.schedule(Runnable { showQueuedNow(gen) }, LOG_PUBLISH_MS - since, TimeUnit.MILLISECONDS) }
             .onFailure { showQueued = false; publishLocked() }
     }
 
@@ -266,12 +277,14 @@ object VpnState {
     }
 
     @Volatile private var logFile: File? = null
-    /** The screen's lines, newest last; its own lock guards it, [shownAt] and [showQueued]. */
+    /** The screen's lines, newest last; its own lock guards it, [shownAt], [showQueued] and [showGen]. */
     private val shown = ArrayDeque<String>()
     /** When [log] was last published (monotonic ms); 0: not since the last clear. */
     private var shownAt = 0L
     /** A publish is scheduled for the end of this window. */
     private var showQueued = false
+    /** Bumped by clearLog: a window queued before it is not published. */
+    private var showGen = 0
     /** Runs the publish at the end of a window: one daemon thread, made on the first burst. */
     private val showTimer: ScheduledExecutorService by lazy {
         Executors.newSingleThreadScheduledExecutor { r: Runnable -> Thread(r, "irnf-log-view").apply { isDaemon = true } }
