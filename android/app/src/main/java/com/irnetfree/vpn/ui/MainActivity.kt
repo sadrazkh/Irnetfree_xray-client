@@ -3924,7 +3924,7 @@ private fun PoolScreen(store: Store, back: () -> Unit) {
                                 AppWork.touch()
                             }) { Icon(Icons.Filled.DeleteOutline, null, tint = BAD) }
                         }
-                        DropPick(t("pool.exit"), targetOptions(store, e.target), e.target) { v: String -> editPool(store, e.id) { p: PoolEntry -> p.copy(target = v) }; AppWork.touch() }
+                        LazyDropPick(t("pool.exit"), { targetOptions(store, e.target) }, e.target, shownTarget(store, e.target)) { v: String -> editPool(store, e.id) { p: PoolEntry -> p.copy(target = v) }; AppWork.touch() }
                         // SOCKS is what makes an entry (Store.poolEnabledValid); an empty HTTP port is "no HTTP listener" (ConfigBuilder.buildPool)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PortField(t("set.socks"), e.socksPort, Modifier.weight(1f)) { v: Int -> editPool(store, e.id) { p: PoolEntry -> p.copy(socksPort = v) }; AppWork.touch() }
@@ -4037,7 +4037,8 @@ private fun setChainMembers(store: Store, c: ChainConfig, members: List<String>)
                         IconButton(onClick = { setChainMembers(store, c, c.members.filterIndexed { x: Int, _: String -> x != mi }); AppWork.touch() }) { Icon(Icons.Filled.Close, t("chain.removeHop"), tint = BAD) }
                     }
                 }
-                DropPick(t("chain.addHop"), chainHopOptions(store, c), "") { id: String -> if (id.isNotEmpty()) { setChainMembers(store, c, c.members + id); AppWork.touch() } }
+                // no entry has the id "": the button always shows its label
+                LazyDropPick(t("chain.addHop"), { chainHopOptions(store, c) }, "", null) { id: String -> if (id.isNotEmpty()) { setChainMembers(store, c, c.members + id); AppWork.touch() } }
             }
         }
     }
@@ -4065,11 +4066,12 @@ private fun chainHopOptions(store: Store, c: ChainConfig): List<Pair<String, Str
  * Groups are an extension (Modules.kt): without it none — but [keep], the one
  * the picker holds now, stays (Modules.pickerShows).
  */
-private fun groupOptions(store: Store, keep: String = ""): List<Pair<String, String>> {
-    val mods = store.modules
-    return store.groups.filter { g: GroupConfig -> store.groupSize(g.id) > 0 && Modules.pickerShows(mods, Modules.GROUPS, g.id, keep) }
-        .map { g: GroupConfig -> g.id to "⧉ ${g.name}" }
-}
+private fun groupOptions(store: Store, keep: String = ""): List<Pair<String, String>> =
+    Pickers.groupTargets(pickerGroups(store), store.modules, keep)
+
+/** The store's chains and groups as the pickers take them (Pickers.kt, plan 05 A2). */
+private fun pickerChains(store: Store): List<Pickers.Chain> = store.chains.map { c: ChainConfig -> Pickers.Chain(c.id, c.name, store.chainReady(c)) }
+private fun pickerGroups(store: Store): List<Pickers.Group> = store.groups.map { g: GroupConfig -> Pickers.Group(g.id, g.name, store.groupSize(g.id)) }
 
 /** "1 config" / "3 configs". */
 private fun configsWord(n: Int): String = if (n == 1) t("cfg.one") else tf("cfg.many", "n" to n)
@@ -4385,7 +4387,8 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
             Text(t("rt.base"), color = TXT, fontWeight = FontWeight.Bold)
             Text(t("rt.baseHint"), color = MUTED, fontSize = 11.sp)
             val base = prof.base
-            DropPick(if (base == null) t("rt.noBase") else "⚠ ${targetWord(store, base)}", listOf("" to t("rt.noBase")) + targetOptions(store, base ?: ""), base ?: "") { b: String ->
+            LazyDropPick(if (base == null) t("rt.noBase") else "⚠ ${targetWord(store, base)}", { listOf("" to t("rt.noBase")) + targetOptions(store, base ?: "") }, base ?: "",
+                if (base == null) t("rt.noBase") else shownTarget(store, base)) { b: String ->
                 update(prof.id) { cur: RoutingProfile -> cur.copy(base = b.ifEmpty { null }) }
             }
             if (base != null && !store.targetExists(base)) Text(t("rt.baseGone"), color = BAD, fontSize = 11.sp)
@@ -4409,14 +4412,14 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
 
             Spacer(Modifier.height(8.dp)); Text(t("rt.restVia"), color = MUTED)
             val defAtBase = prof.def == RoutingProfiles.TARGET_BASE
-            DropPick(if (defAtBase) targetWord(store, prof.def, prof) else t("rt.default"), targetOptionsFor(store, prof, prof.def), prof.def) { t: String -> update(prof.id) { cur: RoutingProfile -> cur.copy(def = t) } }
+            LazyDropPick(if (defAtBase) targetWord(store, prof.def, prof) else t("rt.default"), { targetOptionsFor(store, prof, prof.def) }, prof.def, shownTargetFor(store, prof, prof.def)) { t: String -> update(prof.id) { cur: RoutingProfile -> cur.copy(def = t) } }
             when {
                 defAtBase && prof.base == null -> Text(t("rt.noBaseDefault"), color = BAD, fontSize = 11.sp)
                 !store.targetExists(prof.def, prof) -> Text(t("rt.defaultGone"), color = BAD, fontSize = 11.sp)
             }
             // "exit at the base" IS the base: nothing to ride on
             if (RoutingProfiles.takesVia(prof.def)) {
-                DropPick(t("rt.base"), viaOptions(store, prof, prof.def, prof.defVia), prof.defVia) { v: String -> update(prof.id) { cur: RoutingProfile -> cur.copy(defVia = v) } }
+                LazyDropPick(t("rt.base"), { viaOptions(store, prof, prof.def, prof.defVia) }, prof.defVia, shownVia(store, prof, prof.def, prof.defVia)) { v: String -> update(prof.id) { cur: RoutingProfile -> cur.copy(defVia = v) } }
                 val dv = RoutingProfiles.effectiveDefVia(prof)
                 if (dv != null && !store.targetExists(dv)) Text(t("rt.itsBaseGone"), color = BAD, fontSize = 11.sp)
             }
@@ -4548,7 +4551,7 @@ private object RoutingUi { @Volatile var focus = "" }
     val unreadable = RuleValues.unusable(r.type, r.value.split(',', '|').map { v: String -> v.trim() }.filter { v: String -> v.isNotEmpty() })
     if (unreadable.isNotEmpty())
         Text(tf(if (r.type == "port") "rt.badPorts" else "rt.badIps", "list" to unreadable.take(3).joinToString(", ")), color = BAD, fontSize = 11.sp)
-    DropPick("⚠ ${targetWord(store, r.target, p)}", targetOptionsFor(store, p, r.target), r.target) { t: String -> onChange(r.copy(target = t)) }
+    LazyDropPick("⚠ ${targetWord(store, r.target, p)}", { targetOptionsFor(store, p, r.target) }, r.target, shownTargetFor(store, p, r.target)) { t: String -> onChange(r.copy(target = t)) }
     when {
         r.target == RoutingProfiles.TARGET_BASE && p.base == null -> Text(t("rt.ruleNoBase"), color = BAD, fontSize = 11.sp)
         // left out, its traffic would follow the default — perhaps direct (RoutingProfiles.planRoutes)
@@ -4557,7 +4560,8 @@ private object RoutingUi { @Volatile var focus = "" }
     }
     // "exit at the base" IS the base: no via picker
     if (RoutingProfiles.takesVia(r.target)) {
-        DropPick("⚠ " + tf("exit.via", "name" to targetWord(store, r.via)), viaOptions(store, p, r.target, r.via), r.via.ifEmpty { RoutingProfiles.VIA_INHERIT }) { v: String -> onChange(r.copy(via = v)) }
+        val viaNow = r.via.ifEmpty { RoutingProfiles.VIA_INHERIT }
+        LazyDropPick("⚠ " + tf("exit.via", "name" to targetWord(store, r.via)), { viaOptions(store, p, r.target, r.via) }, viaNow, shownVia(store, p, r.target, viaNow)) { v: String -> onChange(r.copy(via = v)) }
         val eff = RoutingProfiles.effectiveVia(r, p)
         if (eff != null && !store.targetExists(eff)) Text(t("rt.itsBaseGone"), color = BAD, fontSize = 11.sp)
     }
@@ -5520,6 +5524,23 @@ private fun routingModeLabel(mode: String): String = when (mode) {
         DropdownMenu(open, { open = false }) { options.forEach { (v, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { onPick(v); open = false }) } }
     }
 }
+/**
+ * A DropPick whose list is built only while its menu is open (plan 05 A2): the
+ * routing screen built every server, chain and group list 3 + 2R times per
+ * redraw for menus nobody had opened. [shown]: the closed button's words for
+ * [current] (shownTarget and its kin), null for [label].
+ */
+@Composable private fun LazyDropPick(label: String, options: () -> List<Pair<String, String>>, current: String, shown: String?, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.padding(vertical = 4.dp)) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text(shown ?: label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis); Icon(Icons.Filled.ArrowDropDown, null) }
+        DropdownMenu(open, { open = false }) {
+            // composed only while the menu is shown: built once per opening, from the store as it is then
+            val list = remember { options() }
+            list.forEach { (v, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { onPick(v); open = false }) }
+        }
+    }
+}
 @Composable private fun EmptyHint(text: String) { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Text(text, color = MUTED) } }
 @Composable private fun tfColors() = OutlinedTextFieldDefaults.colors(focusedBorderColor = PRIMARY, unfocusedBorderColor = STROKE, focusedTextColor = TXT, unfocusedTextColor = TXT, cursorColor = PRIMARY)
 
@@ -5527,12 +5548,35 @@ private fun routingModeLabel(mode: String): String = when (mode) {
  * Every server, chain and group a picker offers — a routing target, a base, a pool exit: a group by its bare id, "⧉ name" (Groups.kt).
  * Chains and groups are extensions (Modules.kt): offered while theirs is installed, and [keep] — what the picker holds now — always.
  */
-private fun targetOptions(store: Store, keep: String = ""): List<Pair<String, String>> = buildList {
-    store.servers.forEach { add(it.id to it.name) }
-    val mods = store.modules
-    store.chains.filter { c: ChainConfig -> store.chainReady(c) && Modules.pickerShows(mods, Modules.CHAINS, "chain:${c.id}", keep) }
-        .forEach { c: ChainConfig -> add("chain:${c.id}" to "⛓ ${c.name}") }
-    addAll(groupOptions(store, keep))
+private fun targetOptions(store: Store, keep: String = ""): List<Pair<String, String>> =
+    Pickers.targets(store.servers.map { s: ServerConfig -> s.id to s.name }, pickerChains(store), pickerGroups(store), store.modules, keep)
+
+/**
+ * Is [target] an entry of targetOptions(store, keep = target)? Told from the one
+ * record it names (Pickers.offers), the list not built — for a closed picker.
+ */
+private fun targetOffered(store: Store, target: String): Boolean {
+    val chain = if (target.startsWith("chain:")) store.chainById(target.substring(6))?.let { c: ChainConfig -> Pickers.Chain(c.id, c.name, store.chainReady(c)) } else null
+    val group = store.groupById(target)?.let { g: GroupConfig -> Pickers.Group(g.id, g.name, store.groupSize(g.id)) }
+    return Pickers.offers(target, target.isNotEmpty() && store.serverById(target) != null, chain, group)
+}
+
+/**
+ * What a closed picker shows for what it holds — the word its list gives that
+ * entry, the same as targetWord gives it — or null when its list has no such
+ * entry (the picker then shows its own label). One per kind of list (plan 05 A2).
+ */
+private fun shownTarget(store: Store, current: String): String? =
+    if (targetOffered(store, current)) targetWord(store, current) else null
+private fun shownTargetFor(store: Store, p: RoutingProfile, current: String): String? = when (current) {
+    "proxy", "direct", "block" -> targetWord(store, current)
+    RoutingProfiles.TARGET_BASE -> if (p.base != null) targetWord(store, current, p) else null
+    else -> shownTarget(store, current)
+}
+private fun shownVia(store: Store, p: RoutingProfile, target: String, current: String): String? = when (current) {
+    RoutingProfiles.VIA_INHERIT -> p.base.let { b: String? -> if (b != null) tf("rt.viaInherit", "base" to targetWord(store, b)) else t("rt.viaInheritNone") }
+    RoutingProfiles.VIA_NONE -> t("rt.viaNone")
+    else -> if (current != target && targetOffered(store, current)) tf("exit.via", "name" to targetWord(store, current)) else null
 }
 private fun targetOptionsFull(store: Store, keep: String = ""): List<Pair<String, String>> = buildList { add("proxy" to t("tgt.proxy")); add("direct" to t("tgt.direct")); add("block" to t("tgt.block")); addAll(targetOptions(store, keep)) }
 // apiPort belongs here too: it is the core's own metrics/API listener, and a
