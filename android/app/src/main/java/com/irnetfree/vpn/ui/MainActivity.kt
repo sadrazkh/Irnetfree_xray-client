@@ -1970,7 +1970,8 @@ private fun ServersScreen(store: Store) {
     // goes through the consent dialogs as its key, and its servers are looked
     // up again once Android has answered. Which header asked is kept here only
     // to put the spinner, and ⚡'s progress, on that header.
-    val fastestPhase by AppWork.fastestPhase.collectAsState()
+    // ⚡'s progress is read by the group headers themselves (plan 05 A10): read here, each
+    // tick of it redrew this screen and every visible card
     var fastestKey by remember { mutableStateOf("") }
     var testKey by remember { mutableStateOf("") }
     val haptic = LocalHapticFeedback.current
@@ -2132,7 +2133,7 @@ private fun ServersScreen(store: Store) {
                                     groupFastest("group:" + g.key)
                                 },
                                 testBusy = testingAll, testingHere = testingAll && testKey == g.key,
-                                fastestBusy = fastestPhase.isNotEmpty(), fastestPhase = if (fastestKey == g.key) fastestPhase else ""
+                                fastestHere = fastestKey == g.key
                             )
                         }
                         is ServerGroups.ListEntry.Item -> {
@@ -2237,8 +2238,10 @@ private suspend fun refreshAllSubs(ctx: Context, store: Store) {
  * does — and ⚡ — connect to its fastest, as Home's ⚡ does for every server.
  * Both act on the whole group, whatever a search shows of it. 📶 waits while a
  * test is running ([testBusy]; "stop testing" up top stops it), ⚡ while a ⚡ is
- * ([fastestBusy]); the group whose own run it is shows a spinner instead, and
- * [fastestPhase] — what ⚡ is measuring in it — where its summary was.
+ * (AppWork.fastestPhase); the group whose own run it is ([fastestHere]) shows a
+ * spinner instead, and what ⚡ is measuring in it where its summary was. The
+ * progress is read here, not by the screen (plan 05 A10): a tick redraws the
+ * headers, not every card.
  */
 @Composable private fun GroupHeader(
     g: ServerGroups.Group,
@@ -2251,9 +2254,11 @@ private suspend fun refreshAllSubs(ctx: Context, store: Store) {
     onFastest: (() -> Unit)?,
     testBusy: Boolean,
     testingHere: Boolean,
-    fastestBusy: Boolean,
-    fastestPhase: String
+    fastestHere: Boolean
 ) {
+    val phaseNow by AppWork.fastestPhase.collectAsState()
+    val fastestBusy = phaseNow.isNotEmpty()
+    val fastestPhase = if (fastestHere) phaseNow else ""
     val summary = g.sub?.let { ServerGroups.summary(it, now) }
     val line = when {
         fastestPhase.isNotEmpty() -> "⚡ $fastestPhase"
