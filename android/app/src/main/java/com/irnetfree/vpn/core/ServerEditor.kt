@@ -676,11 +676,11 @@ object ServerEditor {
         return d
     }
 
-    /** What [problem] found, said: "Field: why", or "“Field” is empty". */
-    fun problemText(protocol: String, p: Triple<String, String, String>): String {
-        val label = ServerFields.str("sf.${p.first}.$protocol").takeIf { x: String -> !x.startsWith("sf.") } ?: ServerFields.str("sf.${p.first}")
-        return if (p.third == "edit.err.required") ServerFields.str(p.third).replace("{field}", label)
-        else ServerFields.str("edit.err.in").replace("{field}", label).replace("{why}", ServerFields.str(p.third))
+    /** What [problem] found, said in [words] (the screen passes Words.SHOWN): "Field: why", or "“Field” is empty". */
+    fun problemText(protocol: String, p: Triple<String, String, String>, words: Words = Words.EN): String {
+        val label = words.of("sf.${p.first}.$protocol").takeIf { x: String -> !x.startsWith("sf.") } ?: words.of("sf.${p.first}")
+        return if (p.third == "edit.err.required") words.of(p.third).replace("{field}", label)
+        else words.of("edit.err.in").replace("{field}", label).replace("{why}", words.of(p.third))
     }
 
     /**

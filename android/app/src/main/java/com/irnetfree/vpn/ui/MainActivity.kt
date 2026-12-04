@@ -2940,7 +2940,7 @@ private fun protoTags(s: ServerConfig): String {
                             val note = if (st != null) " — " + tf("warp.stoppedAfter", "made" to st.made, "wanted" to st.wanted) else ""
                             AppWork.snack(tf("warp.addedSnack", "names" to r.added.joinToString(t("sep.list")) { s: ServerConfig -> s.name }) + note)
                         } else {
-                            error = warpMessage(r.code, r.detail)
+                            error = Warp.messageFor(r.code, r.detail, Words.SHOWN)
                         }
                         result = r
                         running = false
@@ -2975,27 +2975,6 @@ private fun defaultWarpHop(store: Store, hops: List<Pair<String, String>>): Stri
 }
 
 /**
- * Warp.messageFor in the app's language: the same codes as the desktop's
- * warp.err.* (Warp.kt keeps the English its tests and the log read). A bad key
- * of several is named by its number; "At most N keys" is Warp.kt's own line.
- */
-private fun warpMessage(code: String, detail: String): String {
-    if (code == "badLicense") {
-        val m = Regex("^Key (\\d+) ").find(detail)
-        if (m != null) return tf("warp.keyN", "n" to m.groupValues[1]) + " " + t("warp.err.badLicense")
-        if (detail.startsWith("At most")) return detail
-    }
-    val key = "warp.err.$code"
-    return if (I18n.has(key)) tf(key, "msg" to detail) else tf("warp.err.failed", "msg" to detail)
-}
-
-/** Warp.warningText in the app's language; a code the dictionary does not know keeps Warp.kt's words. */
-private fun warpWarning(w: Warp.Warning): String {
-    val key = "warp.warn." + w.code
-    return if (I18n.has(key)) tf(key, "msg" to w.message) else Warp.warningText(w)
-}
-
-/**
  * Warp.licenseReadBack in the app's language: (ok, the line). A bad key keeps
  * Warp.kt's words (it names the key by its number); a good list is counted the
  * same way (one key on every account, several one each, the rest free).
@@ -3013,34 +2992,12 @@ private fun warpReadBack(keysText: String, count: Int): Pair<Boolean, String> {
     return Pair(true, tf("warp.rb", "n" to n, "parts" to parts.joinToString(t("sep.list"))))
 }
 
-/** Warp.accountLines in the app's language; premium_data / quota / usage stay Cloudflare's own names. */
-private fun warpAccountLines(info: Warp.AccountInfo): List<String> {
-    if (info.imported) return listOf(t("warp.acctImported"))
-    val out = ArrayList<String>()
-    val type = if (info.type in listOf("free", "limited", "unlimited", "team")) info.type else "unknown"
-    out.add(tf("warp.acctType", "type" to t("warp.type.$type")))
-    val tail = if (info.licenseTail.isNotEmpty()) " …${info.licenseTail}" else ""
-    when (info.license) {
-        "applied" -> {
-            out.add(tf("warp.keyApplied", "tail" to tail))
-            if (info.type == "free") out.add(t("warp.keyStillFree"))
-        }
-        "refused" -> out.add(tf("warp.keyRefused", "tail" to tail) + (if (info.licenseError.isNotEmpty()) " — ${info.licenseError}" else ""))
-        else -> out.add(t("warp.noKey"))
-    }
-    out.add(listOf("premium_data" to info.premiumData, "quota" to info.quota, "usage" to info.usage)
-        .joinToString(" · ") { p: Pair<String, Long?> -> p.first + " " + (p.second?.let { v: Long -> Warp.humanBytes(v) } ?: "—") })
-    val d = info.devices
-    if (d != null) out.add(tf("warp.devices", "n" to d))
-    return out
-}
-
 /** The WARP sheet's answer: a batch stopped part-way, one box per account, and what to do next. */
 @Composable private fun WarpDone(res: Warp.AddResult, kind: String, done: () -> Unit) {
     Text(t("warp.added"), color = PRIMARY, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
     val st = res.stopped
     if (st != null) {
-        Text(tf("warp.madeOf", "made" to st.made, "wanted" to st.wanted) + " — " + warpMessage(st.code, st.detail), color = AMBER, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+        Text(tf("warp.madeOf", "made" to st.made, "wanted" to st.wanted) + " — " + Warp.messageFor(st.code, st.detail, Words.SHOWN), color = AMBER, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
     }
     val byId = res.added.associateBy { s: ServerConfig -> s.id }
     for (acct in res.accounts) {
@@ -3066,12 +3023,12 @@ private fun warpAccountLines(info: Warp.AccountInfo): List<String> {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp).border(1.dp, STROKE, RoundedCornerShape(10.dp)).padding(10.dp)) {
         if (name.isNotEmpty()) Text(name, color = TXT, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         for (s in servers) Text("• ${s.name} — ${s.address}:${s.port}", color = TXT2, fontSize = 12.sp, fontFamily = MONO)
-        for (line in warpAccountLines(info)) Text(line, color = MUTED, fontSize = 11.sp)
+        for (line in Warp.accountLines(info, words = Words.SHOWN)) Text(line, color = MUTED, fontSize = 11.sp)
         if (!info.imported && info.checkedAt.isNotEmpty()) {
             Text(tf("warp.asOf", "when" to info.checkedAt.replace('T', ' ').take(16) + " UTC"), color = MUTED, fontSize = 10.sp)
         }
         if (chainName != null) Text("⛓ $chainName", color = PRIMARY, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
-        for (w in warnings) Text("⚠ " + warpWarning(w), color = AMBER, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        for (w in warnings) Text("⚠ " + Warp.warningText(w, Words.SHOWN), color = AMBER, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -3482,7 +3439,7 @@ private fun warpAccountLines(info: Warp.AccountInfo): List<String> {
                 val nf = if (proView) ServerEditor.fromDraft(server.protocol, draft, simpleFields()) else simpleFields()
                 val p = ServerEditor.problem(server.protocol, if (proView) HashMap<String, String>(draft) else ServerEditor.toDraft(server.protocol, nf), false, encOn.value)
                 if (p != null) {
-                    Toast.makeText(ctx, problemTextUi(server.protocol, p), Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, ServerEditor.problemText(server.protocol, p, Words.SHOWN), Toast.LENGTH_LONG).show()
                     if (proView) tab.value = p.second
                 } else {
                     // over the record as it is now: a refresh while the sheet was open keeps what it changed (ServerEditor.rebase)
@@ -3495,13 +3452,6 @@ private fun warpAccountLines(info: Warp.AccountInfo): List<String> {
 }
 
 /* ---------- the full server editor: the Pro view and a server made by hand (ServerFields) ---------- */
-
-/** ServerEditor.problemText in the app's language: the table's strings through t() (ServerEditor keeps the English). */
-private fun problemTextUi(protocol: String, p: Triple<String, String, String>): String {
-    val label = t("sf.${p.first}.$protocol").takeIf { x: String -> !x.startsWith("sf.") } ?: t("sf.${p.first}")
-    return if (p.third == "edit.err.required") t(p.third).replace("{field}", label)
-    else t("edit.err.in").replace("{field}", label).replace("{why}", t(p.third))
-}
 
 /** The editor's view, remembered while the app runs: the sheet opens in the one used last. */
 private object EditView { var pro: Boolean = false }
@@ -3725,7 +3675,7 @@ private fun proOption(fld: SfField, o: String): String {
             Button(onClick = {
                 val p = ServerEditor.problem(protocol, draft, true, encOn.value)
                 if (p != null) {
-                    Toast.makeText(ctx, problemTextUi(protocol, p), Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, ServerEditor.problemText(protocol, p, Words.SHOWN), Toast.LENGTH_LONG).show()
                     tab.value = p.second
                 } else {
                     try {

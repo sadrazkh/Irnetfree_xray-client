@@ -1093,4 +1093,35 @@ class WarpTest {
         assertEquals(1, Warp.accountLines(Warp.AccountInfo(kind = "wireguard", imported = true)).size)
         assertEquals("24.6 PB", Warp.humanBytes(27670000000000000L))
     }
+
+    @Test fun theSheetSaysTheAppsOwnWords_inEitherLanguage_C8() {
+        // plan 04 C8: the builders the screen calls are the ones pinned above;
+        // Words.SHOWN is the app's language, Words.EN (the default) English
+        val info = Warp.AccountInfo(kind = "wireguard", type = "limited", license = "refused", licenseTail = "K1l2",
+            licenseError = "Too many connected devices.", premiumData = 1024L, devices = 1L)
+        try {
+            I18n.setLang(I18n.EN)
+            assertEquals(Warp.messageFor("rejected", "Invalid locale"), Warp.messageFor("rejected", "Invalid locale", Words.SHOWN))
+            assertEquals(Warp.messageFor("badLicense", "Key 2 is not a key"), Warp.messageFor("badLicense", "Key 2 is not a key", Words.SHOWN))
+            assertEquals(Warp.accountLines(info), Warp.accountLines(info, words = Words.SHOWN))
+            assertEquals(Warp.warningText(Warp.Warning("licenseFailed", "x")), Warp.warningText(Warp.Warning("licenseFailed", "x"), Words.SHOWN))
+            I18n.setLang(I18n.FA)
+            assertEquals(I18n.fill(I18n.word(I18n.FA, "warp.err.rejected"), arrayOf("msg" to "Invalid locale"), true),
+                Warp.messageFor("rejected", "Invalid locale", Words.SHOWN))
+            // a code without words of its own: "could not be added", in Persian too
+            assertEquals(I18n.fill(I18n.word(I18n.FA, "warp.err.failed"), arrayOf("msg" to "d"), true), Warp.messageFor("nope", "d", Words.SHOWN))
+            val key2 = Warp.messageFor("badLicense", "Key 2 is not a key", Words.SHOWN)
+            assertTrue(key2, key2.startsWith(I18n.fill(I18n.word(I18n.FA, "warp.keyN"), arrayOf("n" to "2"), true)))
+            assertTrue(key2, key2.endsWith(I18n.word(I18n.FA, "warp.err.badLicense")))
+            assertEquals(I18n.word(I18n.FA, "warp.type.team"), Warp.typeLabel("team", Words.SHOWN))
+            val lines = Warp.accountLines(info, words = Words.SHOWN)
+            assertEquals(I18n.fill(I18n.word(I18n.FA, "warp.acctType"), arrayOf("type" to I18n.word(I18n.FA, "warp.type.limited")), true), lines[0])
+            assertTrue(lines[1], lines[1].endsWith(" — Too many connected devices."))
+            assertEquals("premium_data 1.0 KB · quota — · usage —", lines[2])
+            // English stays English whatever the app's language (the log, these tests)
+            assertEquals("Cloudflare refused the request: Invalid locale", Warp.messageFor("rejected", "Invalid locale"))
+        } finally {
+            I18n.setLang(I18n.FA)
+        }
+    }
 }
