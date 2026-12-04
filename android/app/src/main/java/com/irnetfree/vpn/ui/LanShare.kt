@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -47,7 +49,6 @@ import com.irnetfree.vpn.vpn.ConnState
 import com.irnetfree.vpn.vpn.LanAddresses
 import com.irnetfree.vpn.vpn.LanShareStore
 import com.irnetfree.vpn.vpn.VpnState
-import com.irnetfree.vpn.vpn.XrayVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -66,8 +67,10 @@ import kotlinx.coroutines.withContext
  * reconnect is a switch onto the same server (XrayVpnService.connect).
  *
  * Saved on its own (LanShareStore), never through the Settings screen's copy
- * of AppSettings. The fields save once the whole share is valid; until then
- * they say what is wrong and the last valid share stays in force.
+ * of AppSettings. A field is checked as it is typed and saved when editing
+ * ends (it loses focus, or the section leaves the screen) — once the whole
+ * share is valid; until then it says what is wrong and the last valid share
+ * stays in force (plan 05 A5: it was written on every keystroke).
  */
 @Composable
 fun LanShareSection(store: Store) {
@@ -85,9 +88,11 @@ fun LanShareSection(store: Store) {
     val applied by VpnState.lanShared.collectAsState()
 
     // Wi-Fi joined or left, the hotspot on or off: the addresses change with
-    // it. Asked every few seconds while this is on screen — a hotspot is not a
-    // Network the system's connectivity callbacks report.
-    LaunchedEffect(Unit) {
+    // it. Asked every few seconds while this is on screen and sharing is on —
+    // a hotspot is not a Network the system's connectivity callbacks report.
+    // Sharing off shows no address, so nothing is asked (plan 05 A5).
+    LaunchedEffect(lan.enabled) {
+        if (!lan.enabled) { addrs = emptyList(); return@LaunchedEffect }
         while (true) {
             // off screen (the app behind another): nothing asked until it is seen again (battery)
             if (!VpnState.uiVisible.value) VpnState.uiVisible.first { v: Boolean -> v }
@@ -97,16 +102,23 @@ fun LanShareSection(store: Store) {
     }
 
     fun save(n: LanShare) { lan = n; LanShareStore.save(ctx, n) }
+    fun typed(): LanShare = lan.copy(
+        socksPort = socksText.trim().toIntOrNull() ?: 0,
+        httpPort = httpText.trim().toIntOrNull() ?: 0,
+        user = userText, pass = passText
+    )
+    /** As typed: says what is wrong, writes nothing. */
+    fun checkFields() { draftProblem = typed().problem(store.settings, store.pool) }
+    /** Editing ended: saved when the whole share is valid and changed. */
     fun commitFields() {
-        val c = lan.copy(
-            socksPort = socksText.trim().toIntOrNull() ?: 0,
-            httpPort = httpText.trim().toIntOrNull() ?: 0,
-            user = userText, pass = passText
-        )
+        val c = typed()
         val p = c.problem(store.settings, store.pool)
         draftProblem = p
         if (p == null && c != lan) save(c)
     }
+    // left with a field still focused (another screen, the app closed): what was typed is kept, as DraftField does
+    DisposableEffect(Unit) { onDispose { if (lan.enabled) commitFields() } }
+    val endEdit = Modifier.onFocusChanged { f -> if (!f.isFocused) commitFields() }
     fun copyText(text: String) {
         clipboard.setText(AnnotatedString(text))
         // Android 13+ confirms a copy itself.
@@ -125,13 +137,13 @@ fun LanShareSection(store: Store) {
     Spacer(Modifier.height(8.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
-            socksText, { v: String -> socksText = v.filter { c -> c.isDigit() }.take(5); commitFields() },
-            Modifier.weight(1f), label = { Text(t("lan.socksPort")) }, singleLine = true,
+            socksText, { v: String -> socksText = v.filter { c -> c.isDigit() }.take(5); checkFields() },
+            Modifier.weight(1f).then(endEdit), label = { Text(t("lan.socksPort")) }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = lanTfColors()
         )
         OutlinedTextField(
-            httpText, { v: String -> httpText = v.filter { c -> c.isDigit() }.take(5); commitFields() },
-            Modifier.weight(1f), label = { Text(t("lan.httpPort")) }, singleLine = true,
+            httpText, { v: String -> httpText = v.filter { c -> c.isDigit() }.take(5); checkFields() },
+            Modifier.weight(1f).then(endEdit), label = { Text(t("lan.httpPort")) }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = lanTfColors()
         )
     }
@@ -140,15 +152,15 @@ fun LanShareSection(store: Store) {
     if (lan.auth) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-                userText, { v: String -> userText = v; commitFields() },
-                Modifier.weight(1f), label = { Text(t("lan.user")) }, singleLine = true, colors = lanTfColors()
+                userText, { v: String -> userText = v; checkFields() },
+                Modifier.weight(1f).then(endEdit), label = { Text(t("lan.user")) }, singleLine = true, colors = lanTfColors()
             )
             IconButton(onClick = { copyText(userText) }) { Icon(Icons.Filled.ContentCopy, t("lan.copyUser"), tint = PRIMARY) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-                passText, { v: String -> passText = v; commitFields() },
-                Modifier.weight(1f), label = { Text(t("f.password")) }, singleLine = true, colors = lanTfColors()
+                passText, { v: String -> passText = v; checkFields() },
+                Modifier.weight(1f).then(endEdit), label = { Text(t("f.password")) }, singleLine = true, colors = lanTfColors()
             )
             IconButton(onClick = { copyText(passText) }) { Icon(Icons.Filled.ContentCopy, t("lan.copyPass"), tint = PRIMARY) }
         }
@@ -178,10 +190,9 @@ fun LanShareSection(store: Store) {
         connected && applied != null && same -> Text(t("lan.sharing"), color = PRIMARY, fontSize = 12.sp)
         connected && !same -> Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t("lan.nextConnect"), color = AMBER, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = {
-                try { XrayVpnService.connect(ctx, store) }
-                catch (e: Exception) { VpnState.set(ConnState.ERROR, error = e.message ?: "connect failed") }
-            }) { Text(t("apply.reconnect"), color = PRIMARY) }
+            // the app's one Reconnect (AppWork.reconnect, plan 05 A11): it starts
+            // "try the next config" over and says connecting, as every other does
+            TextButton(onClick = { uiReconnect(ctx, store) }) { Text(t("apply.reconnect"), color = PRIMARY) }
         }
         else -> Text(t("lan.opensOnConnect"), color = MUTED, fontSize = 12.sp)
     }

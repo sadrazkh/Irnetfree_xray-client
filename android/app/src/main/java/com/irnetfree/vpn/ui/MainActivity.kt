@@ -1133,6 +1133,12 @@ private fun doConnect(ctx: Context, store: Store, viaNext: Boolean = false) {
 }
 
 /**
+ * AppWork.reconnect for the screens in other files of this package (LanShare):
+ * one path for a Reconnect, so none skips doConnect's bookkeeping (plan 05 A11).
+ */
+internal fun uiReconnect(ctx: Context, store: Store) = AppWork.reconnect(ctx, store)
+
+/**
  * Measure the servers and hand back the winner (null = nothing answered), in
  * two stages because the two measurements cost wildly different amounts.
  *
