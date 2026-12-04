@@ -17,11 +17,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -126,7 +123,7 @@ fun LanShareSection(store: Store) {
 
     HorizontalDivider(Modifier.padding(vertical = 10.dp), color = STROKE)
     Text(t("lan.title"), color = TXT, fontWeight = FontWeight.Bold)
-    LanSwitchRow(t("lan.switch"), lan.enabled) { v: Boolean -> save(lan.copy(enabled = v)) }
+    SwitchRow(t("lan.switch"), lan.enabled) { v: Boolean -> save(lan.copy(enabled = v)) }
     Text(
         t("lan.intro"),
         color = MUTED, fontSize = 11.sp
@@ -138,28 +135,28 @@ fun LanShareSection(store: Store) {
         OutlinedTextField(
             socksText, { v: String -> socksText = v.filter { c -> c.isDigit() }.take(5); checkFields() },
             Modifier.weight(1f).then(endEdit), label = { Text(t("lan.socksPort")) }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = lanTfColors()
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = tfColors()
         )
         OutlinedTextField(
             httpText, { v: String -> httpText = v.filter { c -> c.isDigit() }.take(5); checkFields() },
             Modifier.weight(1f).then(endEdit), label = { Text(t("lan.httpPort")) }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = lanTfColors()
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = tfColors()
         )
     }
 
-    LanSwitchRow(t("lan.auth"), lan.auth) { v: Boolean -> save(lan.copy(auth = v)) }
+    SwitchRow(t("lan.auth"), lan.auth) { v: Boolean -> save(lan.copy(auth = v)) }
     if (lan.auth) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 userText, { v: String -> userText = v; checkFields() },
-                Modifier.weight(1f).then(endEdit), label = { Text(t("lan.user")) }, singleLine = true, colors = lanTfColors()
+                Modifier.weight(1f).then(endEdit), label = { Text(t("lan.user")) }, singleLine = true, colors = tfColors()
             )
             IconButton(onClick = { copyText(userText) }) { Icon(Icons.Filled.ContentCopy, t("lan.copyUser"), tint = PRIMARY) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 passText, { v: String -> passText = v; checkFields() },
-                Modifier.weight(1f).then(endEdit), label = { Text(t("f.password")) }, singleLine = true, colors = lanTfColors()
+                Modifier.weight(1f).then(endEdit), label = { Text(t("f.password")) }, singleLine = true, colors = tfColors()
             )
             IconButton(onClick = { copyText(passText) }) { Icon(Icons.Filled.ContentCopy, t("lan.copyPass"), tint = PRIMARY) }
         }
@@ -215,14 +212,3 @@ fun LanShareSection(store: Store) {
         IconButton(onClick = { onCopy(text) }) { Icon(Icons.Filled.ContentCopy, t("card.copy"), tint = PRIMARY) }
     }
 }
-
-@Composable private fun LanSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = TXT, modifier = Modifier.weight(1f))
-        Switch(checked, onChange)
-    }
-}
-
-@Composable private fun lanTfColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = PRIMARY, unfocusedBorderColor = STROKE, focusedTextColor = TXT, unfocusedTextColor = TXT, cursorColor = PRIMARY
-)
