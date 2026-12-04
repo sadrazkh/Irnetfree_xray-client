@@ -15,9 +15,9 @@ import org.junit.Test
  * Store off a device (plan 04 task C6): a map stands in for the preferences
  * file (Prefs), so what Store writes, reads back, repairs and plans is pinned.
  * Each case says what the code does TODAY. Some of it a later task changes on
- * purpose — deleting a server shortens the chains that name it (C5, KI-062),
- * every server goes into a pool's serversById (C2, KI-060) — and that task
- * changes the case here with it.
+ * purpose — deleting a server shortens the chains that name it (C5, KI-062) —
+ * and that task changes the case here with it. (C2, KI-060, kept every
+ * server in a pool's serversById: it changed what is read from it.)
  */
 class StoreTest {
     /** The preferences file as Store uses it, in a map: puts land together on apply(), a null string removes its key. */
@@ -339,7 +339,9 @@ class StoreTest {
         val p = store.buildPlan() as ConnectionPlan.Pool
         assertEquals(listOf("p3"), p.entries.map { e: PoolEntry -> e.id })
         assertEquals("b", p.primary)
-        // TODAY every server and group record is in serversById, used or not (C2 / KI-060)
+        // every server and group record is in serversById, used or not: the builder looks targets up
+        // there. What a connect resolves and watches is only what the plan dials (C2, KI-060:
+        // ConfigBuilder.dialledRecords, ConfigBuilderTest, GroupEvictTest)
         assertEquals(listOf("a", "b", "grp-1"), p.serversById.keys.toList())
     }
 

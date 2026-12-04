@@ -676,12 +676,33 @@ object ConfigBuilder {
     }
 
     /**
+     * The records [plan] dials: EngineChoice.planRecords — a single server, a
+     * chain's hops, every target of a pool, every target and base of an
+     * advanced plan (a literal "proxy" as the first server) — and a pool's
+     * primary, which the registry dials first, when no entry names it. A group
+     * is its record ([Groups.serversOf] opens it).
+     *
+     * Not every server the plan carries: a pool's or a profile's serversById
+     * holds every server and group of the store, and walking that resolved
+     * every named WireGuard endpoint the user has, at each connect, through
+     * the local resolver before the tunnel was up (plan 04 C2, KI-060). Every
+     * outbound the registry can write comes from one of these records, so no
+     * endpoint the config dials is left out (ConfigBuilderTest compares the
+     * configs built with the old and the new answers).
+     */
+    internal fun dialledRecords(plan: ConnectionPlan): List<ServerConfig> {
+        val out = EngineChoice.planRecords(plan)
+        if (plan !is ConnectionPlan.Pool || plan.primary.isEmpty() || plan.entries.any { e: PoolEntry -> e.target == plan.primary }) return out
+        return out + EngineChoice.planRecords(plan.copy(entries = listOf(PoolEntry("", "", plan.primary, 0, 0, true))))
+    }
+
+    /**
      * The WireGuard peer endpoints in a plan that are names rather than
      * addresses. They have to be resolved before the config is written: a core
      * that has to resolve the endpoint itself and fails takes the whole process
      * down with it (`close of closed channel` in proxy/wireguard — the desktop's
      * v1.7.3). The VpnService resolves them through TrustedDns and hands the map
-     * to build() as `wgEndpointIps`.
+     * to build() as `wgEndpointIps`. Only those of what the plan dials ([dialledRecords]).
      */
     fun wgEndpointHosts(plan: ConnectionPlan): List<String> {
         val out = ArrayList<String>()
@@ -700,19 +721,16 @@ object ConfigBuilder {
                 if (s.isJson) s.extraOutbounds.forEach { h: JSONObject -> visitOut(h) }
             }
         }
-        when (plan) {
-            is ConnectionPlan.Single -> visit(plan.server)
-            is ConnectionPlan.Chain -> plan.members.forEach { visit(it) }
-            is ConnectionPlan.Pool -> { plan.serversById.values.forEach { visit(it) }; plan.chainsById.values.forEach { l -> l.forEach { visit(it) } } }
-            is ConnectionPlan.Advanced -> { plan.serversById.values.forEach { visit(it) }; plan.chainsById.values.forEach { l -> l.forEach { visit(it) } } }
-        }
+        for (rec in dialledRecords(plan)) visit(rec)
         return out
     }
 
     /**
      * Every resolver the WireGuard servers in a plan bring with them, whether or
      * not this config ends up using them — what the connect path names when
-     * managed DNS is off and these are silently absent.
+     * managed DNS is off and these are silently absent. (It resolves nothing,
+     * so it still reads every record the plan carries: plan 04 C2 is about the
+     * names resolved before the tunnel is up, [wgEndpointHosts].)
      */
     fun wgResolverAddresses(plan: ConnectionPlan): List<String> {
         val out = ArrayList<String>()

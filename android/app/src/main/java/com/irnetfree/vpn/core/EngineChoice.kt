@@ -44,8 +44,13 @@ object EngineChoice {
     /** Every server a plan can dial, duplicates allowed (engineChoice.planServers); a group stands for its members. */
     fun planServers(plan: ConnectionPlan?): List<ServerConfig> = planRecords(plan).flatMap { s: ServerConfig -> Groups.serversOf(s) }
 
-    /** Every record a plan names — a group as its record — duplicates allowed. */
-    private fun planRecords(plan: ConnectionPlan?): List<ServerConfig> = when (plan) {
+    /**
+     * Every record a plan names — a group as its record — duplicates allowed:
+     * a single server, a chain's hops, every target of a pool and every target
+     * and base of an advanced plan (ConfigBuilder.dialledRecords adds a pool's
+     * primary when no entry names it).
+     */
+    fun planRecords(plan: ConnectionPlan?): List<ServerConfig> = when (plan) {
         null -> emptyList()
         is ConnectionPlan.Single -> listOf(plan.server)
         is ConnectionPlan.Chain -> plan.members
