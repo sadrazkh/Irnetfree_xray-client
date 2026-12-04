@@ -506,7 +506,7 @@ private fun HomeScreen(store: Store) {
                 val real = realDelayThrough(app, srv, Fastest.UDP_TIMEOUT_MS)
                 AppWork.putReal(srv.id, real)
                 pinging = false
-                if (real < 0) AppWork.snack("${srv.name}: no answer through it")
+                if (real < 0) AppWork.snack(tf("home.noAnswerThrough", "name" to srv.name))   // plan 05 A12
                 return@launch
             }
             val ms = withContext(Dispatchers.IO) { Diagnostics.tcpPing(srv.address, srv.port) }
