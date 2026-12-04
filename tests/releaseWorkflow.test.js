@@ -401,7 +401,9 @@ test("the APK's certificate is pinned to IRNetFree's release key", () => {
   const { text, run } = androidStep("Verify the APK's certificate (release key)");
   assert.match(text, /if: steps\.keystore\.outputs\.path != ''/, 'only where the real key was used (a fork without it still builds)');
   assert.match(text, /EXPECTED_CERT_SHA256: aabda682057fde3ea565c0d972ea103eed0d6c9ee20232bee98f0b6fc8ce3fc6/);
-  assert.match(run, /apksigner" verify --print-certs "\$GITHUB_WORKSPACE\/\$\{\{ steps\.apk\.outputs\.file \}\}"/);
+  // every APK of the split, each read on its own (plan 07 B16b)
+  assert.match(text, /APKS: \$\{\{ steps\.apk\.outputs\.apks \}\}/);
+  assert.match(run, /for pair in \$APKS; do\n\s+apk="\$\{pair#\*:\}"\n\s+out="\$\("\$apksigner" verify --print-certs "\$GITHUB_WORKSPACE\/\$apk" 2>&1\)"/);
   // The runner's apksigner (build-tools 36) says "V2 Signer: certificate SHA-256 digest: …";
   // older ones "Signer #1 certificate …" or "Signer (minSdkVersion=…) certificate …". Every
   // signer is read, a source stamp's certificate set aside, and all must be the one key.
@@ -527,14 +529,20 @@ test('the versionCode check refuses an APK of another version, a name it cannot 
 });
 
 test("both workflows read the built APK's versionCode, the release before it uploads or publishes", () => {
-  const { run } = androidStep("Verify the APK's versionCode");
+  const { text, run } = androidStep("Verify the APK's versionCode");
   assert.match(run, /if \[ "\$\{GITHUB_REF_TYPE:-\}" = "tag" \]; then want="\$\{GITHUB_REF_NAME#v\}"; fi/, "a tag's APK must be the tag's version");
-  assert.ok(run.includes('bash scripts/check-version-code.sh "$GITHUB_WORKSPACE/${{ steps.apk.outputs.file }}" "$want"'), 'the APK that is published is the one read');
+  // every APK that is published is the one read: the universal one and each ABI's (plan 07 B16b)
+  assert.match(text, /APKS: \$\{\{ steps\.apk\.outputs\.apks \}\}/);
+  assert.ok(run.includes('for pair in $APKS; do\n  bash scripts/check-version-code.sh "$GITHUB_WORKSPACE/${pair#*:}" "$want"\ndone'), 'each APK that is published is read');
   assertBeforeUploadAndPublish("- name: Verify the APK's versionCode");
   // the test workflow is the only place Gradle runs before a tag: the release variant, against package.json
-  const tests = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8');
-  assert.ok(tests.includes('bash scripts/check-version-code.sh "$(ls app/build/outputs/apk/release/*.apk | head -n1)" "$(node -p "require(\'../package.json\').version")"'),
-    'test.yml checks the release APK it built against package.json\'s version');
+  const tests = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(tests.includes([
+    '          want="$(node -p "require(\'../package.json\').version")"',
+    '          for split in universal arm64-v8a armeabi-v7a x86_64; do',
+    '            bash scripts/check-version-code.sh "app/build/outputs/apk/release/app-$split-release.apk" "$want"',
+    '          done'
+  ].join('\n')), 'test.yml checks every release APK it built against package.json\'s version');
 });
 
 /*
@@ -768,7 +776,7 @@ const FULL_APK = [
 ];
 const AAR = ['AndroidManifest.xml', 'classes.jar', 'jni/arm64-v8a/libgojni.so', 'jni/armeabi-v7a/libgojni.so', 'jni/x86/libgojni.so', 'jni/x86_64/libgojni.so'];
 
-function checkApk(bash, t, { apk, aar, mode }) {
+function checkApk(bash, t, { apk, aar, mode, split }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-apk-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const unix = p => p.replace(/\\/g, '/');
@@ -782,7 +790,9 @@ function checkApk(bash, t, { apk, aar, mode }) {
   fs.writeFileSync(script, fs.readFileSync(CHECK_APK, 'utf8').replace(/\r\n/g, '\n'));
   const env = Object.assign({}, process.env, { UNZIP: unix(unzip) });
   delete env.GITHUB_STEP_SUMMARY;
-  const r = spawnSync(bash, ['--noprofile', '--norc', unix(script), unix(apkFile), unix(aarFile), mode || ''], { encoding: 'utf8', env });
+  const args = [unix(script), unix(apkFile), unix(aarFile), mode || ''];
+  if (split) args.push(split);
+  const r = spawnSync(bash, ['--noprofile', '--norc', ...args], { encoding: 'utf8', env });
   return { status: r.status, text: String(r.stdout) + String(r.stderr) };
 }
 
@@ -805,8 +815,119 @@ test('a tag refuses an APK that lacks its tunnel, a core or the geo files', (t) 
   assert.match(noCore.text, /libv2ray\.aar was not fetched/);
 });
 
-test('the release reads the APK it built before anything leaves the job', () => {
-  const { text } = androidStep('Verify the APK carries its tunnel');
-  assert.ok(text.includes('bash scripts/check-apk-contents.sh "$GITHUB_WORKSPACE/$APK" app/libs/libv2ray.aar "${GITHUB_REF_TYPE:-}"'));
+/*
+ * One APK per ABI and the universal one (OQ-25, answered 2026-12-04; plan 07 B16b).
+ * Each split APK carries its own ABI's pieces and no other ABI's code; the
+ * universal one all three, as the one APK did.
+ */
+const ONLY = (abi) => FULL_APK.filter((f) => !f.startsWith('lib/') || f.startsWith(`lib/${abi}/`));
+
+test('each ABI\'s APK carries its own pieces and no other ABI\'s code', (t) => {
+  const bash = findBash();
+  if (!bash) return t.skip('no bash here');
+  const arm64 = checkApk(bash, t, { apk: ONLY('arm64-v8a'), aar: AAR, mode: 'tag', split: 'arm64-v8a' });
+  assert.equal(arm64.status, 0, arm64.text);
+  assert.match(arm64.text, /The arm64-v8a APK carries all 6 native pieces, and native code for arm64-v8a only/, 'geo ×2, hev, sing-box, PattN, the core');
+  for (const abi of ['armeabi-v7a', 'x86_64']) {
+    const r = checkApk(bash, t, { apk: ONLY(abi), aar: AAR, mode: 'tag', split: abi });
+    assert.equal(r.status, 0, r.text);
+    assert.match(r.text, new RegExp(`The ${abi} APK carries all 4 native pieces`), 'no sing-box or PattN asked of a phone that cannot run them');
+  }
+  // the arm64 APK still needs the arm64-only cores
+  const noSingbox = checkApk(bash, t, { apk: ONLY('arm64-v8a').filter((f) => f !== 'lib/arm64-v8a/libsingbox.so'), aar: AAR, mode: 'tag', split: 'arm64-v8a' });
+  assert.notEqual(noSingbox.status, 0);
+  assert.match(noSingbox.text, /::error::the APK lacks 1 native piece\(s\): lib\/arm64-v8a\/libsingbox\.so/);
+  // a split that carries another ABI's code is refused on a tag, a warning off one
+  const fat = checkApk(bash, t, { apk: [...ONLY('armeabi-v7a'), 'lib/arm64-v8a/libsingbox.so'], aar: AAR, mode: 'tag', split: 'armeabi-v7a' });
+  assert.notEqual(fat.status, 0);
+  assert.match(fat.text, /no lib\/arm64-v8a\/ \(the armeabi-v7a APK is not built for arm64-v8a\)/);
+  const fatOff = checkApk(bash, t, { apk: [...ONLY('armeabi-v7a'), 'lib/arm64-v8a/libsingbox.so'], aar: AAR, split: 'armeabi-v7a' });
+  assert.equal(fatOff.status, 0);
+  assert.match(fatOff.text, /::warning::/);
+  // the universal APK: all three, and the aar's x86 kept out (build.gradle.kts packaging excludes)
+  const x86 = checkApk(bash, t, { apk: [...FULL_APK, 'lib/x86/libgojni.so'], aar: AAR, mode: 'tag' });
+  assert.notEqual(x86.status, 0);
+  assert.match(x86.text, /no lib\/x86\/ \(the universal APK is not built for x86\)/);
+  const named = checkApk(bash, t, { apk: FULL_APK, aar: AAR, mode: 'tag', split: 'universal' });
+  assert.equal(named.status, 0, named.text);
+  const odd = checkApk(bash, t, { apk: FULL_APK, aar: AAR, mode: 'tag', split: 'x86' });
+  assert.notEqual(odd.status, 0);
+  assert.match(odd.text, /::error::no APK is built for the ABI "x86"/);
+});
+
+test('the release collects every APK of the split, the universal one under the name installed apps look for', (t) => {
+  const bash = findBash();
+  if (!bash) return t.skip('no bash here');
+  const { text, run } = androidStep('Collect APK');
+  assert.doesNotMatch(run, /\$\{\{/, 'the step runs as it is written');
+  const go = (files, env) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-apks-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    for (const f of files) {
+      fs.mkdirSync(path.join(dir, path.dirname(f)), { recursive: true });
+      fs.writeFileSync(path.join(dir, f), f);
+    }
+    const out = path.join(dir, 'github-output');
+    const summary = path.join(dir, 'summary');
+    fs.writeFileSync(out, '');
+    fs.writeFileSync(path.join(dir, 'step.sh'), run);
+    const r = spawnSync(bash, ['--noprofile', '--norc', '-e', 'step.sh'], {
+      cwd: dir, encoding: 'utf8',
+      env: Object.assign({}, process.env, { GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, KEYSTORE_PATH: '/k', GITHUB_REF_NAME: 'v1.48.0', GITHUB_REF_TYPE: 'tag' }, env)
+    });
+    return { status: r.status, text: r.stdout + r.stderr, output: fs.readFileSync(out, 'utf8'), files: fs.readdirSync(dir).filter((f) => f.endsWith('.apk')) };
+  };
+  const SPLITS = ['universal', 'arm64-v8a', 'armeabi-v7a', 'x86_64'];
+  const release = SPLITS.map((s) => `app/build/outputs/apk/release/app-${s}-release.apk`);
+  const r = go(release, {});
+  assert.equal(r.status, 0, r.text);
+  assert.match(r.output, /^apks=universal:android\/IRNetFree-1\.48\.0\.apk arm64-v8a:android\/IRNetFree-arm64-v8a-1\.48\.0\.apk armeabi-v7a:android\/IRNetFree-armeabi-v7a-1\.48\.0\.apk x86_64:android\/IRNetFree-x86_64-1\.48\.0\.apk$/m);
+  assert.match(r.output, /^variant=release$/m);
+  // each file is the one Gradle built for its split
+  for (const s of SPLITS) {
+    const name = s === 'universal' ? 'IRNetFree-1.48.0.apk' : `IRNetFree-${s}-1.48.0.apk`;
+    assert.ok(r.files.includes(name), name);
+  }
+  // GitHub lists a release's files by name, case aside, and an app installed before the
+  // split takes the first .apk (core/UpdateCheck.kt until v1.48.0): the universal one
+  // (as v1.48.0-beta.6 was listed: ...-x86_64.AppImage, ....apk, IRNetFree-Portable-..., irnetfree_..._all.ipk)
+  const byName = (a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1);
+  const listed = [...r.files, 'IRNetFree-1.48.0-x86_64.AppImage', 'IRNetFree-Portable-1.48.0.exe', 'irnetfree_1.48.0_all.ipk'].sort(byName);
+  assert.equal(listed.find((n) => n.endsWith('.apk')), 'IRNetFree-1.48.0.apk');
+  // a split missing is no release: every APK, or none
+  const short = go(release.filter((f) => !f.includes('armeabi-v7a')), {});
+  assert.notEqual(short.status, 0);
+  assert.match(short.text, /::error::the build produced no armeabi-v7a APK \(release\)/);
+  // off a tag the files are named ci, as the one APK was
+  const ci = go(release, { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main' });
+  assert.equal(ci.status, 0, ci.text);
+  assert.ok(ci.files.includes('IRNetFree-ci.apk') && ci.files.includes('IRNetFree-arm64-v8a-ci.apk'));
+  // with the release key configured, a tag never ships the debug build, split or not
+  const debug = go(SPLITS.map((s) => `app/build/outputs/apk/debug/app-${s}-debug.apk`), {});
+  assert.notEqual(debug.status, 0);
+  assert.match(debug.text, /refusing to publish the debug build/);
+  assert.match(text, /KEYSTORE_PATH: \$\{\{ steps\.keystore\.outputs\.path \}\}/);
+});
+
+test('the release reads every APK it built before anything leaves the job', () => {
+  const { text, run } = androidStep('Verify the APK carries its tunnel');
+  assert.match(text, /APKS: \$\{\{ steps\.apk\.outputs\.apks \}\}/);
+  assert.ok(run.includes('bash scripts/check-apk-contents.sh "$GITHUB_WORKSPACE/${pair#*:}" app/libs/libv2ray.aar "${GITHUB_REF_TYPE:-}" "${pair%%:*}" || rc=1'));
+  assert.match(run, /^exit \$rc$/m, 'every APK is read, then the step fails if one failed');
   assertBeforeUploadAndPublish('- name: Verify the APK carries its tunnel');
+  // and what is uploaded and published is every APK collected
+  assert.match(releaseJob('android'), /path: \|\n\s+android\/IRNetFree-\*\.apk\n/);
+  assert.ok(releaseJob('publish').includes('release/IRNetFree-*.apk'));
+});
+
+test('test.yml builds the split and reads each APK\'s ABIs before any tag', () => {
+  const tests = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(tests, /- name: Each APK carries its own ABI's code, the universal one all three\n/);
+  assert.ok(tests.includes('test "$(ls app/build/outputs/apk/release/*.apk | wc -l)" -eq 4'));
+  assert.ok(tests.includes('[ "$got" = "$want" ] || { echo "::error::$apk carries native code for \'$got\', not \'$want\'"; exit 1; }'));
+  const gradle = GRADLE.replace(/\r\n/g, '\n');
+  assert.match(gradle, /splits \{\n\s+abi \{\n\s+isEnable = true\n\s+reset\(\)\n\s+include\("arm64-v8a", "armeabi-v7a", "x86_64"\)\n\s+isUniversalApk = true\n/);
+  assert.doesNotMatch(gradle, /abiFilters \+=/, 'AGP refuses ndk.abiFilters beside an ABI split');
+  assert.match(gradle, /excludes \+= listOf\("\*\*\/x86\/\*\*", "\*\*\/armeabi\/\*\*"/, 'the universal APK keeps the dependencies\' other ABIs out');
+  assert.doesNotMatch(gradle, /versionCodeOverride|abiCodes/, 'D-031: one versionCode for every APK');
 });

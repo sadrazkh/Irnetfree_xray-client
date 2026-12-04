@@ -1720,7 +1720,7 @@ private object AppWork {
             val release = JSONObject(c.inputStream.bufferedReader().use { r -> r.readText() })
             val tag = release.optString("tag_name")
             if (tag.isEmpty()) throw IllegalStateException("the latest release names no version")
-            return Pair(tag, UpdateCheck.downloadUrl(release))
+            return Pair(tag, UpdateCheck.downloadUrl(release, Build.SUPPORTED_ABIS.toList()))
         } finally {
             c.disconnect()
         }

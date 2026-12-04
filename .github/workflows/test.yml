@@ -741,8 +741,29 @@ jobs:
         # can show: Android refuses an APK whose code is lower than the installed one,
         # and v1.47.1 and v1.47.2 shipped with the release workflow's run number (11, 12)
         # to phones that held up to 155. The APK must say package.json's version and
-        # carry the code made of it (1.47.3 -> 1047003).
-        run: bash scripts/check-version-code.sh "$(ls app/build/outputs/apk/release/*.apk | head -n1)" "$(node -p "require('../package.json').version")"
+        # carry the code made of it (1.47.3 -> 1047003). Every APK of the split
+        # (build.gradle.kts; plan 07 B16b): the universal one and each ABI's.
+        run: |
+          want="$(node -p "require('../package.json').version")"
+          for split in universal arm64-v8a armeabi-v7a x86_64; do
+            bash scripts/check-version-code.sh "app/build/outputs/apk/release/app-$split-release.apk" "$want"
+          done
+      - name: Each APK carries its own ABI's code, the universal one all three
+        # What the split is for: an armeabi-v7a phone no longer downloads the
+        # arm64-only sing-box and PattN. The universal APK takes every ABI its
+        # dependencies hold unless build.gradle.kts excludes them (libv2ray.aar
+        # has x86). release.yml reads the same with scripts/check-apk-contents.sh,
+        # whose tunnel pieces (hev) are built there and not here.
+        run: |
+          ls -l app/build/outputs/apk/release/
+          test "$(ls app/build/outputs/apk/release/*.apk | wc -l)" -eq 4
+          for split in universal arm64-v8a armeabi-v7a x86_64; do
+            apk="app/build/outputs/apk/release/app-$split-release.apk"
+            want="$split"; [ "$split" = universal ] && want="arm64-v8a armeabi-v7a x86_64"
+            got="$(unzip -Z1 "$apk" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+            echo "$apk: lib/ holds $got"
+            [ "$got" = "$want" ] || { echo "::error::$apk carries native code for '$got', not '$want'"; exit 1; }
+          done
       - name: What the APK weighs, and whether its baseline profile can be installed
         # Notices, never a failure (plan 07 B16): each APK's size, its code and
         # its native libraries, so what a change adds or removes shows in the

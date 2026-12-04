@@ -1475,7 +1475,7 @@ git push origin v0.9.0
 خروجی‌های ریلیز:
 - ویندوز: `IRNetFree-Setup-<v>.exe` و `IRNetFree-Portable-<v>.exe`
 - لینوکس: `IRNetFree-<v>-x86_64.AppImage` و `.deb`
-- **اندروید: `IRNetFree-<v>.apk`**
+- **اندروید: `IRNetFree-<v>.apk` (همگانی) و برای هر ABI یکی: `IRNetFree-arm64-v8a-<v>.apk`، `IRNetFree-armeabi-v7a-<v>.apk`، `IRNetFree-x86_64-<v>.apk`**
 - (مک روی یک ranner جدا اگر فعال باشد)
 
 **امضای اندروید (اختیاری ولی توصیه‌شده):** برای APKِ امضاشده‌ی release، این رازها را در گیت‌هاب (`Settings → Secrets and variables → Actions`) بگذارید:

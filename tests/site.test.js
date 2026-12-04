@@ -108,12 +108,31 @@ test('every download button finds its file among a release\'s asset names', () =
     'win-setup': 'IRNetFree-Setup-1.47.4.exe', 'win-portable': 'IRNetFree-Portable-1.47.4.exe',
     'mac-arm64': 'IRNetFree-1.47.4-arm64.dmg', 'mac-x64': 'IRNetFree-1.47.4-x64.dmg',
     'mac-arm64-zip': 'IRNetFree-1.47.4-arm64-mac.zip', 'mac-x64-zip': 'IRNetFree-1.47.4-mac.zip',
-    deb: 'IRNetFree-1.47.4-amd64.deb', appimage: 'IRNetFree-1.47.4-x86_64.AppImage', apk: 'IRNetFree-1.47.4.apk',
+    deb: 'IRNetFree-1.47.4-amd64.deb', appimage: 'IRNetFree-1.47.4-x86_64.AppImage',
+    // a release before the split: its one APK fills the button and the universal link
+    apk: 'IRNetFree-1.47.4.apk', 'apk-universal': 'IRNetFree-1.47.4.apk',
     ipk: 'irnetfree_1.47.4_all.ipk',
   };
   for (const [slot, name] of Object.entries(want)) assert.equal(slots[slot] && slots[slot].name, name, slot);
   for (const slot of new Set(attrs(read('index.html'), 'data-asset'))) assert.ok(want[slot], `button ${slot} has no file pattern`);
   for (const slot of Object.values(page.HERO_SLOT)) assert.ok(want[slot], `the hero's ${slot} has no file pattern`);
+});
+
+test('from the ABI split on, the Android button offers the arm64-v8a APK and the link under it the universal one', () => {
+  // the APKs of a release from v1.48.0 (release.yml "Collect APK"; OQ-25), in GitHub's order
+  const names = ['IRNetFree-1.48.0-x86_64.AppImage', 'IRNetFree-1.48.0.apk', 'IRNetFree-arm64-v8a-1.48.0.apk',
+    'IRNetFree-armeabi-v7a-1.48.0.apk', 'IRNetFree-Portable-1.48.0.exe', 'IRNetFree-x86_64-1.48.0.apk'];
+  const slots = page.slotsOf(names.map((name, i) => ({ name, size: i + 1, url: 'https://e/' + name })));
+  assert.equal(slots.apk.name, 'IRNetFree-arm64-v8a-1.48.0.apk');
+  assert.equal(slots['apk-universal'].name, 'IRNetFree-1.48.0.apk');
+  assert.equal(page.HERO_SLOT.android, 'apk', 'an Android phone\'s hero button is the arm64-v8a APK too');
+  // the other ABIs' APKs fill no button: never offered as the universal one
+  assert.ok(!Object.values(slots).some((a) => /armeabi-v7a|x86_64-1/.test(a.name)));
+  for (const p of ['index.html', 'en/index.html']) {
+    const html = read(p);
+    assert.match(html, /data-asset="apk"[^>]*>[\s\S]*?<code data-name>IRNetFree-arm64-v8a-x\.y\.z\.apk<\/code>/, p);
+    assert.match(html, /<a data-asset="apk-universal" href="https:\/\/github\.com\/sadrazkh\/Irnetfree_xray-client\/releases\/latest">/, p);
+  }
 });
 
 test('electron-builder\'s and the router\'s artifact names still match the button patterns', () => {

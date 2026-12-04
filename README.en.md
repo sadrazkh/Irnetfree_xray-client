@@ -71,7 +71,8 @@ Get the latest version from the **[releases page](https://github.com/sadrazkh/Ir
 | 🍏 **macOS, Intel** | `IRNetFree-x.y.z-x64.dmg` | Same guide |
 | 🐧 **Linux** | `IRNetFree-x.y.z-amd64.deb` | Debian and Ubuntu |
 | | `IRNetFree-x.y.z-x86_64.AppImage` | Most distributions |
-| 🤖 **Android** | `IRNetFree-x.y.z.apk` | Android 8 or newer |
+| 🤖 **Android** | `IRNetFree-arm64-v8a-x.y.z.apk` | Android 8 or newer, most phones |
+| | `IRNetFree-x.y.z.apk` | Universal, for any phone (`armeabi-v7a` and `x86_64` have their own file too) |
 | 📡 **OpenWrt router** | `irnetfree_x.y.z_all.ipk` | [Router guide](docs/openwrt.md) |
 
 <details>

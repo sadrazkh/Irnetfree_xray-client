@@ -52,7 +52,22 @@ android {
         targetSdk = 34
         versionCode = versionCodeOf(appVersionName)
         versionName = appVersionName
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        // The ABIs are named once, in splits below: AGP refuses ndk.abiFilters beside an ABI split.
+    }
+
+    // One APK per ABI, and the universal one (OQ-25, answered 2026-12-04; plan 07 B16b).
+    // sing-box and Xray-PattN (about 98 MB) exist for arm64 only, yet every phone
+    // downloaded them. The release publishes app-<abi>-release.apk as
+    // IRNetFree-<abi>-<ver>.apk and app-universal-release.apk as IRNetFree-<ver>.apk,
+    // the name the apps already installed look for (core/UpdateCheck.kt). Every APK
+    // carries the same versionCode, made of the version (D-031): no per-ABI offsets.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
     }
 
     if (hasReleaseSigning) {
@@ -110,7 +125,13 @@ android {
         // The sing-box CLI ships as libsingbox.so in jniLibs; it must be extracted
         // to the (executable) nativeLibraryDir at install so it can be exec'd —
         // legacy packaging sets extractNativeLibs=true and stores libs uncompressed.
-        jniLibs { useLegacyPackaging = true }
+        jniLibs {
+            useLegacyPackaging = true
+            // The universal APK takes every ABI the dependencies carry (libv2ray.aar
+            // and conscrypt hold x86 too); abiFilters kept those out before the split.
+            // scripts/check-apk-contents.sh and test.yml refuse an APK with any other.
+            excludes += listOf("**/x86/**", "**/armeabi/**", "**/mips/**", "**/mips64/**", "**/riscv64/**")
+        }
     }
     // libv2ray.aar lives in app/libs (fetched by scripts/fetch-libs.sh)
     sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")

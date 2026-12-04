@@ -71,7 +71,8 @@
 | 🍏 **مک، Intel** | `IRNetFree-x.y.z-x64.dmg` | همان راهنما |
 | 🐧 **لینوکس** | `IRNetFree-x.y.z-amd64.deb` | دبیان و اوبونتو |
 | | `IRNetFree-x.y.z-x86_64.AppImage` | بیشتر توزیع‌ها |
-| 🤖 **اندروید** | `IRNetFree-x.y.z.apk` | اندروید ۸ به بالا |
+| 🤖 **اندروید** | `IRNetFree-arm64-v8a-x.y.z.apk` | اندروید ۸ به بالا، بیشتر گوشی‌ها |
+| | `IRNetFree-x.y.z.apk` | همگانی، برای هر گوشی (`armeabi-v7a` و `x86_64` هم فایل خودشان را دارند) |
 | 📡 **روتر OpenWrt** | `irnetfree_x.y.z_all.ipk` | [راهنمای روتر](docs/openwrt.md) |
 
 <details>
