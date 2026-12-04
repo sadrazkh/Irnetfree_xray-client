@@ -362,6 +362,49 @@ class StoreTest {
         assertEquals(listOf("c"), storedIds(prefs, "servers"))
     }
 
+    @Test fun twoWritesBegunOffTheMainThread_theOneBegunLastWins_whicheverEndsFirst_A3() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        store.servers.add(srv("a"))
+        val first = store.beginServersWrite()
+        val one = store.serversJson(store.servers.toList())
+        store.servers.add(srv("b"))
+        val second = store.beginServersWrite()
+        val two = store.serversJson(store.servers.toList())
+        // the newer ends first, the older after it: the older is skipped
+        store.writeServersJson(two, second)
+        store.writeServersJson(one, first)
+        assertEquals(listOf("a", "b"), storedIds(prefs, "servers"))
+        // a save on the main thread after a write began overtakes it too
+        store.servers.add(srv("c"))
+        val third = store.beginServersWrite()
+        val three = store.serversJson(store.servers.toList())
+        store.servers.add(srv("d")); store.saveServers()
+        store.writeServersJson(three, third)
+        assertEquals(listOf("a", "b", "c", "d"), storedIds(prefs, "servers"))
+    }
+
+    @Test fun addServers_atTheEnd_theFirstSelectedOnlyWhenNothingIs_A14() {
+        val store = Store(MapPrefs())
+        assertTrue(store.addServers(listOf(srv("a"), srv("b"))))
+        assertEquals(listOf("a", "b"), ids(store))
+        assertEquals("a", store.selection)
+        // something selected: kept
+        assertFalse(store.addServers(listOf(srv("c"))))
+        assertEquals("a", store.selection)
+        assertEquals(listOf("a", "b", "c"), ids(store))
+        // nothing selected and a pick of the caller's (WARP's chain, the list's first server)
+        val other = Store(MapPrefs())
+        assertTrue(other.addServers(listOf(srv("x")), select = "chain:c1"))
+        assertEquals("chain:c1", other.selection)
+        // no pick, or an empty list: nothing selected
+        val none = Store(MapPrefs())
+        assertFalse(none.addServers(listOf(srv("y")), select = null))
+        assertFalse(none.addServers(emptyList()))
+        assertEquals("", none.selection)
+        assertEquals(listOf("y"), ids(none))
+    }
+
     @Test fun aServerListThatCannotBeWrittenKeepsTheLastSavedCopy() {
         val said = ArrayList<String>()
         Store.warn = { line: String -> said.add(line) }

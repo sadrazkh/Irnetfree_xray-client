@@ -1270,6 +1270,28 @@ private object AppWork {
     /** A screen wrote the store: the screens that observe it are redrawn, and their scroll, search and open row stay. */
     fun touch() { storeRev.value = storeRev.value + 1 }
 
+    /**
+     * The server list written off the main thread (plan 05 A3): a JSON object per
+     * server and one string for them all used to be built on it after every add or
+     * edit. The list is copied here, its JSON made on Dispatchers.Default, and
+     * written unless a save began since (Store.beginServersWrite / writeServersJson).
+     */
+    fun saveServers(store: Store) {
+        val list = store.servers.toList()
+        val mark = store.beginServersWrite()
+        scope.launch {
+            val json = withContext(Dispatchers.Default) { store.serversJson(list) }
+            store.writeServersJson(json, mark)
+        }
+    }
+
+    /** [list] added (Store.addServers — selected when nothing is), written off the main thread, the screens redrawn. */
+    fun addServers(store: Store, list: List<ServerConfig>, select: String? = list.firstOrNull()?.id) {
+        store.addServers(list, select)
+        saveServers(store)
+        touch()
+    }
+
     /** ⚡ fastest: what it is measuring now ("" = not running), and what it chose. */
     val fastestPhase = MutableStateFlow("")
     val fastestNote = MutableStateFlow("")
@@ -2157,7 +2179,7 @@ private fun ServersScreen(store: Store) {
     val editing = editId?.let { store.serverById(it) }
     val saveEdit: (ServerConfig) -> Unit = { updated: ServerConfig ->
         val idx = store.servers.indexOfFirst { it.id == updated.id }
-        if (idx >= 0) { store.servers[idx] = updated; store.saveServers() }
+        if (idx >= 0) { store.servers[idx] = updated; AppWork.saveServers(store) }
         editId = null
         AppWork.touch()
     }
@@ -2325,8 +2347,9 @@ private fun AddConfigSheets(store: Store, sheet: String?, setSheet: (String?) ->
     // An HTTP proxy link (`http://user@host:port#name`) is a config, not a
     // subscription URL — renderer/app.js isSubUrl.
     fun addParsed(parsed: List<ServerConfig>, errs: List<String>, quiet: Boolean) {
-        store.servers.addAll(parsed); store.saveServers()
-        if (parsed.isNotEmpty() && store.selection.isEmpty()) store.saveSelection(store.servers.first().id)
+        // nothing selected: the list's first server, as before (an empty list's first is the first added)
+        store.addServers(parsed, if (parsed.isEmpty()) null else (store.servers.firstOrNull() ?: parsed.first()).id)
+        AppWork.saveServers(store)
         if (quiet) return
         // nothing came of it: say why (a Clash YAML, an unsupported sing-box type…), not "0 added"
         if (parsed.isEmpty() && errs.isNotEmpty()) AppWork.snack(t("imp.nothingAdded") + " — " + errs.first())
@@ -2946,7 +2969,7 @@ private fun protoTags(s: ServerConfig): String {
                                 }))
                         }
                         if (r.ok) {
-                            store.servers.addAll(r.added); store.saveServers()
+                            store.addServers(r.added, select = null); AppWork.saveServers(store)
                             if (r.addedChains.isNotEmpty()) { store.chains.addAll(r.addedChains); store.saveChains() }
                             // nothing chosen yet: the first chain made (WARP through my config), else the first server
                             val pick: String? = r.addedChains.firstOrNull()?.let { c: ChainConfig -> "chain:" + c.id } ?: r.added.firstOrNull()?.id
@@ -3064,7 +3087,7 @@ private fun warpReadBack(keysText: String, count: Int): Pair<Boolean, String> {
             Text(t("wg.dnsHint"), color = MUTED, fontSize = 11.sp)
             Spacer(Modifier.height(10.dp))
             Button(onClick = {
-                if (ep.isNotBlank() && priv.isNotBlank() && pub.isNotBlank()) { val s = LinkParser.makeWireguardServer(name, ep, priv, pub, addr, allowed, psk, mtu, reserved, dnsLine); store.servers.add(s); store.saveServers(); if (store.selection.isEmpty()) store.saveSelection(s.id); done() }
+                if (ep.isNotBlank() && priv.isNotBlank() && pub.isNotBlank()) { val s = LinkParser.makeWireguardServer(name, ep, priv, pub, addr, allowed, psk, mtu, reserved, dnsLine); AppWork.addServers(store, listOf(s)); done() }
                 else Toast.makeText(ctx, t("wg.missing"), Toast.LENGTH_SHORT).show()
             }, modifier = Modifier.fillMaxWidth()) { Text(t("btn.add")) }
         }
@@ -3087,7 +3110,7 @@ private fun warpReadBack(keysText: String, count: Int): Pair<Boolean, String> {
                 when {
                     host.isBlank() || port.isBlank() -> Toast.makeText(ctx, t("proxy.missing"), Toast.LENGTH_SHORT).show()
                     p == null || p !in 1..65535 -> Toast.makeText(ctx, t("proxy.badPort"), Toast.LENGTH_SHORT).show()
-                    else -> { val s = LinkParser.makeProxyServer(type, name, host.trim(), p, user, pass); store.servers.add(s); store.saveServers(); if (store.selection.isEmpty()) store.saveSelection(s.id); done() }
+                    else -> { val s = LinkParser.makeProxyServer(type, name, host.trim(), p, user, pass); AppWork.addServers(store, listOf(s)); done() }
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text(t("btn.add")) }
         }
@@ -3696,8 +3719,7 @@ private fun proOption(fld: SfField, o: String): String {
                 } else {
                     try {
                         val s = ServerEditor.create(protocol, ServerEditor.fromDraft(protocol, draft, ServerEditor.Fields()))
-                        store.servers.add(s); store.saveServers()
-                        if (store.selection.isEmpty()) store.saveSelection(s.id)
+                        AppWork.addServers(store, listOf(s))
                         Toast.makeText(ctx, t("t.serverCreated").replace("{name}", s.name), Toast.LENGTH_SHORT).show()
                         done()
                     } catch (e: Exception) {
@@ -4450,7 +4472,7 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
     if (editing != null) {
         val saveEdit: (ServerConfig) -> Unit = { updated: ServerConfig ->
             val idx = store.servers.indexOfFirst { x: ServerConfig -> x.id == updated.id }
-            if (idx >= 0) { store.servers[idx] = updated; store.saveServers() }
+            if (idx >= 0) { store.servers[idx] = updated; AppWork.saveServers(store) }
             editServerId = null
             AppWork.touch()
         }
