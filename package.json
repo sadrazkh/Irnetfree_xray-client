@@ -49,18 +49,29 @@
       "assets/**/*",
       "!**/*.map"
     ],
-    "extraResources": [
-      {
-        "from": "bin",
-        "to": "bin",
-        "filter": [
-          "**/*"
-        ]
-      }
+    "electronLanguages": [
+      "en",
+      "en-US",
+      "fa"
     ],
     "win": {
       "icon": "assets/icon.ico",
       "requestedExecutionLevel": "requireAdministrator",
+      "files": [
+        "!src/server/**"
+      ],
+      "extraResources": [
+        {
+          "from": "bin",
+          "to": "bin",
+          "filter": [
+            "tun2socks.exe",
+            "wintun.dll",
+            "LICENSE-tun2socks.txt",
+            "LICENSE-wintun.txt"
+          ]
+        }
+      ],
       "target": [
         {
           "target": "nsis",
@@ -94,6 +105,9 @@
       "icon": "assets/icon.icns",
       "category": "public.app-category.utilities",
       "darkModeSupport": true,
+      "files": [
+        "!src/server/**"
+      ],
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "sign": "scripts/build-mac-native.js",

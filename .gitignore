@@ -3,8 +3,9 @@ dist/
 
 # Runtime cores and geo data: downloaded by `npm run get-xray` or the in-app
 # downloader, never committed. The files in bin/ that ARE tracked on purpose —
-# tun2socks.exe, wintun.dll, LICENSE-wintun.txt and the xray_no_window helpers —
-# are deliberately not matched here.
+# tun2socks.exe, wintun.dll and their two LICENSE-*.txt, which only the Windows
+# package carries (package.json build.win.extraResources) — are deliberately
+# not matched here.
 bin/xray
 bin/xray.exe
 bin/sing-box
