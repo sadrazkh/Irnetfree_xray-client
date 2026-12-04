@@ -187,6 +187,17 @@ class JsonImportTest {
         assertEquals("", dialer(d.outbound)); assertEquals("d.example.com", d.address)
     }
 
+    @Test fun singbox_aSocksOrHttpProxyOverTls_isRefusedByName_neverImportedPlain() {
+        // jsonImport.js refuses both; a SOCKS one used to come in as plain SOCKS (plan 06 I13)
+        val r = JsonImport.serversFromSingbox(JSONObject("""{"outbounds":[
+            {"type":"socks","tag":"s-tls","server":"192.0.2.10","server_port":1080,"tls":{"enabled":true}},
+            {"type":"http","tag":"h-tls","server":"192.0.2.11","server_port":443,"tls":{"enabled":true,"server_name":"p.example.com"}},
+            {"type":"socks","tag":"s-plain","server":"192.0.2.12","server_port":1080,"tls":{"enabled":false}}]}"""))
+        assertEquals(listOf("s-plain"), r.servers.map { s: ServerConfig -> s.name })
+        assertEquals(listOf("s-tls", "h-tls"), r.errors.map { p: JsonImport.Problem -> p.line })
+        assertTrue(r.errors.toString(), r.errors.all { p: JsonImport.Problem -> p.error.contains("over TLS is not supported") })
+    }
+
     @Test fun clashYaml_isRefusedWithAReason() {
         val r = JsonImport.importJson("proxies:\n  - name: a") ?: throw AssertionError("Clash YAML not recognised")
         assertTrue(r.servers.isEmpty())
