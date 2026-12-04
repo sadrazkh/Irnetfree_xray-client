@@ -4304,7 +4304,6 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
     var ruleDialog by remember { mutableIntStateOf(-1) }
     var editServerId by remember { mutableStateOf<String?>(null) }
     var sheet by remember { mutableStateOf<String?>(null) }
-    val state by VpnState.state.collectAsState()
 
     /** [f] applied to the profile as the store holds it NOW (a field's late commit must not bring an older copy back). */
     fun update(id: String, f: (RoutingProfile) -> RoutingProfile) {
@@ -5628,6 +5627,5 @@ private fun appVersion(ctx: Context): String = runCatching {
 private fun fmtDuration(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0); return "%02d:%02d:%02d".format(s / 3600, (s % 3600) / 60, s % 60)
 }
-private fun msLabel(ms: Long) = if (ms >= 0) "${ms}ms" else "×"
 private fun badge(p: String) = when (p) { "vless" -> "VLESS"; "vmess" -> "VMESS"; "trojan" -> "TROJAN"; "shadowsocks" -> "SS"; "wireguard" -> "WG"; "hysteria2" -> "HY2"; "tuic" -> "TUIC"; "anytls" -> "ANYTLS"; "masque" -> "MASQUE"; "socks" -> "SOCKS"; "http" -> "HTTP"; else -> p.uppercase() }
 private fun flag(cc: String): String { if (cc.length != 2) return "🏳"; val base = 0x1F1E6; return String(Character.toChars(base + (cc[0].uppercaseChar() - 'A'))) + String(Character.toChars(base + (cc[1].uppercaseChar() - 'A'))) }
