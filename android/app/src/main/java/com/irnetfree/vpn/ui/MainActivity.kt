@@ -5403,39 +5403,9 @@ private fun routingModeLabel(mode: String): String = when (mode) {
     if (keys.isEmpty()) return
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(10.dp)).background(CARD2).padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(tf("apply.pending", "list" to keys.joinToString(t("sep.list")) { k: String -> applyName(k) }), color = AMBER, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(tf("apply.pending", "list" to keys.joinToString(t("sep.list")) { k: String -> SettingsApply.shown(k) }), color = AMBER, fontSize = 12.sp, modifier = Modifier.weight(1f))
         TextButton(onClick = { AppWork.reconnect(ctx, store) }) { Text(t("apply.reconnect"), color = PRIMARY) }
     }
-}
-
-/** SettingsApply.pending's English names, in the app's language (SettingsApply keeps the English its tests read). */
-private val APPLY_NAMES: Map<String, String> = mapOf(
-    "Routing mode" to "rt.mode",
-    "Block ads" to "rt.blockAds",
-    "Sniffing" to "rt.sniffing",
-    "Custom rules" to "apply.customRules",
-    "Advanced routing" to "rt.advanced",
-    "Routing mode under the rules" to "apply.useMode",
-    "Per-app routing" to "set.perApp",
-    "DNS" to "apply.dns",
-    "IPv6" to "apply.ipv6",
-    "Log level" to "set.logLevel",
-    "Default core" to "set.defaultCore",
-    "Local ports" to "apply.localPorts",
-    "Mux" to "set.mux"
-)
-
-/** One of SettingsApply.pending's names on screen; a name this table does not know stays as it is. */
-private fun applyName(name: String): String {
-    val key = APPLY_NAMES[name]
-    if (key != null) return t(key)
-    if (name == "Routing profile (deleted)") return t("apply.profileDeleted")
-    if (name == "Chain (deleted)") return t("apply.chainDeleted")
-    if (name.startsWith("Chain “") && name.endsWith("”")) return tf("apply.chain", "name" to name.removePrefix("Chain “").removeSuffix("”"))
-    if (name.startsWith("Routing profile “") && name.endsWith("”")) {
-        return tf("apply.profile", "name" to name.removePrefix("Routing profile “").removeSuffix("”"))
-    }
-    return name
 }
 
 /** Left to right whatever the language: addresses, keys, links, JSON, logs and the brand read that way. */

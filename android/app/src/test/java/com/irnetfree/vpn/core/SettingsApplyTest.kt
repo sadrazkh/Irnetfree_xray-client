@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -137,5 +138,26 @@ class SettingsApplyTest {
         assertEquals(listOf("Chain (deleted)"), pending(applied, base))
         // a chain the connection does not run is nobody's business
         assertEquals(emptyList<String>(), pending(SettingsApply.Applied(base, null), base, chains = mapOf("c9" to SettingsApply.ChainNow("X", listOf("a")))))
+    }
+
+    @Test fun everyNamePendingGivesHasAWordOnScreen() {
+        // plan 04 C9: the English name and the word the screen shows it by are one row
+        val names = SettingsApply.WORDS.keys
+        for (n in listOf("Routing mode", "Block ads", "Sniffing", "Custom rules", "Per-app routing", "DNS", "IPv6",
+                "Log level", "Default core", "Local ports", "Mux", "Routing profile (deleted)", "Chain (deleted)")) {
+            assertTrue(n, n in names)
+        }
+        for ((n, key) in SettingsApply.WORDS) assertTrue("$n → $key", I18n.has(key))
+        try {
+            I18n.setLang(I18n.EN)
+            for ((n, key) in SettingsApply.WORDS) assertEquals(I18n.word(I18n.EN, key), SettingsApply.shown(n))
+            assertEquals("Chain “Work”", SettingsApply.shown("Chain “Work”"))
+            assertEquals(I18n.fill(I18n.word(I18n.EN, "apply.profile"), arrayOf("name" to "Home"), false), SettingsApply.shown("Routing profile “Home”"))
+            assertEquals("Something new", SettingsApply.shown("Something new"))
+            I18n.setLang(I18n.FA)
+            assertEquals(I18n.word(I18n.FA, "rt.mode"), SettingsApply.shown("Routing mode"))
+        } finally {
+            I18n.setLang(I18n.FA)
+        }
     }
 }
