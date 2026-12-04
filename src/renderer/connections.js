@@ -30,9 +30,8 @@
  * the cursor between two reads.
  */
 (() => {
-  const t = (key) => window.i18n.t(key);
-  const fill = (s, map) => String(s).replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : m));
-  const lang = () => (window.i18n && window.i18n.lang) || document.documentElement.lang || 'fa';
+  // the renderer's shared helpers (ui.js, loaded before this file: UI-13) — one copy, not this file's own
+  const { t, fill, lang, ltr, bytesText, rateText } = window.IRNF_UI;
   const POLL_MS = 1500;
   // where a program on this PC is seen from inside the tunnel: the TUN's own addresses (tunSingbox.js), loopback
   const LOCAL = ['', '172.19.0.1', 'fdfe:dcba:9876::1', '127.0.0.1', '::1'];
@@ -65,8 +64,6 @@
     b.type = 'button';
     return b;
   }
-  /** Left to right inside a Persian line: program names, destinations, addresses, bytes. */
-  function ltr(n) { n.setAttribute('dir', 'ltr'); return n; }
   const hook = (name, ...a) => (typeof ui.hooks[name] === 'function' ? ui.hooks[name](...a) : undefined);
   const connected = () => !!hook('connected');
   const visible = () => !!hook('visible');
@@ -78,15 +75,7 @@
 
   /* ------------------------------ formats ------------------------------ */
 
-  /** Bytes as the app writes them everywhere (app.js fmtBytes): binary units, one decimal. */
-  function bytesText(n) {
-    let v = Number(n) || 0;
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let i = 0;
-    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-    return (i === 0 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i];
-  }
-  const rateText = (bytesPerSec) => bytesText(bytesPerSec) + '/s';
+  // bytesText, rateText: ui.js's (fmtBytes, fmtSpeed: binary units up to PB, one decimal)
   /** '↓ 1.2 MB/s  ↑ 3.0 KB/s' while it moves, '' when it does not. */
   const rateLine = (x) => (x && (Number(x.down) > 0 || Number(x.up) > 0) ? '↓ ' + rateText(x.down) + '  ↑ ' + rateText(x.up) : '');
   const bytesLine = (x) => '↓ ' + bytesText(x.download) + '  ↑ ' + bytesText(x.upload);

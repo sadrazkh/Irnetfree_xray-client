@@ -130,6 +130,8 @@ function harness({ lang = 'fa', connected = true, visible = true, router = false
   const fakeClearTimeout = (h) => { if (h) h.done = true; };
   const ctx = vm.createContext({ window, document, console, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout });
   vm.runInContext(I18N, ctx, { filename: 'i18n.js' });
+  // the shared helpers it takes from window.IRNF_UI, loaded before it as on the page (plan 03 U13)
+  vm.runInContext(R('src', 'renderer', 'ui.js'), ctx, { filename: 'ui.js' });
   vm.runInContext(PAGE, ctx, { filename: 'connections.js' });
   window.i18n.applyI18n(lang);
   const host = document.createElement('div');

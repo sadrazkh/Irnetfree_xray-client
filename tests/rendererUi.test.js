@@ -87,3 +87,19 @@ test('toast writes the message into #toast and shows it', () => {
   assert.equal(ctx.toastEl.textContent, 'saved');
   assert.equal(ctx.toastEl.className, 'toast show ok');
 });
+
+/**
+ * The modules converted to ui.js's helpers (one per commit, plan 03 U13): no
+ * byte formatter of their own (theirs stopped at TB), the shared one instead.
+ */
+const CONVERTED = ['connections.js'];
+test('the converted modules take their helpers from window.IRNF_UI and keep no byte formatter of their own', () => {
+  for (const name of CONVERTED) {
+    const src = rendererSource.file(name);
+    assert.match(src, /= window\.IRNF_UI;/, name);
+    assert.doesNotMatch(src, /const units = \[/, `${name} formats bytes itself again`);
+    assert.doesNotMatch(src, /function bytesText\(/, name);
+    const names = rendererSource.files().map((f) => f.name);
+    assert.ok(names.indexOf('ui.js') < names.indexOf(name), `${name} loads after ui.js`);
+  }
+});
