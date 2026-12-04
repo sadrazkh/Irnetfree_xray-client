@@ -403,7 +403,9 @@ test('the QEMU guest script is POSIX sh and ends with the marker the driver look
   assert.match(src, /^set -eu$/m);
   assert.match(src, /say "SMOKE OK"\s*$/, 'the last line is the success marker');
   assert.ok(!src.includes('\r'), 'LF only');
-  assert.match(src, /^sh \/tmp\/install\.sh \/tmp\/irnetfree\.ipk$/m, 'the smoke installs with the same installer a user runs');
+  // the user's installer with the user's arguments; its output goes to a log first, so that a feed failure in
+  // it can be told from any other (KI-088, tests/guestFeeds.test.js)
+  assert.match(src, /^sh \/tmp\/install\.sh \/tmp\/irnetfree\.ipk( > \/tmp\/irnf-install\.log 2>&1 \|\| rc=\$\?)?$/m, 'the smoke installs with the same installer a user runs');
   // remote control (feat/remote): the modules on the real node, cloudflared from the feed, the dnsmasq drop-in dir
   assert.match(src, /REMOTE SELFTEST OK/, 'the remote modules are exercised on the router\'s node');
   assert.match(src, /^if opkg install cloudflared /m, 'cloudflared is installed from the feed');
