@@ -22,9 +22,8 @@
  * and hands it each stats tick (live()) and each connection change.
  */
 (() => {
-  const t = (key) => window.i18n.t(key);
-  const fill = (s, map) => String(s).replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : m));
-  const lang = () => (window.i18n && window.i18n.lang) || document.documentElement.lang || 'fa';
+  // the renderer's shared helpers (ui.js, loaded before this file: UI-13) — one copy, not this file's own
+  const { t, fill, lang, el, button, bytesText } = window.IRNF_UI;
   const MODES = ['balance', 'failover', 'split'];
   const ROLES = ['use', 'backup', 'off'];
   const SHARES = [3, 2, 1];
@@ -35,18 +34,7 @@
   const NEAR = 0.8;     // from here the usage bar warns that the cap is close
   const EMPTY = { enabled: false, mode: 'balance', links: [], split: { up: '', down: '' } };
 
-  /** An element with its classes and, as text, its words. */
-  function el(tag, className, text) {
-    const n = document.createElement(tag);
-    if (className) n.className = className;
-    if (text != null && text !== '') n.textContent = String(text);
-    return n;
-  }
-  function button(className, text) {
-    const b = el('button', className, text);
-    b.type = 'button';
-    return b;
-  }
+  // el, button: ui.js's
   /** A <select> of [value, label] pairs, named for assistive tech, saving on change. `key` keeps the focus across a redraw. */
   function select(pairs, value, label, key, onChange) {
     const s = el('select', 'select');
@@ -71,14 +59,7 @@
 
   /* ------------------------------ formats ------------------------------ */
 
-  /** Bytes as the app writes them everywhere (app.js fmtBytes): binary units, one decimal. */
-  function bytesText(n) {
-    let v = Number(n) || 0;
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let i = 0;
-    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-    return (i === 0 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i];
-  }
+  // bytesText: ui.js's (fmtBytes: binary units up to PB, one decimal)
   /** Megabits per second from a test's Mbps or a live bytes/s figure. */
   const mbps = (v) => (Number.isFinite(Number(v)) ? Number(v).toFixed(1) : '—');
   const rateMbps = (bytesPerSec) => mbps((Number(bytesPerSec) || 0) * 8 / 1e6);
