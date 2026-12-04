@@ -154,3 +154,5 @@ internal fun fmtDuration(ms: Long): String {
 internal fun badge(p: String) = when (p) { "vless" -> "VLESS"; "vmess" -> "VMESS"; "trojan" -> "TROJAN"; "shadowsocks" -> "SS"; "wireguard" -> "WG"; "hysteria2" -> "HY2"; "tuic" -> "TUIC"; "anytls" -> "ANYTLS"; "masque" -> "MASQUE"; "socks" -> "SOCKS"; "http" -> "HTTP"; else -> p.uppercase() }
 
 internal fun flag(cc: String): String { if (cc.length != 2) return "🏳"; val base = 0x1F1E6; return String(Character.toChars(base + (cc[0].uppercaseChar() - 'A'))) + String(Character.toChars(base + (cc[1].uppercaseChar() - 'A'))) }
+
+// fmtBytes, fmtSpeed and fmtAgo live in Format.kt (the list logic's tests use them).
