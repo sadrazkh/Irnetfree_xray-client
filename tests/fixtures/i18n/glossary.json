@@ -1,0 +1,19 @@
+{
+  "_about": "The words both apps call the same thing by (plan 06 O15). Each term: its Persian (fa) and English (en) word, the keys on each side that name it (their fa must contain fa, their en must contain en, case aside), and the Persian words not to use for it anywhere in either table (notFa). Read by tests/i18nGlossary.test.js (src/renderer/i18n.js and android I18nWords.kt) and android I18nTest.kt.",
+  "terms": [
+    { "term": "routing", "fa": "روتینگ", "en": "Routing", "notFa": ["مسیریابی"],
+      "desktop": ["nav.routing", "mod.cat.routing", "lu.routing"], "android": ["mod.cat.routing"] },
+    { "term": "chain", "fa": "زنجیره", "en": "chain",
+      "desktop": ["chain.add", "chain.delete", "nav.chain"], "android": ["chain.add", "chain.delete"] },
+    { "term": "group", "fa": "گروه", "en": "group",
+      "desktop": ["grp.edit", "grp.delete", "grp.title"], "android": ["grp.edit", "grp.delete", "set.groupProbe"] },
+    { "term": "pool", "fa": "استخر پروکسی", "en": "Proxy Pool",
+      "desktop": ["nav.pool", "pool.title"], "android": ["pool.title"] },
+    { "term": "subscriptions", "fa": "ساب", "en": "Subs",
+      "desktop": ["nav.subs"], "android": ["nav.subs"] },
+    { "term": "servers", "fa": "سرور", "en": "Servers",
+      "desktop": ["nav.servers"], "android": ["nav.servers"] },
+    { "term": "cancel", "fa": "انصراف", "en": "Cancel",
+      "desktop": ["btn.cancel"], "android": ["btn.cancel"] }
+  ]
+}

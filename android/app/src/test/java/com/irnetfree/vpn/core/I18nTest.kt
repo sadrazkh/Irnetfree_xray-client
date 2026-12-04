@@ -103,4 +103,35 @@ class I18nTest {
         assertEquals("a → b", I18n.flowIn(false, listOf("a", "b")))
         assertEquals("", I18n.flowIn(false, emptyList()))
     }
+
+    /**
+     * The shared glossary (tests/fixtures/i18n/glossary.json, plan 06 O15): the
+     * keys it names on Android say its word in both languages, and the Persian
+     * words it sets aside are nowhere in the table. tests/i18nGlossary.test.js
+     * holds the desktop's table to the same file.
+     */
+    @Test fun theSharedGlossarysWordsAreTheWordsUsed() {
+        val f = java.io.File("../../tests/fixtures/i18n/glossary.json")
+        if (!f.isFile) org.junit.Assert.fail("missing shared fixture ../../tests/fixtures/i18n/glossary.json (looked at ${f.absolutePath}) — the JVM tests run in android/app")
+        val terms = org.json.JSONObject(f.readText(Charsets.UTF_8)).getJSONArray("terms")
+        assertTrue(terms.length() > 0)
+        for (i in 0 until terms.length()) {
+            val t = terms.getJSONObject(i)
+            val fa = t.getString("fa")
+            val en = t.getString("en")
+            val keys = t.getJSONArray("android")
+            for (j in 0 until keys.length()) {
+                val k = keys.getString(j)
+                val faWord = I18n.fa[k] ?: ""
+                val enWord = I18n.en[k] ?: ""
+                assertTrue("$k: «$faWord» does not say «$fa»", faWord.contains(fa))
+                assertTrue("$k: \"$enWord\" does not say \"$en\"", enWord.lowercase().contains(en.lowercase()))
+            }
+            val notFa = t.optJSONArray("notFa") ?: org.json.JSONArray()
+            for (j in 0 until notFa.length()) {
+                val bad = notFa.getString(j)
+                assertEquals("«$bad» for ${t.getString("term")}", emptyList<String>(), I18n.fa.filterValues { v: String -> v.contains(bad) }.keys.toList())
+            }
+        }
+    }
 }

@@ -922,7 +922,7 @@ test('edit: the dialog holds the user; the service’s own refusal goes under th
   assert.equal(dlg.byKey('f:act:total:month').value, 'cut', 'the router: cut when used up, unless said otherwise');
   assert.equal(dlg.byKey('f:act:total:month').hidden, false);
   assert.equal(dlg.byKey('f:act:vpn:day').hidden, true, 'no limit there: nothing to act on');
-  assert.equal(dlg.byKey('f:routing').children[0].textContent, 'طبقِ مسیریابیِ روتر', 'the router: the plain routing is its own');
+  assert.equal(dlg.byKey('f:routing').children[0].textContent, 'طبقِ روتینگِ روتر', 'the router: the plain routing is its own');
   assert.equal(dlg.byKey('f:maxDevices').value, '2', 'the router: how many devices');
   assert.ok(dlg.hasKey('f:delete'));
   dlg.byKey('f:gen').click();
@@ -1057,8 +1057,8 @@ test('routing: as the config, Iranian sites direct, or one of the app’s routin
   const profiles = [{ id: 'rp-work', name: 'Work' }, { id: 'rp-kids', name: 'بچه‌ها' }];
   const h = harness({ data: payload139(), profiles });
   await h.load();
-  assert.equal(h.user('usr-a1').one('lu-route').textContent, 'مسیریابی: سایت‌های ایرانی مستقیم');
-  assert.equal(h.user('usr-b2').one('lu-route').textContent, 'مسیریابی: Work');
+  assert.equal(h.user('usr-a1').one('lu-route').textContent, 'روتینگ: سایت‌های ایرانی مستقیم');
+  assert.equal(h.user('usr-b2').one('lu-route').textContent, 'روتینگ: Work');
   assert.equal(h.user('usr-c3').byClass('lu-route').length, 0, 'the plain one: nothing said');
   h.host.byKey('edit:usr-b2').click();
   const sel = h.dialog().byKey('f:routing');
@@ -1067,14 +1067,14 @@ test('routing: as the config, Iranian sites direct, or one of the app’s routin
   assert.equal(sel.disabled, false);
   assert.deepEqual(sel.children.filter((c) => c.tagName === 'OPTION').map((o) => [o.value, o.textContent]), [['', 'همه از کانفیگِ کاربر'], ['bypass-ir', 'سایت‌های ایرانی مستقیم']]);
   const group = sel.children.find((c) => c.tagName === 'OPTGROUP');
-  assert.equal(group.label, 'پروفایل‌های مسیریابی');
+  assert.equal(group.label, 'پروفایل‌های روتینگ');
   assert.deepEqual(group.children.map((o) => [o.value, o.textContent]), [['profile:rp-work', 'Work'], ['profile:rp-kids', 'بچه‌ها']]);
   sel.value = 'profile:rp-kids';
   sel.dispatch('change');
   h.dialog().byKey('f:save').click();
   await flush();
   assert.equal(h.calls.at(-1)[2].routing, 'profile:rp-kids');
-  assert.equal(h.user('usr-b2').one('lu-route').textContent, 'مسیریابی: بچه‌ها');
+  assert.equal(h.user('usr-b2').one('lu-route').textContent, 'روتینگ: بچه‌ها');
 
   // blocked or direct: nothing to route — until the config is a config again
   h.host.byKey('edit:usr-c3').click();
@@ -1101,7 +1101,7 @@ test('routing: as the config, Iranian sites direct, or one of the app’s routin
   // a profile that is gone (none from the hook): kept, said as gone
   const gone = harness({ data: payload139() });
   await gone.load();
-  assert.equal(gone.user('usr-b2').one('lu-route').textContent, 'مسیریابی: ⚠ دیگر وجود ندارد');
+  assert.equal(gone.user('usr-b2').one('lu-route').textContent, 'روتینگ: ⚠ دیگر وجود ندارد');
   gone.host.byKey('edit:usr-b2').click();
   const gsel = gone.dialog().byKey('f:routing');
   assert.equal(gsel.value, 'profile:rp-work');
