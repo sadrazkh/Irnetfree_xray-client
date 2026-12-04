@@ -59,6 +59,13 @@ class SubprocessCoreTest {
 
     private fun freePort(): Int = ServerSocket(0).use { s: ServerSocket -> s.localPort }
 
+    /**
+     * The lines so far, copied under the list's lock: the core's reader thread
+     * may still be adding its output, and iterating a synchronizedList without
+     * the lock threw ConcurrentModificationException (CI run 47314101003).
+     */
+    private fun seen(logs: MutableList<String>): List<String> = synchronized(logs) { logs.toList() }
+
     /** The core "binds" its socks port as it starts, as a real one does. */
     private fun listen(port: Int) {
         listening = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port)) }
@@ -77,7 +84,8 @@ class SubprocessCoreTest {
         assertEquals(listOf(bin.absolutePath, "run", "-c", cfg.absolutePath), asked.single())
         assertEquals(dir.absolutePath, envs.single()["XRAY_LOCATION_ASSET"])
         assertEquals(dir.absolutePath, envs.single()["HOME"])
-        assertTrue(logs.joinToString(), logs.any { l: String -> l == "Xray-PattN: socks ready on 127.0.0.1:$port" })
+        val lines = seen(logs)
+        assertTrue(lines.joinToString(), lines.any { l: String -> l == "Xray-PattN: socks ready on 127.0.0.1:$port" })
         core.stop()
         assertFalse("the config holds the session's credentials: gone with the core", cfg.exists())
     }
@@ -100,7 +108,8 @@ class SubprocessCoreTest {
         val t0 = System.currentTimeMillis()
         assertFalse(core.start(bin, true, dir, "{}", port, { l: String -> logs.add(l) }))
         assertTrue("an exit is seen at once, not after the whole wait", System.currentTimeMillis() - t0 < 3000)
-        assertTrue(logs.joinToString(), logs.any { l: String -> l.startsWith("Xray-PattN exited (code 23)") })
+        val lines = seen(logs)
+        assertTrue(lines.joinToString(), lines.any { l: String -> l.startsWith("Xray-PattN exited (code 23)") })
         assertFalse(File(dir, "xray-pattn-$port.json").exists())
     }
 
@@ -110,7 +119,8 @@ class SubprocessCoreTest {
         val core = XrayPattnCore { _: List<String>, _: File?, _: Map<String, String> -> p }
         val logs = Collections.synchronizedList(ArrayList<String>())
         assertFalse(core.start(bin, true, dir, "{}", port, { l: String -> logs.add(l) }, readyMs = 400))
-        assertTrue(logs.joinToString(), logs.any { l: String -> l.contains("did not open in time") })
+        val lines = seen(logs)
+        assertTrue(lines.joinToString(), lines.any { l: String -> l.contains("did not open in time") })
         assertTrue("stopped, not left holding the port", p.destroyed)
     }
 
