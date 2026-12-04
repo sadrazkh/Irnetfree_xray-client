@@ -40,103 +40,14 @@ jobs:
       pull-requests: read
 
   build:
-    name: Build (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    # A desktop build takes four to eight minutes (the v1.44 to v1.47 tags).
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            build: npx electron-builder --win --publish never
-          - os: macos-latest
-            build: npx electron-builder --mac --publish never
-          - os: ubuntu-latest
-            build: npx electron-builder --linux --publish never
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          # nothing here pushes: the token is not left in .git/config for
-          # `npm install` and the build tools to find
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Install Linux packaging tools
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fakeroot dpkg
-          # AppImage needs FUSE; install whichever package the runner provides.
-          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
-
-      - name: Sync version to tag
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: npm version --no-git-tag-version --allow-same-version "${GITHUB_REF_NAME#v}"
-
-      - name: Install dependencies
-        run: npm install
-
-      - name: Generate icons
-        run: npm run gen-icons
-
-      - name: Build
-        env:
-          # Let appimagetool run without a FUSE mount (CI has no /dev/fuse).
-          APPIMAGE_EXTRACT_AND_RUN: '1'
-        # electron-builder is called directly (not via `npm run … --`) so the
-        # `--publish never` flag is parsed consistently on every runner shell.
-        # `--publish never` is REQUIRED: on a tag build electron-builder would
-        # otherwise try to auto-publish and fail because no GH_TOKEN is set
-        # here (publishing is handled by the publish job below).
-        run: ${{ matrix.build }}
-
-      # The app verifies an in-app update against these before it opens the
-      # installer (src/main/appUpdate.js). One file per runner; the app reads
-      # every SHA256SUMS-*.txt on the release.
-      #
-      # GitHub runs a `bash` step without a profile, and on the Windows runner
-      # that PATH has no perl `shasum` (v1.5.0 shipped with no Windows
-      # installer because this step failed on it). coreutils `sha256sum` is
-      # there on Windows and Linux; macOS has only `shasum`, so it is the
-      # fallback. The app's parser accepts both output forms.
-      #
-      # continue-on-error: the installers are the release; a missing checksum
-      # file only makes the in-app update show the file instead of opening it.
-      - name: Checksums
-        shell: bash
-        continue-on-error: true
-        run: |
-          cd dist
-          out="SHA256SUMS-${{ matrix.os }}.txt"
-          : > "$out"
-          for f in *.exe *.dmg *.zip *.AppImage *.deb; do
-            [ -f "$f" ] || continue
-            sha256sum "$f" >> "$out" 2>/dev/null || shasum -a 256 "$f" >> "$out"
-          done
-          cat "$out"
-
-      - name: Upload build artifacts
-        # The publish job takes the files from here. A leg that built nothing
-        # fails now, instead of leaving its platform out of the release.
-        uses: actions/upload-artifact@v4
-        with:
-          name: IRNetFree-${{ matrix.os }}
-          path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.zip
-            dist/*.AppImage
-            dist/*.deb
-            dist/SHA256SUMS-*.txt
-          if-no-files-found: error
+    # The desktop installers (Windows, macOS, Linux), by the same workflow a
+    # push that touches packaging runs, so what a tag builds has been built and
+    # read before (B15). It uploads IRNetFree-<os> artifacts in this run; the
+    # publish job below takes them. It publishes nothing itself.
+    name: Build
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
 
   android:
     name: Build Android APK
@@ -274,24 +185,37 @@ jobs:
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
         run: |
-          # Prefer the release APK, fall back to debug so a tag always has
+          # Prefer the release APKs, fall back to debug so a tag always has
           # something installable — but SAY SO. v1.9.1 shipped a debug APK
           # because assembleRelease had died of OutOfMemoryError and this step
           # said nothing louder than one line in a 3000-line log.
-          src="$(find app/build/outputs/apk/release -name '*.apk' 2>/dev/null | head -n1)"
+          dir=app/build/outputs/apk/release
           variant=release
-          if [ -z "$src" ]; then
-            src="$(find app/build/outputs/apk/debug -name '*.apk' 2>/dev/null | head -n1)"
+          if [ -z "$(find "$dir" -name '*.apk' 2>/dev/null | head -n1)" ]; then
+            dir=app/build/outputs/apk/debug
             variant=debug
           fi
-          if [ -z "$src" ]; then echo "No APK was produced" >&2; exit 1; fi
+          if [ -z "$(find "$dir" -name '*.apk' 2>/dev/null | head -n1)" ]; then echo "No APK was produced" >&2; exit 1; fi
           ver="${GITHUB_REF_NAME#v}"
           [ "${GITHUB_REF_TYPE:-}" = "tag" ] || ver="ci"
-          out="IRNetFree-${ver}.apk"
-          cp "$src" "$out"
-          echo "file=android/$out" >> "$GITHUB_OUTPUT"
+          # One APK per ABI and the universal one (build.gradle.kts splits; OQ-25,
+          # plan 07 B16b). The universal APK keeps the name every earlier release
+          # gave the one APK: the apps already installed take the first APK GitHub
+          # lists, and it lists by name, so IRNetFree-<ver>.apk (a digit after the
+          # dash) must sort before IRNetFree-<abi>-<ver>.apk (a letter).
+          apks=""
+          sizes=""
+          for split in universal arm64-v8a armeabi-v7a x86_64; do
+            src="$(find "$dir" -name "app-$split-*.apk" 2>/dev/null | head -n1)"
+            if [ -z "$src" ]; then echo "::error::the build produced no $split APK ($variant): every APK of the split is published, or none"; exit 1; fi
+            if [ "$split" = universal ]; then out="IRNetFree-${ver}.apk"; else out="IRNetFree-${split}-${ver}.apk"; fi
+            cp "$src" "$out"
+            apks="$apks $split:android/$out"
+            sizes="$sizes $out $(du -h "$out" | cut -f1);"
+            echo "Built $out from $src"
+          done
+          echo "apks=${apks# }" >> "$GITHUB_OUTPUT"
           echo "variant=$variant" >> "$GITHUB_OUTPUT"
-          echo "Built $out from $src"
           if [ "$variant" = debug ] && [ -n "${KEYSTORE_PATH:-}" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             # with the real key configured a tag must ship the release build: the
             # debug APK carries the runner's throwaway certificate, which no phone
@@ -303,18 +227,25 @@ jobs:
             echo "::error::assembleRelease produced no APK — this release carries the DEBUG build. Check the Gradle output above (it was an OutOfMemoryError last time)."
             echo "⚠ **The APK in this release is the debug build** — \`assembleRelease\` failed." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "APK: release variant, $(du -h "$out" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+            echo "APKs: release variant,$sizes" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Verify the APK carries its tunnel
         # KI-020: fetch-libs.sh treats a failed download as a warning and the hev
         # build above is continue-on-error, so a tag could ship an APK whose
         # tunnel cannot start, or which has no geo rules, without a word. Every
-        # native piece is read out of the built APK: on a tag a missing one fails
-        # the job (nothing is published), off a tag it is a warning.
+        # native piece is read out of every APK built, the universal one and each
+        # ABI's, and none may carry another ABI's code: on a tag a missing piece
+        # fails the job (nothing is published), off a tag it is a warning.
         env:
-          APK: ${{ steps.apk.outputs.file }}
-        run: bash scripts/check-apk-contents.sh "$GITHUB_WORKSPACE/$APK" app/libs/libv2ray.aar "${GITHUB_REF_TYPE:-}"
+          APKS: ${{ steps.apk.outputs.apks }}
+        run: |
+          [ -n "$APKS" ] || { echo "::error::no APK to read"; exit 1; }
+          rc=0
+          for pair in $APKS; do
+            bash scripts/check-apk-contents.sh "$GITHUB_WORKSPACE/${pair#*:}" app/libs/libv2ray.aar "${GITHUB_REF_TYPE:-}" "${pair%%:*}" || rc=1
+          done
+          exit $rc
 
       - name: Verify the APK's certificate (release key)
         if: steps.keystore.outputs.path != ''
@@ -322,34 +253,45 @@ jobs:
           # the public SHA-256 of IRNetFree's permanent release certificate (CN=IRNetFree,
           # valid until 2054); a different one means the build was not signed with it
           EXPECTED_CERT_SHA256: aabda682057fde3ea565c0d972ea103eed0d6c9ee20232bee98f0b6fc8ce3fc6
+          APKS: ${{ steps.apk.outputs.apks }}
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           apksigner="$(ls -d "$sdk"/build-tools/*/ 2>/dev/null | sort -V | tail -n1)apksigner"
           [ -x "$apksigner" ] || { echo "::error::apksigner not found under $sdk/build-tools"; exit 1; }
-          out="$("$apksigner" verify --print-certs "$GITHUB_WORKSPACE/${{ steps.apk.outputs.file }}" 2>&1)" || { echo "$out"; echo "::error::apksigner could not verify the APK"; exit 1; }
-          # The whole answer goes in the log: a certificate is public, and when apksigner's
-          # wording is not the one read below, the log shows what it said instead.
-          echo "$out"
-          # Every signer's certificate, whatever apksigner calls the line ("Signer #1 …",
-          # "Signer (minSdkVersion=…) …", "V2 Signer: …" — the last is what the runner's
-          # build-tools print), a source stamp's certificate aside: all must be this one key.
-          got="$(echo "$out" | grep -v -i 'source stamp' | sed -n 's/^.*certificate SHA-256 digest: *//p' | tr -d ' :' | tr 'A-F' 'a-f' | sort -u)"
-          if [ "$got" != "$EXPECTED_CERT_SHA256" ]; then
-            echo "::error::the APK is signed with $got, not IRNetFree's release certificate $EXPECTED_CERT_SHA256"
-            exit 1
-          fi
-          echo "APK signed with IRNetFree's release certificate ($got)" >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$APKS" ] || { echo "::error::no APK to read"; exit 1; }
+          # every APK published, each on its own: one signed with another key would not install as an update
+          for pair in $APKS; do
+            apk="${pair#*:}"
+            out="$("$apksigner" verify --print-certs "$GITHUB_WORKSPACE/$apk" 2>&1)" || { echo "$out"; echo "::error::apksigner could not verify $apk"; exit 1; }
+            # The whole answer goes in the log: a certificate is public, and when apksigner's
+            # wording is not the one read below, the log shows what it said instead.
+            echo "$out"
+            # Every signer's certificate, whatever apksigner calls the line ("Signer #1 …",
+            # "Signer (minSdkVersion=…) …", "V2 Signer: …" — the last is what the runner's
+            # build-tools print), a source stamp's certificate aside: all must be this one key.
+            got="$(echo "$out" | grep -v -i 'source stamp' | sed -n 's/^.*certificate SHA-256 digest: *//p' | tr -d ' :' | tr 'A-F' 'a-f' | sort -u)"
+            if [ "$got" != "$EXPECTED_CERT_SHA256" ]; then
+              echo "::error::$apk is signed with $got, not IRNetFree's release certificate $EXPECTED_CERT_SHA256"
+              exit 1
+            fi
+            echo "$apk signed with IRNetFree's release certificate ($got)" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Verify the APK's versionCode
         # Android refuses an APK whose versionCode is lower than the installed one ("App not
         # installed as package appears to be invalid"). v1.47.1 and v1.47.2 carried this
         # workflow's run number, 11 and 12, after the repository had been recreated; phones
-        # held up to 155 from the repository before it. What the APK really carries is read
-        # here, and a tag's APK must carry the tag's version and the code made of it.
+        # held up to 155 from the repository before it. What every APK really carries is read
+        # here, and a tag's APKs must carry the tag's version and the code made of it.
+        env:
+          APKS: ${{ steps.apk.outputs.apks }}
         run: |
           want=""
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then want="${GITHUB_REF_NAME#v}"; fi
-          bash scripts/check-version-code.sh "$GITHUB_WORKSPACE/${{ steps.apk.outputs.file }}" "$want"
+          [ -n "$APKS" ] || { echo "::error::no APK to read"; exit 1; }
+          for pair in $APKS; do
+            bash scripts/check-version-code.sh "$GITHUB_WORKSPACE/${pair#*:}" "$want"
+          done
 
       - name: APK checksum
         # Like the desktop installers' SHA256SUMS-<os>.txt: anyone who downloads

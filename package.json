@@ -28,9 +28,11 @@
     "dist:mac:x64": "electron-builder --mac --x64",
     "dist:mac:arm64": "electron-builder --mac --arm64",
     "dist:linux": "electron-builder --linux",
-    "pack": "electron-builder --dir"
+    "pack": "electron-builder --dir",
+    "fetch-win-tun": "node scripts/fetch-win-tun.js"
   },
   "build": {
+    "beforePack": "scripts/fetch-win-tun.js",
     "afterPack": "scripts/build-mac-native.js",
     "afterSign": "scripts/verify-mac-native.js",
     "appId": "com.irnetfree.client",
@@ -47,20 +49,29 @@
     "files": [
       "src/**/*",
       "assets/**/*",
-      "!**/*.map"
+      "!**/*.map",
+      "!src/server/**"
     ],
-    "extraResources": [
-      {
-        "from": "bin",
-        "to": "bin",
-        "filter": [
-          "**/*"
-        ]
-      }
+    "electronLanguages": [
+      "en",
+      "en-US",
+      "fa"
     ],
     "win": {
       "icon": "assets/icon.ico",
       "requestedExecutionLevel": "requireAdministrator",
+      "extraResources": [
+        {
+          "from": "bin",
+          "to": "bin",
+          "filter": [
+            "tun2socks.exe",
+            "wintun.dll",
+            "LICENSE-tun2socks.txt",
+            "LICENSE-wintun.txt"
+          ]
+        }
+      ],
       "target": [
         {
           "target": "nsis",
@@ -127,6 +138,9 @@
       "category": "Network",
       "synopsis": "Desktop VPN client for Xray configs",
       "maintainer": "IRNetFree <irnetfree@users.noreply.github.com>",
+      "files": [
+        "src/server/**/*"
+      ],
       "target": [
         {
           "target": "AppImage",

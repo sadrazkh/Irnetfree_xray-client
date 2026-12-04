@@ -71,7 +71,8 @@ Get the latest version from the **[releases page](https://github.com/sadrazkh/Ir
 | 🍏 **macOS, Intel** | `IRNetFree-x.y.z-x64.dmg` | Same guide |
 | 🐧 **Linux** | `IRNetFree-x.y.z-amd64.deb` | Debian and Ubuntu |
 | | `IRNetFree-x.y.z-x86_64.AppImage` | Most distributions |
-| 🤖 **Android** | `IRNetFree-x.y.z.apk` | Android 8 or newer |
+| 🤖 **Android** | `IRNetFree-arm64-v8a-x.y.z.apk` | Android 8 or newer, most phones |
+| | `IRNetFree-x.y.z.apk` | Universal, for any phone (`armeabi-v7a` and `x86_64` have their own file too) |
 | 📡 **OpenWrt router** | `irnetfree_x.y.z_all.ipk` | [Router guide](docs/openwrt.md) |
 
 <details>
@@ -296,12 +297,14 @@ Open **Logs → Share** and [send a report](https://github.com/sadrazkh/Irnetfre
 ## 🛠️ Build from source
 
 ```bash
-git clone https://github.com/sadrazkh/Irnetfree_xray-client.git
+git clone --filter=blob:none https://github.com/sadrazkh/Irnetfree_xray-client.git
 cd Irnetfree_xray-client
 npm install
 npm run get-xray
 npm start
 ```
+
+`--filter=blob:none` downloads only this version's files, not every file the repository ever held (older ones come when something asks for them): the clone takes seconds, not minutes. On Windows, `npm run fetch-win-tun` fetches `tun2socks.exe` and `wintun.dll` against pinned checksums; `npm run dist:win` does it by itself.
 
 `npm test` needs Node.js 21 or newer.
 

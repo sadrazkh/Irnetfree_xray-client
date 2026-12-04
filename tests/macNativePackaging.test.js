@@ -38,6 +38,34 @@ test('app signing preserves the pinned native binaries and signs the containing 
   assert.equal(options.optionsForFile(app).hardenedRuntime, false);
 });
 
+/**
+ * build.electronLanguages leaves Chromium's locale packs in the Electron
+ * framework on macOS (electron-builder 24 trims Contents/Resources only), so
+ * afterPack trims them itself, before the signer re-signs the framework.
+ */
+test('afterPack keeps English and Persian of the Electron framework\'s locale packs, and nothing else goes', () => {
+  const app = fs.mkdtempSync(path.join(os.tmpdir(), 'irnetfree-locales-'));
+  try {
+    const res = path.join(app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Resources');
+    for (const l of ['en', 'en_GB', 'fa', 'de', 'pt_BR', 'zh_TW', 'Base']) {
+      fs.mkdirSync(path.join(res, `${l}.lproj`), { recursive: true });
+      fs.writeFileSync(path.join(res, `${l}.lproj`, 'locale.pak'), l);
+    }
+    fs.writeFileSync(path.join(res, 'Info.plist'), 'plist');
+    fs.writeFileSync(path.join(res, 'resources.pak'), 'pak');
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    const gone = afterPack.trimLocales(app, pkg.build.electronLanguages);
+    assert.deepEqual(gone.sort(), ['de', 'en_GB', 'pt_BR', 'zh_TW']);
+    assert.deepEqual(fs.readdirSync(res).sort(), ['Base.lproj', 'Info.plist', 'en.lproj', 'fa.lproj', 'resources.pak']);
+    assert.deepEqual(afterPack.trimLocales(app, undefined), [], 'no electronLanguages: every pack stays');
+    assert.deepEqual(afterPack.trimLocales(path.join(app, 'missing.app'), ['en']), [], 'no framework: nothing to do');
+  } finally { fs.rmSync(app, { recursive: true, force: true }); }
+  // trimmed before the native build and its signing, never after
+  const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'build-mac-native.js'), 'utf8');
+  const body = src.slice(src.indexOf('async function afterPack('));
+  assert.ok(body.indexOf('trimLocales(app') > 0 && body.indexOf('trimLocales(app') < body.indexOf('await buildNative('));
+});
+
 test('native packaging rejects unsupported build hosts', { skip: process.platform === 'darwin' }, async () => {
   await assert.rejects(afterPack.buildNative('unused.app', 'arm64'), /requires a Mac/);
 });

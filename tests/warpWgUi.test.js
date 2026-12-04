@@ -46,48 +46,7 @@ const bare = (s) => s.replace(/\*\*/g, '');
 
 /* ------------------------------------ a fake page ------------------------------------ */
 
-const camel = (s) => s.replace(/-([a-z])/g, (m, c) => c.toUpperCase());
-/** Enough of an element for edNode / appendSome and the code that reads back what they made. */
-function fakeEl(tag) {
-  const cls = new Set();
-  const parts = {};
-  const el = {
-    tagName: String(tag || 'div').toUpperCase(), children: [], attrs: {}, dataset: {}, style: {},
-    hidden: false, disabled: false, checked: false, value: '', id: '', title: '', html: '', _text: '',
-    onclick: null, onchange: null, oninput: null,
-    get className() { return [...cls].join(' '); },
-    set className(v) { cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
-    classList: {
-      add: (...c) => c.forEach((x) => cls.add(x)), remove: (...c) => c.forEach((x) => cls.delete(x)), contains: (c) => cls.has(c),
-      toggle: (c, on) => { const v = on === undefined ? !cls.has(c) : !!on; if (v) cls.add(c); else cls.delete(c); return v; }
-    },
-    get textContent() { return el._text + el.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join(''); },
-    set textContent(v) { el._text = String(v == null ? '' : v); el.children = []; },
-    set innerHTML(v) { el.html = String(v); el.children = []; },
-    get innerHTML() { return el.html; },
-    setAttribute(k, v) {
-      el.attrs[k] = String(v);
-      if (k === 'disabled') el.disabled = true;
-      if (k === 'id') el.id = String(v);
-      if (k.startsWith('data-')) el.dataset[camel(k.slice(5))] = String(v);
-    },
-    getAttribute(k) { return k in el.attrs ? el.attrs[k] : null; },
-    appendChild(c) { el.children.push(c); return c; },
-    append(...cs) { el.children.push(...cs.map((c) => (c && typeof c === 'object' ? c : String(c)))); },
-    querySelector(sel) { return parts[sel] || (parts[sel] = fakeEl('span')); },
-    remove() {}, scrollIntoView(o) { el.scrolled = o || true; }
-  };
-  return el;
-}
-/** Every element under `el` (itself included) that `pred` says yes to. */
-function all(el, pred, out = []) {
-  if (!el || typeof el !== 'object') return out;
-  if (pred(el)) out.push(el);
-  for (const c of el.children) all(c, pred, out);
-  return out;
-}
-const one = (el, pred, what) => { const f = all(el, pred); assert.ok(f.length, `nothing found: ${what}`); return f[0]; };
-const hasClass = (el, c) => el.className.split(/\s+/).includes(c);
+const { fakeEl, all, one, hasClass } = require('./fakeDom');
 const byId = (el, id) => one(el, (e) => e.id === id, '#' + id);
 const seg = (el, key) => one(el, (e) => e.dataset.warp === key, key);
 

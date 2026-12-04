@@ -1,1 +1,2 @@
-HSPLcom/irnetfree/vpn/ui/**;->**(**)**
+HSPLcom/irnetfree/vpn/**;->**(**)**
+Lcom/irnetfree/vpn/**;

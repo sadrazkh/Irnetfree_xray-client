@@ -52,7 +52,22 @@ android {
         targetSdk = 34
         versionCode = versionCodeOf(appVersionName)
         versionName = appVersionName
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        // The ABIs are named once, in splits below: AGP refuses ndk.abiFilters beside an ABI split.
+    }
+
+    // One APK per ABI, and the universal one (OQ-25, answered 2026-12-04; plan 07 B16b).
+    // sing-box and Xray-PattN (about 98 MB) exist for arm64 only, yet every phone
+    // downloaded them. The release publishes app-<abi>-release.apk as
+    // IRNetFree-<abi>-<ver>.apk and app-universal-release.apk as IRNetFree-<ver>.apk,
+    // the name the apps already installed look for (core/UpdateCheck.kt). Every APK
+    // carries the same versionCode, made of the version (D-031): no per-ABI offsets.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
     }
 
     if (hasReleaseSigning) {
@@ -68,6 +83,9 @@ android {
 
     buildTypes {
         release {
+            // R8 stays off until a release APK built with it has run on a device:
+            // libv2ray is called by reflection (KI-037) and hev.htproxy has no keep
+            // rule yet (plan 07 B16c (b), owed: KI-022).
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // signed with the real key when secrets are present, else the debug key
@@ -107,7 +125,13 @@ android {
         // The sing-box CLI ships as libsingbox.so in jniLibs; it must be extracted
         // to the (executable) nativeLibraryDir at install so it can be exec'd —
         // legacy packaging sets extractNativeLibs=true and stores libs uncompressed.
-        jniLibs { useLegacyPackaging = true }
+        jniLibs {
+            useLegacyPackaging = true
+            // The universal APK takes every ABI the dependencies carry (libv2ray.aar
+            // and conscrypt hold x86 too); abiFilters kept those out before the split.
+            // scripts/check-apk-contents.sh and test.yml refuse an APK with any other.
+            excludes += listOf("**/x86/**", "**/armeabi/**", "**/mips/**", "**/mips64/**", "**/riscv64/**")
+        }
     }
     // libv2ray.aar lives in app/libs (fetched by scripts/fetch-libs.sh)
     sourceSets["main"].jniLibs.srcDirs("src/main/jniLibs")
@@ -123,7 +147,10 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    // icons-core only: the 16 icons the app draws that it lacks are copied into
+    // ui/ExtendedIcons.kt. With R8 off (KI-022), icons-extended put its whole
+    // icon set into every APK for those 16 (plan 07 of the 2026-12-03 audit, B16c).
+    implementation("androidx.compose.material:material-icons-core")
     // StateFlow used by VpnState — make sure coroutines is on the compile classpath.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // QR code scanning (camera) — self-contained scanner activity + permission.

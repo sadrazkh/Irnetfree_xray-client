@@ -35,5 +35,38 @@ class UpdateCheckTest {
         assertEquals("https://e/apk", UpdateCheck.downloadUrl(rel))
         assertEquals("https://github.com/x/y/releases/tag/v1.18.1",
             UpdateCheck.downloadUrl(JSONObject().put("html_url", "https://github.com/x/y/releases/tag/v1.18.1")))
+        // a release before the split: its one APK, whatever the phone
+        assertEquals("https://e/apk", UpdateCheck.downloadUrl(rel, listOf("arm64-v8a", "armeabi-v7a", "armeabi")))
+    }
+
+    /** A release from v1.48.0 on, its APKs in the order GitHub lists them (by name). */
+    private fun split(): JSONObject {
+        val assets = JSONArray()
+        for (name in listOf("IRNetFree-1.48.0-amd64.deb", "IRNetFree-1.48.0.apk", "IRNetFree-arm64-v8a-1.48.0.apk",
+                "IRNetFree-armeabi-v7a-1.48.0.apk", "IRNetFree-Setup-1.48.0.exe", "IRNetFree-x86_64-1.48.0.apk"))
+            assets.put(JSONObject().put("name", name).put("browser_download_url", "https://e/$name"))
+        return JSONObject().put("html_url", "https://github.com/x/y/releases/tag/v1.48.0").put("assets", assets)
+    }
+
+    @Test fun downloadUrlTakesThePhonesOwnApk() {
+        val rel = split()
+        // Build.SUPPORTED_ABIS, best first, as phones report them
+        assertEquals("https://e/IRNetFree-arm64-v8a-1.48.0.apk", UpdateCheck.downloadUrl(rel, listOf("arm64-v8a", "armeabi-v7a", "armeabi")))
+        assertEquals("https://e/IRNetFree-armeabi-v7a-1.48.0.apk", UpdateCheck.downloadUrl(rel, listOf("armeabi-v7a", "armeabi")))
+        assertEquals("https://e/IRNetFree-x86_64-1.48.0.apk", UpdateCheck.downloadUrl(rel, listOf("x86_64", "x86", "arm64-v8a")))
+        // no APK of its own (a 32-bit x86 phone), or no ABIs known: the universal one, never another phone's
+        assertEquals("https://e/IRNetFree-1.48.0.apk", UpdateCheck.downloadUrl(rel, listOf("x86")))
+        assertEquals("https://e/IRNetFree-1.48.0.apk", UpdateCheck.downloadUrl(rel))
+        // the ABI is read up to the version: "armeabi" is not "armeabi-v7a", nor "x86" "x86_64"
+        assertEquals("https://e/IRNetFree-1.48.0.apk", UpdateCheck.downloadUrl(rel, listOf("x86", "armeabi")))
+    }
+
+    @Test fun theUniversalApkIsFoundWhereverItIsListed() {
+        val assets = JSONArray()
+        for (name in listOf("IRNetFree-arm64-v8a-1.48.0.apk", "IRNetFree-x86_64-1.48.0.apk", "IRNetFree-1.48.0.apk"))
+            assets.put(JSONObject().put("name", name).put("browser_download_url", "https://e/$name"))
+        val rel = JSONObject().put("html_url", "https://h").put("assets", assets)
+        assertEquals("https://e/IRNetFree-1.48.0.apk", UpdateCheck.downloadUrl(rel, listOf("mips")))
+        assertEquals("https://e/IRNetFree-arm64-v8a-1.48.0.apk", UpdateCheck.downloadUrl(rel, listOf("arm64-v8a")))
     }
 }

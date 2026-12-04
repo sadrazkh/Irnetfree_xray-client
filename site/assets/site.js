@@ -16,7 +16,10 @@
     ['mac-x64-zip', /^IRNetFree-[\d.]+-mac\.zip$/i],
     ['deb', /^IRNetFree-.+-amd64\.deb$/i],
     ['appimage', /^IRNetFree-.+\.AppImage$/i],
-    ['apk', /^IRNetFree-.+\.apk$/i],
+    // From v1.48.0 one APK per ABI beside the universal IRNetFree-<ver>.apk (OQ-25): the
+    // button offers arm64-v8a, which nearly every phone is; the universal one is the link under it.
+    ['apk', /^IRNetFree-arm64-v8a-\d.*\.apk$/i],
+    ['apk-universal', /^IRNetFree-\d.*\.apk$/i],
     ['ipk', /^irnetfree_.+\.ipk$/i]
   ];
 
@@ -28,6 +31,8 @@
         if (SLOTS[i][1].test(a.name)) { if (!out[SLOTS[i][0]]) out[SLOTS[i][0]] = a; return; }
       }
     });
+    // a release before the split has the universal APK only: the button takes it
+    if (!out.apk && out['apk-universal']) out.apk = out['apk-universal'];
     return out;
   }
 

@@ -30,7 +30,7 @@ The work is done in ten phases, one after the other. **Each phase starts only wh
 | 7 | in merge order | Android UI, and the smaller parity items | 05 A2–A17; 06 O8, O10–O16, I1, I6, I8–I16, G1 | — |
 | 8 | beta.8 | Desktop structure | 01 Part B; 03 Part C, U13 | **done** (Part B steps 1–4 of 11, KI-001; U13 half, KI-101) |
 | 9 | in merge order | Android structure | 04 `XrayVpnService.kt` split, C7, C10, R15; 05 `MainActivity.kt` split | — |
-| 10 | in merge order | Package size | 07 B4, B9, B14, B15, B16a–c, B17 | — |
+| 10 | beta.9 | Package size | 07 B4, B9, B14, B15, B16a–c, B17 | **done** (R8 stays off, KI-114) |
 
 From 2026-12-04 phases 6 to 10 ran side by side (the owner: as many at once as can be), so each takes the next beta
 number in the order it merges; `v1.48.0` is tagged after the last of them.

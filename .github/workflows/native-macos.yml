@@ -32,8 +32,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+      # No `npm test` here: test.yml runs it on macOS for every push and pull
+      # request, and ran it twice more here for nothing (plan 07 B15).
       - run: npm ci
-      - run: npm test
       - name: Validate native request handling
         shell: bash
         run: |
@@ -60,6 +62,10 @@ jobs:
             found=$((found + 1))
           done < <(find dist -maxdepth 3 -name IRNetFree.app -type d -print0)
           test "$found" -gt 0
+      - name: What the package carries
+        # the app's files, no Windows TUN binaries, no src/server (B4, B16a)
+        shell: bash
+        run: node scripts/check-desktop-package.js dist mac
       - name: Checksums
         shell: bash
         run: |
