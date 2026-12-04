@@ -353,14 +353,19 @@ class XrayVpnService : VpnService() {
             }
             ACTION_CONNECT -> {
                 val gen = if (intent.hasExtra(EXTRA_GEN)) intent.getLongExtra(EXTRA_GEN, 0L) else generation.next()
+                // What prepare() made for this move, handed over inside the
+                // process (Handover, plan 04 R5): the start itself carries only
+                // the action, the generation and the label. Nothing handed (a
+                // start from elsewhere): the start's own extras, as before.
+                val full: Intent = handed.take(gen) ?: intent
                 // startForegroundService() obliges a startForeground() here either
                 // way. A connect overtaken before it even arrived posts what is up
                 // again instead of naming its own server over the one carrying
                 // the traffic (its start below is dropped).
                 val s = shown
-                if (gen == generation.get()) goForeground(intent.getStringExtra(EXTRA_LABEL) ?: "IRNetFree", action = "Cancel")
+                if (gen == generation.get()) goForeground(full.getStringExtra(EXTRA_LABEL) ?: "IRNetFree", action = "Cancel")
                 else goForeground(s.text, s.action, s.connected)
-                onWorker("connect") { startTunnel(intent, gen, startId, unattended = false) }
+                onWorker("connect") { startTunnel(full, gen, startId, unattended = false) }
             }
             // Always-on VPN / "Block connections without VPN" (the system starts
             // us with android.net.VpnService, at boot too), or a START_STICKY
@@ -2166,6 +2171,9 @@ class XrayVpnService : VpnService() {
          */
         @Volatile private var asked: Asked? = null
 
+        /** Each connect's prepared start, by generation, from connect() to onStartCommand (Handover, plan 04 R5). */
+        private val handed = Handover<Intent>()
+
         @Volatile private var pendingRestart = false
 
         /** An instance exists (onCreate … onDestroy): a failed connect has something to stop only then. */
@@ -2378,7 +2386,17 @@ class XrayVpnService : VpnService() {
                     val intent = prepare(ctx, store, plan, label, gen)
                     if (gen != generation.get()) { VpnState.addLog("Connect cancelled"); return@Thread }
                     intent.putExtra(EXTRA_GEN, gen)
-                    ctx.startForegroundService(intent)
+                    // The config and the rest stay in this process (Handover, plan 04
+                    // R5): through system_server a large group or pool config could
+                    // outgrow the binder buffer and fail as a bare "connect failed".
+                    handed.put(gen, intent)
+                    try {
+                        ctx.startForegroundService(Intent(ctx, XrayVpnService::class.java).setAction(ACTION_CONNECT)
+                            .putExtra(EXTRA_GEN, gen).putExtra(EXTRA_LABEL, intent.getStringExtra(EXTRA_LABEL) ?: label))
+                    } catch (e: Throwable) {
+                        handed.drop(gen)
+                        throw e
+                    }
                 } catch (e: Throwable) {
                     // Overtaken while prepare() ran — it stops at its next check now: the same
                     // line as one that ran to its end overtaken, and nothing more (the move
