@@ -604,7 +604,7 @@ test('the desktop packages are built and read before any tag, by the same workfl
   const on = pkg.slice(pkg.indexOf('\non:\n'), pkg.indexOf('\npermissions:'));
   assert.match(on, /^ {2}push:\n {4}branches: \['\*\*'\]\n {4}paths:\n/m, 'every branch, never a tag (the release calls it on a tag)');
   for (const p of ['package.json', 'package-lock.json', 'bin/**', 'assets/**', 'native/macos/**', 'scripts/build-mac-native.js',
-    'scripts/verify-mac-native.js', 'scripts/gen-icons.js', 'scripts/check-desktop-package.js', '.github/workflows/package.yml']) {
+    'scripts/verify-mac-native.js', 'scripts/gen-icons.js', 'scripts/check-desktop-package.js', 'scripts/fetch-win-tun.js', '.github/workflows/package.yml']) {
     assert.ok(on.includes(`      - '${p}'\n`), `a change to ${p} builds the packages`);
   }
   assert.match(on, /^ {2}workflow_dispatch:/m);

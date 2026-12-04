@@ -25,6 +25,7 @@ on:
       - 'scripts/verify-mac-native.js'
       - 'scripts/gen-icons.js'
       - 'scripts/check-desktop-package.js'
+      - 'scripts/fetch-win-tun.js'
       - '.github/workflows/package.yml'
   workflow_call:
   workflow_dispatch:
