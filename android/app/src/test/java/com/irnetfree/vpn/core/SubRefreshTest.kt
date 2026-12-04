@@ -429,4 +429,42 @@ class SubRefreshTest {
         assertEquals(failed.lastTried, back.lastTried); assertEquals("HTTP 403", back.lastError)
         assertEquals("", Subscription.fromJson(sub.toJson()).lastError)
     }
+
+    /* plan 04 C1: the merge in time to the list's length, with the same answers */
+
+    @Test fun twoThousandUnchangedServersKeepTheirIds_C1() {
+        val links = (1..2000).map { n: Int -> link("s$n.example", "Node $n", uuid = "u-$n") }
+        val old = links.map { l: String -> parse(l) }
+        val m = SubRefresh.merge(old, links.map { l: String -> LinkParser.parseLink(l) }, sub.id)
+        assertEquals(old.map { s: ServerConfig -> s.id }, m.servers.map { s: ServerConfig -> s.id })
+        assertEquals(2000, m.kept); assertEquals(0, m.added); assertEquals(0, m.dropped)
+        assertTrue(m.servers.all { s: ServerConfig -> s.subId == sub.id })
+    }
+
+    @Test fun aRenumberedPanelAtScaleKeepsEachIdWithItsOwnServer_C1() {
+        val hosts = (1..500).map { n: Int -> "h$n.example" }
+        val old = hosts.mapIndexed { i: Int, h: String -> parse(link(h, "Node ${i + 1}")) }
+        // server 5 leaves and the panel numbers the rest again: each is told by its link
+        val left = hosts.filterIndexed { i: Int, _: String -> i != 4 }
+        val fresh = left.mapIndexed { i: Int, h: String -> LinkParser.parseLink(link(h, "Node ${i + 1}")) }
+        val m = SubRefresh.merge(old, fresh, sub.id)
+        assertEquals(old.filterIndexed { i: Int, _: ServerConfig -> i != 4 }.map { s: ServerConfig -> s.id }, m.servers.map { s: ServerConfig -> s.id })
+        assertEquals(499, m.kept); assertEquals(0, m.added); assertEquals(1, m.dropped)
+    }
+
+    @Test fun theFirstFreeOldServerWins_inTheirOrder_C1() {
+        val a = link("a.example", "A"); val b = link("b.example", "B")
+        val old = listOf(parse(a), parse(a), parse(b))
+        // the same link twice keeps two servers; the panel's new order keeps each id with its own
+        val m = SubRefresh.merge(old, listOf(LinkParser.parseLink(b), LinkParser.parseLink(a), LinkParser.parseLink(a)), sub.id)
+        assertEquals(listOf(old[2].id, old[0].id, old[1].id), m.servers.map { s: ServerConfig -> s.id })
+        // the two A's under a changed SNI: a name two share says nothing; the identity, in order
+        val a2 = link("a.example", "A", sni = "www.example.com")
+        val m2 = SubRefresh.merge(old, listOf(LinkParser.parseLink(a2), LinkParser.parseLink(a2), LinkParser.parseLink(b)), sub.id)
+        assertEquals(listOf(old[0].id, old[1].id, old[2].id), m2.servers.map { s: ServerConfig -> s.id })
+        // one A left: the first old one keeps its id, the second is dropped
+        val m3 = SubRefresh.merge(old, listOf(LinkParser.parseLink(a2)), sub.id)
+        assertEquals(listOf(old[0].id), m3.servers.map { s: ServerConfig -> s.id })
+        assertEquals(2, m3.dropped)
+    }
 }
