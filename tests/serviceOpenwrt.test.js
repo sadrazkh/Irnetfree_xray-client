@@ -110,7 +110,7 @@ test('the inspector’s gateway line follows the LIVE tunnel, not the TUN switch
   // It used to read `s.tunMode`: "on" while the gateway had failed, or before
   // anything was connected. The expression is evaluated here against states.
   const vm = require('node:vm');
-  const APP = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  const APP = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   const body = APP.slice(APP.indexOf('function renderInspector()'), APP.indexOf('/* status events from main */'));
   const m = /const gatewayUp = ([^;]+);/.exec(body);
   assert.ok(m, 'renderInspector computes gatewayUp');

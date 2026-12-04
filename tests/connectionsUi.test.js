@@ -488,7 +488,7 @@ test('the markup: two tabs in the Logs page\'s head, the log and the connections
 });
 
 test('app.js: mounts the tab after the Users page, switches the tabs, opens it with the view, hands it each connection change and the language', () => {
-  const app = R('src', 'renderer', 'app.js');
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   assert.match(app, /mountLanUsers\(\);\n {2}mountConns\(\);/);
   assert.match(app, /let logsTabNow = 'log';[^\n]*\nfunction showView\(view\) \{/, 'declared before anything can show a view');
   assert.match(app, /if \(view === 'logs' && logsTabNow === 'conns' && window\.connsPage\) window\.connsPage\.open\(\);/);

@@ -52,7 +52,7 @@ function text() {
  * id it looks up, every class it builds), so a split step does not quietly
  * leave the moved code unchecked. A new split file joins this list.
  */
-const APP_PARTS = ['ui.js', 'serverEditor.js', 'addDialogs.js', 'routingPage.js', 'chainsGroups.js', 'app.js'];
+const APP_PARTS = ['ui.js', 'serverEditor.js', 'addDialogs.js', 'routingPage.js', 'chainsGroups.js', 'homeFlow.js', 'app.js'];
 let appJoined = null;
 /** app.js with the scripts split out of it, in index.html's order, one '\n' between files. */
 function app() {

@@ -560,7 +560,7 @@ test('the markup hosts the card in Settings, loads it before app.js, and the set
   assert.match(exp, /const multiWan = document\.getElementById\('multiWanCard'\);/);
   assert.match(exp, /filter\(card => card !== multiWan\)/, 'the positional names keep naming the cards they did');
   assert.match(exp, /\[multiWan,'network'\]/);
-  const app = R('src', 'renderer', 'app.js');
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   assert.match(app, /window\.multiWanCard\.mount\(\$\('#multiWanCard'\), \{/);
   assert.match(app, /if \(view === 'settings' && window\.multiWanCard && !window\.multiWanCard\.loaded\(\)\) window\.multiWanCard\.refresh\(\);/, 'the internets are read when Settings first opens');
   assert.match(app, /window\.multiWanCard\.live\(state\.connected \? s\.multiWan : null\);/);

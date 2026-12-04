@@ -1799,7 +1799,7 @@ test('the wiring: the four calls in the preload and the router’s bridge; app.j
     assert.match(preload, new RegExp(`${name}: \\(${arg}\\) => ipcRenderer\\.invoke${call},`), name);
     assert.match(web, new RegExp(`${name}: \\(${arg}\\) => invoke${call},`), name);
   }
-  const app = R('src', 'renderer', 'app.js');
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   assert.match(app, /window\.lanUsersPage\.mount\(\$\('#lanUsersPage'\), \{/);
   assert.match(app, /targets: \(\) => configOptions\(\),/, 'the app’s own config list');
   assert.match(app, /picker: \(o\) => makeSearchSelect\(o\),/, 'and its own picker');
