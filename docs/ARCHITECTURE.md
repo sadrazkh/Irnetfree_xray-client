@@ -176,7 +176,7 @@ Evidence [V]: header and `setLanUsers` in `tunOpenwrt.js`; header of `killSwitch
 
 ```mermaid
 flowchart TD
-  A["connect: MainActivity, Quick Settings tile, Always-on"] --> B["XrayVpnService.prepare<br/>CertPin, DNS, Mux, HelloCut, plan"]
+  A["connect: the screens and the Quick Settings tile (doConnect), Always-on"] --> B["ConnectPrepare.prepare → LaunchSpec<br/>CertPin, DNS, Mux, HelloCut, plan"]
   B --> C["EngineChoice"]
   C --> D["startCore"]
   D --> D1["XrayCore libv2ray in-process, tunFd 0"]
@@ -187,7 +187,7 @@ flowchart TD
   F --> G["Watchers: NetWatch, StallWatch, group watch"]
 ```
 
-Evidence [V]: `XrayVpnService.kt` class comment, `prepare`, `startCore`; `TunnelSetup.kt`; `core/LocalAuth.kt`; `android/scripts/fetch-libs.sh`. Commands run on one worker thread with a generation number; native stops are bounded (`EngineReset.bounded`).
+Evidence [V]: `XrayVpnService.kt` class comment, `startTunnel`, `startCore`; `ConnectPrepare.kt` `prepare`; `LaunchSpec.kt`; `TunnelSetup.kt`; `core/LocalAuth.kt`; `android/scripts/fetch-libs.sh`. Commands run on one worker thread with a generation number; native stops are bounded (`EngineReset.bounded`). `prepare()` hands the service one `LaunchSpec` inside the process (`Handover`, D-047); the start Intent carries the action, the generation and the label.
 
 Cores ship inside the APK, because Android 10 and newer will not execute files an app downloaded [V: comment in `android/scripts/fetch-libs.sh`].
 
@@ -225,3 +225,19 @@ Evidence [V]: `relay/server.js`, `src/server/remote/agent.js`, `frames.js`. The 
 Largest files [V: `wc -l`]: `src/renderer/app.js` 11,112; `android/.../ui/MainActivity.kt` 5,185; `src/server/service.js` 4,675; `src/main/main.js` 4,607; `src/renderer/i18n.js` 3,432; `src/renderer/lanUsers.js` 3,349.
 
 Since v1.48.0-beta.8 [V: `wc -l`, `index.html`]: `app.js` is 1,753 lines, split into classic scripts loaded before it (D-041): `ui.js` (after `i18n.js`: `$`, `t`, toast, formatters, `window.IRNF_UI`), then before `app.js` `serverEditor.js` 1,769, `addDialogs.js`, `routingPage.js` 2,039, `chainsGroups.js`, `homeFlow.js`, `settingsPage.js`, `serversPage.js`. What both hosts share sits in `src/main/host/` (D-040): `defaultSettings.js`, `storeView.js`, `connState.js`, `connectPrep.js` (`buildPlan`) beside `planInfo.js`, `refusal.js`, `rebuildPolicy.js`, `reconnect.js`; `main.js` 4,355 lines, `service.js` 4,405. Pure modules (`parser`, `configBuilder`, `groups`, `routingProfiles`, ...) take no store or Electron, which is what makes the test suite possible [V: headers of those files].
+
+Android since v1.48.0-beta.11 [V: `wc -l`, the files' headers] (plans 04 and 05, D-046; code moved unchanged, same packages):
+
+| File (`android/app/src/main/java/com/irnetfree/vpn/`) | Lines | Holds |
+|---|---|---|
+| `ui/MainActivity.kt` | 247 | the activity, `AppTheme`, `CrashScreen`, the tab frame (`App`), connect-on-open (was 5,648 lines) |
+| `ui/AppWork.kt` | 757 | the work behind the screens: `doConnect` (the one place a connect starts, the tile's too), ⚡ fastest, tests, subscription refresh, the store revision |
+| `ui/HomeScreen.kt`, `ServersScreen.kt`, `RoutingScreen.kt`, `ChainsScreen.kt`, `SubsScreen.kt`, `SettingsScreen.kt`, `ModulesScreen.kt`, `LogsScreen.kt`, `PoolScreen.kt` | 939, 597, 494, 292, 176, 256, 136, 58, 69 | one screen each (Home with its selection sheet and battery helpers) |
+| `ui/EditSheets.kt`, `ProEditor.kt`, `AddSheets.kt`, `WarpSheet.kt`, `Qr.kt`, `RouteShareUi.kt`, `MoreMenu.kt`, `ApplyBar.kt`, `Consent.kt` | 399, 283, 230, 304, 89, 177, 121, 43, 68 | sheets, dialogs and bars the screens open |
+| `ui/Widgets.kt`, `UiWords.kt`, `PickerOptions.kt` | 205, 158, 115 | shared widgets, words and formatters, store-bound picker options |
+| `vpn/XrayVpnService.kt` | 1,867 | the service: lifecycle, `startTunnel`, the core, teardown, fail and rebuild, `NetWatcher`, the companion's `connect` / `disconnect` (was 2,754) |
+| `vpn/ConnectPrepare.kt` | 324 | `prepare()` and its helpers (pins, WireGuard names, LAN share, free ports) |
+| `vpn/LaunchSpec.kt` | 89 | what a start is built from, with its defaults (D-047) |
+| `vpn/SessionChecks.kt` | 397 | self-check, traffic figures, group watch and reload, stall watchdog, a rebuild's check (extensions of the service) |
+| `vpn/EngineRestart.kt`, `VpnNotifications.kt`, `GeoAssets.kt` | 151, 103, 33 | a stuck engine's restart; the notifications; geo files |
+| `vpn/TunnelSetup.kt`, `Generation.kt`, `SessionRules.kt`, `LocalPort.kt` | 264, 65, 188, 87 | pure helpers of the session (was one file of 596) |

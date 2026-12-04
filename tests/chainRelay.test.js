@@ -145,7 +145,7 @@ test('the desktop and the router hand every connect and reload a relay port of i
     assert.equal((src.match(/const connectPorts = portKeeper\(\);/g) || []).length, 1, f + ': one keeper per host');
     assert.equal((src.match(/const \[freePort, chainRelayPort\] = await getFreePorts\(2\);/g) || []).length, 1, f + ': reload');
   }
-  const kt = R('android/app/src/main/java/com/irnetfree/vpn/vpn/XrayVpnService.kt');
+  const kt = R('android/app/src/main/java/com/irnetfree/vpn/vpn/ConnectPrepare.kt');   // prepare(), moved out of XrayVpnService.kt (phase 9)
   assert.match(kt, /val relayPort = if \(engine == EngineChoice\.SINGBOX\) 0 else freeLocalPort\(setOf\(s\.socksPort, s\.httpPort, metricsPort\)\)/);
   assert.match(kt, /metricsPort = metricsPort, relayPort = relayPort,/);
 });

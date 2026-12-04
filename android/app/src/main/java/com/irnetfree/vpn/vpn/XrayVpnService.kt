@@ -1,8 +1,5 @@
 package com.irnetfree.vpn.vpn
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -17,30 +14,20 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
-import com.irnetfree.vpn.core.AppSettings
-import com.irnetfree.vpn.core.CertPin
-import com.irnetfree.vpn.core.ChainConfig
-import com.irnetfree.vpn.core.ConfigBuilder
-import com.irnetfree.vpn.core.ConnectionPlan
-import com.irnetfree.vpn.core.DnsPlan
 import com.irnetfree.vpn.core.EngineChoice
 import com.irnetfree.vpn.core.GroupEvict
-import com.irnetfree.vpn.core.Groups
-import com.irnetfree.vpn.core.HelloCut
 import com.irnetfree.vpn.core.LanShare
 import com.irnetfree.vpn.core.LocalAuth
 import com.irnetfree.vpn.core.LocalProxyAuth
-import com.irnetfree.vpn.core.Mux
-import com.irnetfree.vpn.core.PoolEntry
-import com.irnetfree.vpn.core.RoutingProfile
-import com.irnetfree.vpn.core.SettingsApply
-import com.irnetfree.vpn.core.ServerConfig
-import com.irnetfree.vpn.core.TrustedDns
 import com.irnetfree.vpn.core.t
 import com.irnetfree.vpn.core.tf
 import com.irnetfree.vpn.net.Diagnostics
 import com.irnetfree.vpn.core.Store
 import com.irnetfree.vpn.ui.MainActivity
+import com.irnetfree.vpn.vpn.EngineRestart.restartProcess
+import com.irnetfree.vpn.vpn.EngineRestart.scheduleEngineRestart
+import com.irnetfree.vpn.vpn.VpnNotifications.ensureChannel
+import com.irnetfree.vpn.vpn.VpnNotifications.notifyError
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -48,11 +35,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
@@ -156,9 +141,9 @@ class XrayVpnService : VpnService() {
     @Volatile private var xray: XrayCore? = null
     @Volatile private var singbox: SingboxCore? = null
     @Volatile private var pattn: XrayPattnCore? = null
-    @Volatile private var tunnelRunning = false
+    @Volatile internal var tunnelRunning = false
     /** What the running tunnel was started with, to restart a subprocess core that died under it. */
-    @Volatile private var running: Launch? = null
+    @Volatile internal var running: Launch? = null
     /** The credentials this instance handed LocalProxyAuth; released at teardown. */
     @Volatile private var auth: LocalAuth? = null
     private var coreRestartedAt = 0L
@@ -175,24 +160,24 @@ class XrayVpnService : VpnService() {
      * of the process: without the handler a coroutine's exception goes to its
      * thread's own, and on Android that kills the process, tunnel and all.
      */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> unexpected("a session check", e) })
-    private var statsJob: Job? = null
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> unexpected("a session check", e) })
+    internal var statsJob: Job? = null
     /** The running session's self-check; cancelled with it, so a verdict never lands on the next one. */
-    private var checkJob: Job? = null
+    internal var checkJob: Job? = null
     /** The running session's group watch (watchGroups) — only while its config runs a group; cancelled with it. */
-    private var groupJob: Job? = null
+    internal var groupJob: Job? = null
     /** The running session's stall watchdog (watchStall); cancelled with it. */
-    private var stallJob: Job? = null
+    internal var stallJob: Job? = null
     /** A rebuild's check that its new tunnel answers (verifyRebuild); cancelled with the session. */
-    private var verifyJob: Job? = null
+    internal var verifyJob: Job? = null
     /**
      * Stall rebuilds in a row that cured nothing (rebuildForStall): each waits
      * longer than the last (StallWatch.rebuildWait); the first tick that carries
      * both ways resets it. Written on the main thread, read by the watchdog.
      */
-    @Volatile private var stallRebuilds = 0
+    @Volatile internal var stallRebuilds = 0
     /** What went into the TUN in the watchdog's last tick (StallWatch.Judge.inBytes): how long an ask may take (NetWatch.probeTimeout). */
-    @Volatile private var tickIn = 0L
+    @Volatile internal var tickIn = 0L
     /**
      * Held from a change of network until it has been dealt with: the settle
      * and the asks run on a Handler's uptime and a socket's timeouts, and with
@@ -210,7 +195,7 @@ class XrayVpnService : VpnService() {
             null
         }
     }
-    private val main = Handler(Looper.getMainLooper())
+    internal val main = Handler(Looper.getMainLooper())
     /** The newest start id: a teardown for an older command must not stop what a newer one started. */
     @Volatile private var lastStartId = 0
     /**
@@ -221,9 +206,9 @@ class XrayVpnService : VpnService() {
      */
     @Volatile private var newestStartId = 0
     /** The running session's network watcher (NetWatcher); null = none. */
-    @Volatile private var netWatcher: NetWatcher? = null
+    @Volatile internal var netWatcher: NetWatcher? = null
     /** When the network watcher last rebuilt the tunnel (elapsed real time, 0 = never): at most once a minute. Main thread. */
-    private var netRebuiltAt = 0L
+    internal var netRebuiltAt = 0L
     /** A crash loop's delayed reconnect, or a failed rebuild's next try (main thread only); dropped with the service. */
     private var pendingAutoStart: Runnable? = null
     /**
@@ -233,9 +218,9 @@ class XrayVpnService : VpnService() {
      * Set on the main thread with its move, under the generation's lock
      * (rebuildSession); cleared on the worker.
      */
-    @Volatile private var rebuilding: Rebuild? = null
+    @Volatile internal var rebuilding: Rebuild? = null
     /** What the notification says now: a CONNECT that was overtaken before it arrived posts this again, not its own server. */
-    @Volatile private var shown = Shown("IRNetFree", false, null)
+    @Volatile internal var shown = Shown("IRNetFree", false, null)
 
     /**
      * [gen]: the connect this session came from — a newer one, or a disconnect, overtakes it. [startId]: its start command.
@@ -245,14 +230,14 @@ class XrayVpnService : VpnService() {
      * them again; their ok is kept meanwhile.
      * [metricsPort] / [groups]: a config that runs a group — where its core's health check is read, and who
      * each `T~gm<i>` is (GroupEvict); 0 / empty: no group, nothing watched.
-     * [intent]: the start it came from, whole — what a rebuild replays when the stored selection is no longer this session (rebuildStays).
+     * [spec]: the start it came from, whole (LaunchSpec) — what a rebuild replays when the stored selection is no longer this session (rebuildStays).
      * [watched]: its plan has one way out to judge (StallWatch.watches, read in prepare): only then is it asked
      * about and rebuilt by the stall watchdog, and a rebuild of it checked (verifyRebuild).
      */
-    private class Launch(
+    internal class Launch(
         val engine: String, val config: String, val socksPort: Int, val gen: Long, val startId: Int, val lan: LanShare?,
         val muxTested: List<String> = emptyList(), val metricsPort: Int = 0, val groups: List<GroupEvict.Group> = emptyList(),
-        val intent: Intent, val watched: Boolean = true
+        val spec: LaunchSpec, val watched: Boolean = true
     ) {
         /** Its mux verdicts have been marked: one drop, one log line. */
         val muxMarked = AtomicBoolean(false)
@@ -262,20 +247,20 @@ class XrayVpnService : VpnService() {
      * A rebuild of a session that was really running — the network watcher's,
      * the stall watchdog's, a group reload, a core that died for good — from
      * the move [gen] until it is up (rebuildSession). [session]: that
-     * session's Launch.intent; [selection]: what it was asked for (null: not
+     * session's Launch.spec; [selection]: what it was asked for (null: not
      * known, replayed). [why]: for the log. [streak]: attempts that failed so
      * far (StickyRestart, RebuildRetry). [spent]: it has had all its tries —
      * the failure now ending it says so. Both worker only.
      */
-    private class Rebuild(val gen: Long, val why: String, val groupReload: Boolean, val session: Intent, val selection: String?) {
+    internal class Rebuild(val gen: Long, val why: String, val groupReload: Boolean, val session: LaunchSpec, val selection: String?) {
         var streak = 0
         var spent = false
     }
 
-    private class Shown(val text: String, val connected: Boolean, val action: String?)
+    internal class Shown(val text: String, val connected: Boolean, val action: String?)
 
     /** A connect move: its generation, and the selection (Store.selection) it connects (the companion's [asked]). */
-    private class Asked(val gen: Long, val selection: String)
+    internal class Asked(val gen: Long, val selection: String)
 
     override fun onCreate() {
         super.onCreate()
@@ -356,16 +341,16 @@ class XrayVpnService : VpnService() {
                 // What prepare() made for this move, handed over inside the
                 // process (Handover, plan 04 R5): the start itself carries only
                 // the action, the generation and the label. Nothing handed (a
-                // start from elsewhere): the start's own extras, as before.
-                val full: Intent = handed.take(gen) ?: intent
+                // start from elsewhere): the start's own extras, as before (LaunchSpec.fromIntent).
+                val spec: LaunchSpec = handed.take(gen) ?: LaunchSpec.fromIntent(intent)
                 // startForegroundService() obliges a startForeground() here either
                 // way. A connect overtaken before it even arrived posts what is up
                 // again instead of naming its own server over the one carrying
                 // the traffic (its start below is dropped).
                 val s = shown
-                if (gen == generation.get()) goForeground(full.getStringExtra(EXTRA_LABEL) ?: "IRNetFree", action = "Cancel")
+                if (gen == generation.get()) goForeground(spec.label, action = "Cancel")
                 else goForeground(s.text, s.action, s.connected)
-                onWorker("connect") { startTunnel(full, gen, startId, unattended = false) }
+                onWorker("connect") { startTunnel(spec, gen, startId, unattended = false) }
             }
             // Always-on VPN / "Block connections without VPN" (the system starts
             // us with android.net.VpnService, at boot too), or a START_STICKY
@@ -452,20 +437,6 @@ class XrayVpnService : VpnService() {
     }
 
     /**
-     * The flag restartProcess() wrote for the start after its kill
-     * (EngineReset.restartFlag), taken once; null when there is none, or it is
-     * stale. The same prefs, on the main thread, as stickyRestartWait reads.
-     */
-    private fun takeEngineRestartFlag(): Pair<String, String>? {
-        val p = getSharedPreferences("irnf-service", Context.MODE_PRIVATE)
-        val flag = p.getString(KEY_ENGINE_RESTART, null) ?: return null
-        val why = p.getString(KEY_ENGINE_WHY, null)
-        val at = p.getLong(KEY_ENGINE_AT, 0L)
-        p.edit().remove(KEY_ENGINE_RESTART).remove(KEY_ENGINE_WHY).remove(KEY_ENGINE_AT).commit()
-        return EngineReset.restartFlag(flag, why, at, System.currentTimeMillis())
-    }
-
-    /**
      * Every EngineReset.WEDGE_TICK_MS while this instance lives: a worker
      * command that has run for longer than anything the service does is
      * wedged — a native call that never came back past every bounded wait, or
@@ -477,36 +448,6 @@ class XrayVpnService : VpnService() {
             if (w != null) wedgedUnasked(w)
             main.postDelayed(this, EngineReset.WEDGE_TICK_MS)
         }
-    }
-
-    /**
-     * The worker is wedged and nobody has asked for anything (the tick): the
-     * process restarts itself as soon as every screen of ours is away —
-     * connecting again by itself, unless the latest move was a disconnect,
-     * which it then honours (STAY) — and says what to do while one is on it.
-     * Main thread.
-     */
-    private fun wedgedUnasked(w: String) {
-        EngineReset.markStuck(w)
-        if (uiAway()) {
-            restartProcess(this, if (generation.stopLatest) EngineReset.STAY else EngineReset.RECONNECT, w)
-            return
-        }
-        sayWedged(w)
-    }
-
-    /**
-     * Once: the worker is wedged and the next Disconnect restarts the process
-     * — in the log, on Home's health line (the ring's verdict) and in the
-     * notification, whose Disconnect is that next tap. Main thread.
-     */
-    private fun sayWedged(w: String) {
-        if (EngineReset.said) return
-        EngineReset.said = true
-        VpnState.addLog("⚠ $w — tap Disconnect again and IRNetFree restarts its engine (the app closes; open it again)")
-        VpnState.setHealth(false, t("engine.tapAgain"))
-        val s = shown
-        goForeground(t("engine.tapAgain"), action = "Disconnect", connected = s.connected)
     }
 
     /**
@@ -530,7 +471,7 @@ class XrayVpnService : VpnService() {
      */
     private fun autoStart(gen: Long, startId: Int, why: String, recovery: Boolean, groupReload: Boolean = false) {
         Thread {
-            val intent = try {
+            val spec = try {
                 // The process's one Store, the screens' own (Store.get): a second
                 // instance saved its copy of the lists (prepare's pins end in
                 // saveServers) over whatever the UI had saved since, and the UI
@@ -543,7 +484,7 @@ class XrayVpnService : VpnService() {
                 // over the newer connect's (checked and set under one lock, Generation).
                 if (!generation.ifCurrent(gen) { asked = Asked(gen, sel); VpnState.set(ConnState.CONNECTING, label) }) { onWorker("connect") { finishIfIdle(startId) }; return@Thread }
                 VpnState.addLog("Connecting by itself ($why): $label")
-                prepare(this@XrayVpnService, store, plan, label, gen, recovery = recovery, groupReload = groupReload)
+                ConnectPrepare.prepare(this@XrayVpnService, store, plan, label, gen, recovery = recovery, groupReload = groupReload)
             } catch (e: Throwable) {
                 // Overtaken while prepare() ran — it stops at its next check now: what
                 // startTunnel does with a start that ran to its end overtaken, never a
@@ -562,12 +503,12 @@ class XrayVpnService : VpnService() {
                 onWorker("connect") { if (forGood) endRebuild(gen); fail(gen, startId, msg, notify = true) }
                 return@Thread
             }
-            onWorker("connect") { startTunnel(intent, gen, startId, unattended = true) }
+            onWorker("connect") { startTunnel(spec, gen, startId, unattended = true) }
         }.also { it.isDaemon = true; it.name = "irnf-autostart" }.start()
     }
 
     /** Runs on the worker. [unattended]: nobody tapped Connect, so a failure is also a notification. */
-    private fun startTunnel(intent: Intent, gen: Long, startId: Int, unattended: Boolean) {
+    private fun startTunnel(spec: LaunchSpec, gen: Long, startId: Int, unattended: Boolean) {
         // Overtaken while prepare() ran: a disconnect, or a newer connect.
         if (gen != generation.get()) { VpnState.addLog("Connect superseded — not started"); finishIfIdle(startId); return }
         // The service was destroyed while this start was queued or being
@@ -586,23 +527,24 @@ class XrayVpnService : VpnService() {
         waitAwake = false
         var awake = false
         try {
-            val config0 = intent.getStringExtra(EXTRA_CONFIG) ?: return fail(gen, startId, "empty config", unattended)
-            val socksPort = intent.getIntExtra(EXTRA_SOCKS, 30808)
-            val dns = intent.getStringArrayListExtra(EXTRA_DNS) ?: arrayListOf("1.1.1.1", "8.8.8.8")
-            val label = intent.getStringExtra(EXTRA_LABEL) ?: "IRNetFree"
-            val ipv6 = intent.getBooleanExtra(EXTRA_IPV6, false)
-            val perAppMode = intent.getStringExtra(EXTRA_PERAPP_MODE) ?: "off"
-            val perApps = intent.getStringArrayListExtra(EXTRA_PERAPPS) ?: arrayListOf()
-            val engine = intent.getStringExtra(EXTRA_ENGINE) ?: "xray"
-            val user = intent.getStringExtra(EXTRA_SOCKS_USER)
-            val pass = intent.getStringExtra(EXTRA_SOCKS_PASS)
+            // What it is built from (LaunchSpec): every value set by prepare(); the defaults, once, are LaunchSpec's
+            val config0 = spec.config ?: return fail(gen, startId, "empty config", unattended)
+            val socksPort = spec.socksPort
+            val dns = spec.dns
+            val label = spec.label
+            val ipv6 = spec.ipv6
+            val perAppMode = spec.perAppMode
+            val perApps = spec.perApps
+            val engine = spec.engine
+            val user = spec.socksUser
+            val pass = spec.socksPass
             val sessionAuth = if (!user.isNullOrEmpty() && !pass.isNullOrEmpty()) LocalAuth(user, pass) else null
-            val lan0: LanShare? = intent.getStringExtra(EXTRA_LAN)?.let { j -> runCatching { LanShare.fromJson(JSONObject(j)) }.getOrNull() }
-            val muxTested: List<String> = intent.getStringArrayListExtra(EXTRA_MUX)?.toList() ?: emptyList()
-            val metricsPort = intent.getIntExtra(EXTRA_METRICS, 0)
-            val groups: List<GroupEvict.Group> = GroupEvict.mapFromJson(intent.getStringExtra(EXTRA_GROUPS))
-            val groupReload = intent.getBooleanExtra(EXTRA_GROUP_RELOAD, false)
-            val watched = intent.getBooleanExtra(EXTRA_WATCHED, true)
+            val lan0: LanShare? = spec.lan
+            val muxTested: List<String> = spec.muxTested
+            val metricsPort = spec.metricsPort
+            val groups: List<GroupEvict.Group> = spec.groups
+            val groupReload = spec.groupReload
+            val watched = spec.watched
 
             // A connect onto a live service: the old core and hev go first.
             // Otherwise the new core cannot bind the port, hev ignores a second
@@ -660,7 +602,7 @@ class XrayVpnService : VpnService() {
             // 1) Proxy core with a local SOCKS inbound (no internal tun).
             //    EngineChoice already decided which, and prepare() already checked
             //    it is bundled for this ABI; anything else here is a real failure.
-            val first = Launch(engine, config, socksPort, gen, startId, lan, muxTested, metricsPort, groups, intent, watched)
+            val first = Launch(engine, config, socksPort, gen, startId, lan, muxTested, metricsPort, groups, spec, watched)
             val firstErr = startCore(first)
             val launch: Launch
             if (firstErr != null && lan != null && gen == generation.get() && EngineReset.stuck == null) {
@@ -673,7 +615,7 @@ class XrayVpnService : VpnService() {
                 val held = LocalPort.takenNow(listOf(lan.socksPort, lan.httpPort), LocalPort.ANY, graceMs = 0L)
                 val why = if (held.isNotEmpty()) "port ${held.joinToString(" and ")} is in use by another app" else "the core would not start with it ($firstErr)"
                 VpnState.addLog("⚠ LAN sharing skipped: $why — connecting without it; choose other ports under Settings → LAN sharing")
-                launch = Launch(engine, TunnelSetup.withoutLan(config), socksPort, gen, startId, null, muxTested, metricsPort, groups, intent, watched)
+                launch = Launch(engine, TunnelSetup.withoutLan(config), socksPort, gen, startId, null, muxTested, metricsPort, groups, spec, watched)
                 startCore(launch)?.let { err: String -> return failOrStuck(gen, startId, err, unattended) }
             } else {
                 launch = first
@@ -835,7 +777,7 @@ class XrayVpnService : VpnService() {
      * them again; a reconnect of the service's own uses them as they are. Only
      * auto's (Launch.muxTested), once per session. Prefs only — any thread.
      */
-    private fun markMuxRecheck(l: Launch, why: String) {
+    internal fun markMuxRecheck(l: Launch, why: String) {
         if (l.muxTested.isEmpty() || l.muxMarked.getAndSet(true)) return
         runCatching { Store.get(this).markMuxRecheck(l.muxTested) }
             .onFailure { e -> Log.w(TAG, "could not mark the mux verdicts: ${e.message}") }
@@ -1026,7 +968,7 @@ class XrayVpnService : VpnService() {
     }
 
     /** The rebuild of the move [gen] is over — up, or ended for good: a failure after this is not tried again. Runs on the worker. */
-    private fun endRebuild(gen: Long) {
+    internal fun endRebuild(gen: Long) {
         if (rebuilding?.gen == gen) rebuilding = null
     }
 
@@ -1066,204 +1008,6 @@ class XrayVpnService : VpnService() {
     private fun waitForPort(port: Int, timeoutMs: Long = 5000): Boolean = LocalPort.waitOpen(port, timeoutMs)
 
     /**
-     * After connecting, say IN THE LOG where a failure actually is — this app is
-     * excluded from its own VPN, so it can't test the tunnel directly, but it can
-     * split the problem: reach the internet THROUGH the core's SOCKS port, then
-     * report whether the tunnel is carrying any packets at all.
-     *   core fails      -> the config/server is at fault
-     *   core OK, tx = 0 -> nothing is entering the TUN (VPN/route/per-app problem)
-     *   core OK, tx > 0 but rx = 0 -> packets enter but nothing comes back
-     *
-     * About [l] only: switched meanwhile (the check takes seconds, then waits
-     * twelve), its verdict — "Server unreachable" from the core being stopped
-     * under it — landed on the server switched to.
-     *
-     * [onlyApps]: "Only these apps" is in force — an empty TUN then only means
-     * none of the chosen apps has sent anything yet (TunnelSetup.carry).
-     */
-    private fun selfCheck(l: Launch, onlyApps: Boolean) {
-        val socksPort = l.socksPort
-        checkJob?.cancel()
-        checkJob = scope.launch {
-            val ms = Diagnostics.httpLatency(socksPort)
-            if (running !== l) return@launch
-            if (ms < 0) {
-                VpnState.addLog("✗ Self-check: the core could NOT reach the internet — the server/config is the problem (not the tunnel).")
-                VpnState.setHealth(false, t("health.unreachable"))
-                markMuxRecheck(l, "the connection carried nothing")
-                return@launch
-            }
-            // Up to two HTTPS fetches for a line on Home: not for a screen nobody
-            // is looking at (an automatic rebuild at night). Left out, the line
-            // reads as it does when the lookup fails, and the exit is asked the
-            // moment the app is seen (below) — never a remembered one, which a
-            // panel that moves its exit between fetches would have made wrong.
-            val seen = VpnState.uiVisible.value
-            val ip = if (seen) runCatching { Diagnostics.ipInfo(socksPort) }.getOrNull() else null
-            if (running !== l) return@launch
-            val where = ip?.takeIf { it.ok }?.let { " · exit ${it.ip} ${it.country}" } ?: ""
-            VpnState.addLog("✓ Self-check: core reaches the internet (${ms}ms)$where")
-            VpnState.setHealth(true, t("health.working") + "${if (where.isBlank()) "" else " ·"} ${ip?.takeIf { it.ok }?.let { "${it.country} ${it.ip}" } ?: "${ms}ms"}")
-            delay(12_000)
-            if (!tunnelRunning || running !== l) return@launch
-            val st = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
-            val tx = if (st != null && st.size >= 4) st[1] else -1L
-            val rx = if (st != null && st.size >= 4) st[3] else -1L
-            when (TunnelSetup.carry(tx, rx, onlyApps)) {
-                TunnelSetup.Carry.UNKNOWN -> VpnState.addLog("? Tunnel stats unavailable (tun2socks may not be running).")
-                TunnelSetup.Carry.NOTHING_IN -> { VpnState.addLog("✗ Tunnel: no packets entered the TUN in 12s — other apps aren't being routed into the VPN."); VpnState.setHealth(false, t("health.noApps")) }
-                TunnelSetup.Carry.NOTHING_IN_YET -> VpnState.addLog("Tunnel: no packets in 12s — only the apps under “Only these apps” use the VPN, and none of them has sent anything yet; open one to use it.")
-                TunnelSetup.Carry.NOTHING_BACK -> { VpnState.addLog("✗ Tunnel: sent $tx B but received 0 — packets enter the TUN but nothing returns."); VpnState.setHealth(false, t("health.stalled")); markMuxRecheck(l, "the connection stalled") }
-                TunnelSetup.Carry.CARRYING -> VpnState.addLog("✓ Tunnel carrying traffic (↑$tx B ↓$rx B).")
-            }
-            if (seen) return@launch
-            VpnState.uiVisible.first { v: Boolean -> v }
-            if (running !== l) return@launch
-            val later = runCatching { Diagnostics.ipInfo(socksPort) }.getOrNull()
-            // not over a verdict that came since: the line then says what is wrong
-            if (running !== l || later == null || !later.ok || VpnState.health.value?.ok != true) return@launch
-            VpnState.addLog("✓ Self-check: exit ${later.ip} ${later.country}")
-            VpnState.setHealth(true, t("health.working") + " · ${later.country} ${later.ip}")
-        }
-    }
-
-    private fun startStatsLoop() {
-        statsJob?.cancel()
-        statsJob = scope.launch {
-            var lastTx = 0L; var lastRx = 0L; var lastAt = 0L
-            while (isActive && tunnelRunning) {
-                // The figures are only drawn: with the app off screen nothing is
-                // read at all — no wake-up every second — until it is seen again
-                // (VpnState.uiVisible); the totals then catch up in one read.
-                if (!VpnState.uiVisible.value) { VpnState.uiVisible.first { v: Boolean -> v }; lastAt = 0L; continue }
-                val st = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
-                if (st != null && st.size >= 4) {
-                    val tx = st[1]; val rx = st[3]   // [tx_pkts, tx_bytes, rx_pkts, rx_bytes]
-                    val now = SystemClock.elapsedRealtime()
-                    // per second of the time that really passed (the first read after a pause has none)
-                    val ms = if (lastAt == 0L) 0L else (now - lastAt).coerceAtLeast(1L)
-                    val txSpeed = if (ms == 0L) 0L else (tx - lastTx).coerceAtLeast(0L) * 1000L / ms
-                    val rxSpeed = if (ms == 0L) 0L else (rx - lastRx).coerceAtLeast(0L) * 1000L / ms
-                    lastTx = tx; lastRx = rx; lastAt = now
-                    VpnState.setTraffic(Traffic(tx, rx, txSpeed, rxSpeed))
-                }
-                delay(1000)
-            }
-        }
-    }
-
-    /**
-     * A group's member that stays dead, set aside (GroupEvict; the desktop's
-     * main.js groupEvictTick). While this session's config runs a group — and
-     * only then (battery: one loopback read every GroupEvict.TICK_MS, nothing
-     * per second, screen on or off) — the core's own health check is read from
-     * its metrics listener and fed to the evictor. The set-aside members whose
-     * test is due are asked through a throwaway core, one at a time and at most
-     * GroupEvict.TESTS_PER_TICK a tick, and only when no test of the screens
-     * holds the one test core (XrayTester.coreLock). A reload the evictor wants
-     * is a connect of the stored selection onto this live tunnel (a switch,
-     * without a gap), without a mux test, the set-aside members left out by
-     * prepare(). Nothing happens while a connect or a disconnect is on its way
-     * (the generation); no reload while a setting waits for Apply or another
-     * selection was made since — said once. Runs on IO; cancelled with the session.
-     */
-    private fun watchGroups(l: Launch) {
-        groupJob?.cancel(); groupJob = null
-        if (l.metricsPort <= 0 || l.groups.isEmpty()) return
-        VpnState.addLog("Groups: the core's health check is read every ${GroupEvict.TICK_MS / 1000} s — a member that stays dead ${GroupEvict.EVICT_AFTER_MS / 1000} s while another answers is set aside and tested by the app")
-        groupJob = scope.launch {
-            var waitSaid = false
-            var unread = 0
-            while (isActive && running === l) {
-                delay(GroupEvict.TICK_MS)
-                if (!groupQuiet(l)) continue
-                val vars = GroupEvict.readVars(l.metricsPort)
-                if (vars == null) {
-                    unread++
-                    if (unread == 3) VpnState.addLog("⚠ Groups: the core's health check could not be read (127.0.0.1:${l.metricsPort}) — a member that stops answering is left to the core's own check")
-                    continue
-                }
-                unread = 0
-                if (!groupQuiet(l)) continue
-                for (x in groupEvict.update(GroupEvict.liveOf(l.groups, GroupEvict.healthOf(vars)))) logGroup(x)
-                var tested = 0
-                for (d in groupEvict.due()) {
-                    if (tested >= GroupEvict.TESTS_PER_TICK || !groupQuiet(l)) break
-                    // the one test core is busy (a test or ⚡ on screen): the next tick
-                    if (!XrayTester.coreLock.tryLock()) break
-                    val ms: Long = try { XrayTester.realDelay(this@XrayVpnService, d.record) } finally { XrayTester.coreLock.unlock() }
-                    tested++
-                    for (x in groupEvict.tested(d.key, ms >= 0, if (ms >= 0) ms else null)) logGroup(x)
-                }
-                if (!groupQuiet(l)) continue
-                // The desktop takes these out of (and back into) its running core
-                // without a restart (groupLive.js, `xray api rmo|ado`); the phone's
-                // in-process core has no such way in, so each is a reload here.
-                groupEvict.takeChanges()
-                if (!groupEvict.wantsReload()) continue
-                // a change waiting for Apply would go live with the reload, as would another selection
-                val wait = groupReloadWait(l)
-                if (wait != null) {
-                    if (!waitSaid) { waitSaid = true; VpnState.addLog(wait) }
-                    continue
-                }
-                waitSaid = false
-                if (!groupEvict.takeReload()) continue
-                main.post { reloadForGroups(l) }
-            }
-        }
-    }
-
-    /** This session is the one up, and no connect or disconnect has been asked for since. Any thread. */
-    private fun groupQuiet(l: Launch): Boolean = running === l && tunnelRunning && l.gen == generation.get()
-
-    /** One of the evictor's lines, a warning marked as every warning here. */
-    private fun logGroup(x: GroupEvict.Line) { VpnState.addLog(if (x.level == "warn") "⚠ ${x.line}" else x.line) }
-
-    /**
-     * Why a group reload has to wait (said once), or null: it may go now. It
-     * is a connect of the stored selection, so it waits while that is no
-     * longer this session's (another was picked since), and while a setting
-     * waits for Apply (SettingsApply) — the reload would apply it unasked.
-     * Blocking: the store is read on the main thread. Never on the main thread.
-     */
-    private fun groupReloadWait(l: Launch): String? = try {
-        onMain {
-            val store = Store.get(this@XrayVpnService)
-            val a = asked
-            when {
-                a == null || a.gen != l.gen || a.selection != store.selection ->
-                    "Groups: a member to set aside or bring back waits — another selection was made since this connection; connect it (or reconnect) and the core reloads"
-                pendingApply(store).isNotEmpty() ->
-                    "Groups: a member to set aside or bring back waits for your pending settings — apply them (or reconnect) and the core reloads"
-                else -> null
-            }
-        }
-    } catch (e: Throwable) {
-        "Groups: a member to set aside or bring back waits — ${e.message ?: "the selection could not be read"}"
-    }
-
-    /** The settings the running tunnel does not carry yet (SettingsApply, the screens' "not applied" bar). Main thread. */
-    private fun pendingApply(store: Store): List<String> {
-        val applied = VpnState.applied.value
-        return SettingsApply.pending(applied, store.settings, applied?.profile?.let { p: RoutingProfile -> store.profileById(p.id) }, store.muxMode) { id: String ->
-            store.chainById(id)?.let { c: ChainConfig -> SettingsApply.ChainNow(c.name, store.chainMembers(c).map { m: ServerConfig -> m.id }) }
-        }
-    }
-
-    /**
-     * The reload the evictor took: the stored selection connected onto this
-     * live tunnel — a switch, so no app goes around the VPN meanwhile — with
-     * the set-aside members left out (prepare) and no mux test. Overtaken by a
-     * connect or a disconnect before it got here: asked for again (that
-     * connect starts the evictor afresh anyway). Main thread.
-     */
-    private fun reloadForGroups(l: Launch) {
-        if (!groupQuiet(l)) { groupEvict.reloadFailed(); return }
-        rebuildSession(l, "Groups: a member was set aside or answers again — the core reloads with the members that answer", groupReload = true)
-    }
-
-    /**
      * The session [l] rebuilt by the service itself — a move like any connect,
      * so a Disconnect or a tap meanwhile overtakes it. A session that was
      * really running: when an attempt fails it is tried again (retryRebuild)
@@ -1273,8 +1017,8 @@ class XrayVpnService : VpnService() {
      * generation that was nobody's and stopped the service under the rebuild
      * (rebuildUnderWay, dropOvertaken). Main thread.
      */
-    private fun rebuildSession(l: Launch, why: String, groupReload: Boolean = false) {
-        val session = Intent(l.intent).apply { removeExtra(EXTRA_GROUP_RELOAD) }
+    internal fun rebuildSession(l: Launch, why: String, groupReload: Boolean = false) {
+        val session = l.spec.copy(groupReload = false)
         val selection: String? = asked?.takeIf { a: Asked -> a.gen == l.gen }?.selection
         var made: Rebuild? = null
         generation.next {
@@ -1290,7 +1034,7 @@ class XrayVpnService : VpnService() {
      * One attempt at the rebuild [r]: the stored selection through prepare()
      * — a panel changes a server's address on every fetch, so the fresh record
      * is what connects — or, when that is not the session the rebuild is of,
-     * the session's own Intent again (rebuildStays). Asked again on every
+     * the session's own LaunchSpec again (rebuildStays). Asked again on every
      * attempt: a row tapped during a retry's wait counts too. Awake from here
      * (keepAwake) until the tunnel is up or the attempt has failed: nobody may
      * be looking, and prepare's own steps — a lookup, a certificate read —
@@ -1369,7 +1113,7 @@ class XrayVpnService : VpnService() {
     }
 
     /** May sleep again. Any thread. */
-    private fun letSleep() {
+    internal fun letSleep() {
         val w: PowerManager.WakeLock = netWake ?: return
         try {
             if (w.isHeld) w.release()
@@ -1403,7 +1147,7 @@ class XrayVpnService : VpnService() {
      * arrives after the watcher was let go, or once a newer connect or a
      * disconnect has been asked for (the session is going anyway), does nothing.
      */
-    private inner class NetWatcher(private val l: Launch) : ConnectivityManager.NetworkCallback() {
+    internal inner class NetWatcher(private val l: Launch) : ConnectivityManager.NetworkCallback() {
         val track = NetWatch.Tracker()
         /** The default network now, a handle Android can be asked about (track keeps only its id). */
         var current: Network? = null
@@ -1549,171 +1293,6 @@ class XrayVpnService : VpnService() {
         }
     }
 
-    /**
-     * The stall watchdog under the session [l] now Connected (StallWatch has the
-     * why and the judgement). Every StallWatch.TICK_MS hev's TUN counters are read
-     * — the ones the stats loop draws; one JNI call, no network — and judged.
-     * Suspect for StallWatch.SUSPECT_TICKS ticks (traffic in, little back), the
-     * tunnel is asked through its own SOCKS port with the session's credentials
-     * (LocalProxyAuth), twice StallWatch.PROBE_GAP_MS apart, exactly as the
-     * network watcher asks; neither answered, it is rebuilt (rebuildForStall).
-     * Traffic in and nothing at all back for StallWatch.DEAD_TICKS ticks is
-     * asked once, and rebuilt when that goes unanswered (StallWatch.Judge.asksFor):
-     * rebuilt unasked, a phone whose apps knock over UDP a server drops was
-     * rebuilt every few minutes. Every step is one log line.
-     *
-     * Only a plan with one way out to judge ([Launch.watched], StallWatch.watches
-     * — the desktop's deadRouteNotice): the ask goes to a site no rule names,
-     * which an advanced default that goes direct or is blocked, a pool or a
-     * WireGuard that carries only its own ranges never answers, and such a
-     * session was rebuilt in a loop for it. Its counters are still read (the
-     * network watcher's ask timeout, the stall rebuilds' reset); nothing is
-     * asked or rebuilt.
-     *
-     * Battery: one counter read a tick, screen on or off (the per-second stats
-     * loop waits for the screen; this cannot — the session nobody is looking at
-     * is the one that needs healing); no probe while the phone sends nothing;
-     * on a tunnel that only uploads (suspect every tick) a probe at most once a
-     * minute. Runs on IO; cancelled with the session (teardown), and a tick
-     * after a connect or a disconnect has been asked for does nothing.
-     *
-     * No wake lock for its asks, on purpose (plan 04 R12): a tick runs only
-     * while the phone is awake — its delay, like the asks' gap and timeouts,
-     * runs on the monotonic clock, which stands still in deep sleep (an
-     * Assumption, not seen on a phone), so a sleep between them delays a verdict
-     * rather than making a false one — and the lock is one, not counted: an ask's
-     * shorter hold would replace the network watcher's longer one (keepAwake).
-     * The rebuild it asks for takes the lock itself (attemptRebuild).
-     */
-    private fun watchStall(l: Launch) {
-        stallJob?.cancel()
-        tickIn = 0L
-        if (!l.watched) VpnState.addLog("Watchdog: this connection has no one way out to ask about (its default goes direct or is blocked, a pool, or a WireGuard that carries only its own ranges) — a stall is not judged on it")
-        stallJob = scope.launch {
-            val judge = StallWatch.Judge()
-            var offlineSaid = false
-            while (isActive && running === l && tunnelRunning) {
-                delay(StallWatch.TICK_MS)
-                if (!groupQuiet(l)) continue
-                val st = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
-                val tx = if (st != null && st.size >= 4) st[1] else -1L
-                val rx = if (st != null && st.size >= 4) st[3] else -1L
-                val v = judge.tick(tx, rx, SystemClock.elapsedRealtime())
-                tickIn = judge.inBytes
-                // The phone has no network at all (what the network watcher knows):
-                // a tunnel that carries nothing is then no news, two asks would only
-                // wait out their timeouts with the radio on, and the rebuild is
-                // refused anyway (rebuildForStall). Said once per time without one.
-                val offline = netWatcher?.let { w: NetWatcher -> w.track.id == null } ?: false
-                if (!offline) offlineSaid = false
-                val asks = if (l.watched) judge.asksFor(v, SystemClock.elapsedRealtime()) else 0
-                if (v == StallWatch.Verdict.FINE) {
-                    if (stallRebuilds != 0) main.post { stallRebuilds = 0 }
-                } else if (asks <= 0) {
-                    // nothing to ask about — or a DEAD within a minute of an answer, which stands
-                } else if (offline) {
-                    if (!offlineSaid) {
-                        offlineSaid = true
-                        VpnState.addLog("Watchdog: the tunnel carries nothing, and the phone has no network at the moment — not asked until one comes (the network watcher checks it then)")
-                    }
-                } else {
-                    val dead = v == StallWatch.Verdict.DEAD
-                    VpnState.addLog(
-                        if (dead) "Watchdog: ${StallWatch.size(judge.inBytes)} went into the tunnel in the last ${StallWatch.TICK_MS / 1000} s and nothing at all came back, for ${StallWatch.DEAD_TICKS * StallWatch.TICK_MS / 1000} s now — asking the tunnel once whether it still carries"
-                        else "Watchdog: ${StallWatch.size(judge.inBytes)} went into the tunnel in ${StallWatch.TICK_MS / 1000} s and ${StallWatch.size(judge.outBytes)} came back — asking the tunnel whether it still carries")
-                    val timeout = NetWatch.probeTimeout(judge.inBytes)
-                    val a: NetWatch.Answer = NetWatch.askTwice(timeout, second = asks >= 2, still = { isActive && groupQuiet(l) },
-                        onFirstMiss = { VpnState.addLog("Watchdog: the tunnel did not answer — asked once more in ${StallWatch.PROBE_GAP_MS / 1000} s") }
-                    ) { url: String, t: Int -> Diagnostics.httpLatency(l.socksPort, url = url, timeout = t, fresh = true) }
-                    if (!isActive || !groupQuiet(l)) continue
-                    if (a.ok) {
-                        judge.answered(SystemClock.elapsedRealtime())
-                        VpnState.addLog(if (a.second) "✓ Watchdog: the tunnel answered the second time (${a.ms}ms) — kept as it is"
-                            else "✓ Watchdog: the tunnel answers (${a.ms}ms) — kept as it is; not asked again for a minute")
-                    } else {
-                        val why = if (dead) "nothing at all came back for ${StallWatch.DEAD_TICKS * StallWatch.TICK_MS / 1000} s and the tunnel did not answer"
-                            else "the tunnel stopped carrying and did not answer twice"
-                        main.post { rebuildForStall(l, why) }
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * The stall watchdog's rebuild (watchStall): a connect onto this live
-     * tunnel — a switch, so no app goes around the VPN meanwhile — without a
-     * mux test, as the network watcher rebuilds (rebuildSession, NetWatcher.rebuild)
-     * and on the same budget: at most one rebuild a minute between the two
-     * (netRebuiltAt). A stall that comes straight back after each rebuild waits
-     * twice as long each time (StallWatch.rebuildWait, stallRebuilds — reset by
-     * the first tick that carries both ways): a stall no rebuild cures — a
-     * server that answers the probe and drops the rest, a phone whose own
-     * uplink is gone — must not cost a tunnel every minute. The health line
-     * says stalled meanwhile, and a muxed session's verdicts are marked for a
-     * recheck, as the self-check marks them. Main thread.
-     */
-    private fun rebuildForStall(l: Launch, why: String) {
-        if (!groupQuiet(l)) return                  // going anyway: a connect or a disconnect is on its way
-        // No network at all: nothing to rebuild onto, and the budget is kept for
-        // when one comes (the network watcher asks the tunnel then). Only with a
-        // watcher to say so: where none could be registered, no network is known.
-        val watcher = netWatcher
-        if (watcher != null && watcher.track.id == null) {
-            VpnState.addLog("Watchdog: $why — but the phone has no network at the moment; the tunnel is checked when one comes")
-            return
-        }
-        val now = SystemClock.elapsedRealtime()
-        val wait = StallWatch.rebuildWait(netRebuiltAt, stallRebuilds, now)
-        if (wait > 0L) {
-            VpnState.addLog("✗ Watchdog: $why — but the tunnel was rebuilt ${(now - netRebuiltAt) / 1000} s ago; rebuilt again in ${(wait + 999) / 1000} s at the earliest if it still carries nothing")
-            return
-        }
-        netRebuiltAt = now
-        stallRebuilds++
-        VpnState.setHealth(false, t("health.stalled"))
-        markMuxRecheck(l, "the connection stalled")
-        VpnState.addLog("✗ Watchdog: $why — rebuilding the tunnel" + (if (stallRebuilds > 1) " (stall rebuild $stallRebuilds in a row — the next waits longer)" else ""))
-        rebuildSession(l, "the tunnel stopped carrying")
-    }
-
-    /**
-     * A rebuild [l] is up — the network watcher's, the stall watchdog's, a
-     * group reload, a core gone for good — and it is not over until its tunnel
-     * answers (the reconnect plan's A-H4): asked through its own SOCKS port,
-     * twice, as the watchers ask (NetWatch.askTwice). An answer ends the
-     * rebuild; none is one of its failed attempts (fail → retryRebuild): tried
-     * again on RebuildRetry's waits with the TUN held, then held until the user
-     * acts (FailHold). It used to end at "Connected", and a rebuild onto a
-     * server that had gone carried nothing until the stall watchdog's next
-     * minutes — or for good, on a phone nobody used meanwhile. Only a plan with
-     * one way out to judge (startTunnel asks [Launch.watched]): an ask the plan
-     * can never answer would fail every rebuild of it. The wake lock the
-     * rebuild took stays through the check. Runs on IO; the verdict on the worker.
-     */
-    private fun verifyRebuild(l: Launch) {
-        verifyJob?.cancel()
-        verifyJob = scope.launch {
-            val a: NetWatch.Answer = NetWatch.askTwice(NetWatch.probeTimeout(0L), still = { isActive && running === l && l.gen == generation.get() },
-                onFirstMiss = { VpnState.addLog("Rebuild: the new tunnel did not answer — asked once more in ${NetWatch.PROBE_GAP_MS / 1000} s") }
-            ) { url: String, t: Int -> Diagnostics.httpLatency(l.socksPort, url = url, timeout = t, fresh = true) }
-            if (!isActive) return@launch
-            onWorker("rebuild check") {
-                // overtaken (a connect, a disconnect, another rebuild), or the session went: theirs now
-                if (running !== l || rebuilding?.gen != l.gen || l.gen != generation.get()) return@onWorker
-                if (a.ok) {
-                    VpnState.addLog("✓ Rebuild: the new tunnel answers (${a.ms}ms)")
-                    endRebuild(l.gen)
-                    // the rebuild's lock — not while the network watcher deals with a change of its own under it
-                    main.post { val w: NetWatcher? = netWatcher; if (w == null || w.idle()) letSleep() }
-                } else {
-                    markMuxRecheck(l, "the rebuilt connection carried nothing")
-                    fail(l.gen, l.startId, "The rebuilt tunnel did not answer twice", notify = true)
-                }
-            }
-        }
-    }
-
     /** The transports of the phone's network, as NetWatch names them. */
     private fun transportsOf(caps: NetworkCapabilities): Set<String> {
         val out = HashSet<String>()
@@ -1835,7 +1414,7 @@ class XrayVpnService : VpnService() {
      * let every app out directly. [canHold] false: nothing to hold the phone
      * in any more (Android refused the interface, the service is destroyed).
      */
-    private fun fail(gen: Long, startId: Int, error: String, notify: Boolean, canHold: Boolean = true) {
+    internal fun fail(gen: Long, startId: Int, error: String, notify: Boolean, canHold: Boolean = true) {
         val r: Rebuild? = rebuilding?.takeIf { x: Rebuild -> x.gen == gen }
         if (r != null && retryRebuild(r, startId, error)) return
         val gaveUp = r != null && r.spent
@@ -2027,62 +1606,21 @@ class XrayVpnService : VpnService() {
         super.onDestroy()
     }
 
-    /* ----------------------------- notification ----------------------------- */
-    /**
-     * [action]: a button on it that sends ACTION_DISCONNECT (a crash loop's wait
-     * offers "Stop", a connect in progress "Cancel", a live tunnel "Disconnect").
-     */
-    private fun goForeground(label: String, action: String? = null, connected: Boolean = false) {
-        shown = Shown(label, connected, action)
-        runCatching { startForeground(NOTIF_ID, buildNotification(label, connected, action)) }
-            .onFailure { VpnState.addLog("startForeground failed: ${it.message}") }
-    }
-
-    private fun cancelErrorNotification() {
-        runCatching { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ERR_ID) }
-    }
-
     /** The notification's tap (the app) and its button (ACTION_DISCONNECT): made once, not on every post (plan 04 R18). */
-    private val openApp: PendingIntent by lazy {
+    internal val openApp: PendingIntent by lazy {
         PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
-    private val disconnectIntent: PendingIntent by lazy {
+    internal val disconnectIntent: PendingIntent by lazy {
         PendingIntent.getService(this, 1, Intent(this, XrayVpnService::class.java).setAction(ACTION_DISCONNECT),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun buildNotification(text: String, connected: Boolean, action: String? = if (connected) "Disconnect" else null): Notification {
-        ensureChannel(this)
-        val open = openApp
-        val disconnect = disconnectIntent
-        val b = Notification.Builder(this, CHANNEL)
-            .setContentTitle("IRNetFree" + if (connected) " • " + t("state.connected") else "")
-            .setContentText(text)
-            .setSmallIcon(com.irnetfree.vpn.R.drawable.ic_stat_vpn)
-            .setOngoing(true)
-            .setContentIntent(open)
-        if (action != null) {
-            val icon = android.graphics.drawable.Icon.createWithResource(this, com.irnetfree.vpn.R.drawable.ic_stat_vpn)
-            // the action is kept by its English name (shown.action); the button says it in the app's language
-            val word = when (action) { "Disconnect" -> t("notif.disconnect"); "Cancel" -> t("notif.cancel"); "Stop" -> t("notif.stop"); else -> action }
-            b.addAction(Notification.Action.Builder(icon, word, disconnect).build())
-        }
-        return b.build()
-    }
-    private fun updateNotification(text: String, connected: Boolean) {
-        val action = if (connected) "Disconnect" else null
-        shown = Shown(text, connected, action)
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification(text, connected, action))
-    }
     private fun stopForegroundCompat() {
         stopForeground(STOP_FOREGROUND_REMOVE)   // API 24; minSdk is 26
     }
 
     companion object {
         private const val TAG = "XrayVpnService"
-        private const val CHANNEL = "vpn"
-        private const val NOTIF_ID = 1
-        private const val NOTIF_ERR_ID = 2
         private const val TUN_ADDR4 = "172.19.0.1"
         private const val TUN_ADDR6 = "fdfe:dcba:9876::1"
         /** The tunnel peer the OS is told to resolve at under managed DNS: inside the TUN's route, not the device's own address. */
@@ -2094,6 +1632,9 @@ class XrayVpnService : VpnService() {
         /** A connect that failed before it reached the service: hold what is up (holdFor), with EXTRA_GEN and EXTRA_ERROR. */
         const val ACTION_HOLD = "com.irnetfree.vpn.HOLD"
         const val EXTRA_ERROR = "error"
+        // A connect's start carries EXTRA_GEN and EXTRA_LABEL; prepare() hands the rest over as a
+        // LaunchSpec (Handover). The extras below are read only from a start nothing was handed for
+        // (LaunchSpec.fromIntent), as startTunnel read them before.
         /** The plan has one way out to judge (StallWatch.watches): the stall watchdog asks about it, a rebuild of it is checked. */
         const val EXTRA_WATCHED = "watched"
         const val EXTRA_CONFIG = "config"; const val EXTRA_SOCKS = "socks"; const val EXTRA_DNS = "dns"
@@ -2108,48 +1649,6 @@ class XrayVpnService : VpnService() {
         const val EXTRA_METRICS = "metricsPort"; const val EXTRA_GROUPS = "groups"
         /** This connect is the reload a group's set-aside asked for (watchGroups). */
         const val EXTRA_GROUP_RELOAD = "groupReload"
-        /** What restartProcess() leaves for the start after its kill (prefs "irnf-service"): EngineReset.RECONNECT or STAY, why, and when. */
-        private const val KEY_ENGINE_RESTART = "engineRestart"
-        private const val KEY_ENGINE_WHY = "engineRestartWhy"
-        private const val KEY_ENGINE_AT = "engineRestartAt"
-        /** When the process restarted itself to connect again (EngineReset.reconnectsNoted): the ceiling on doing so. */
-        private const val KEY_ENGINE_RESTARTS = "engineReconnects"
-
-        /** The channel's name as last made (the app's language then); null: not made in this process yet. */
-        @Volatile private var channelNamed: String? = null
-
-        /**
-         * The notification channel, made once per process and again only when
-         * the app's language changed its name (plan 04 R18): every post used
-         * to make it anew. Making an existing channel again only renames it.
-         */
-        private fun ensureChannel(ctx: Context) {
-            val name = t("notif.channel")
-            if (name == channelNamed) return
-            runCatching {
-                (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                    .createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW))
-                channelNamed = name
-            }
-        }
-
-        /** A failure nobody may be watching the app for (always-on at boot, a core that died, a restart that stays off): it stays in the shade. */
-        private fun notifyError(ctx: Context, msg: String) {
-            runCatching {
-                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                ensureChannel(ctx)
-                val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                nm.notify(NOTIF_ERR_ID, Notification.Builder(ctx, CHANNEL)
-                    .setContentTitle("IRNetFree • " + t("state.notConnected"))
-                    .setContentText(msg)
-                    .setStyle(Notification.BigTextStyle().bigText(msg))
-                    .setSmallIcon(com.irnetfree.vpn.R.drawable.ic_stat_vpn)
-                    .setContentIntent(open)
-                    .setAutoCancel(true)
-                    .build())
-            }
-        }
 
         /**
          * A group's member that stays dead: out of the running config, tested by
@@ -2158,10 +1657,10 @@ class XrayVpnService : VpnService() {
          * watchGroups feeds it. On elapsed real time — a clock set by hand moves nothing.
          * Its reloads GroupReload.GAP_MS apart: each is the whole session rebuilt here.
          */
-        private val groupEvict = GroupEvict.Evictor(now = { SystemClock.elapsedRealtime() }, reloadGap = GroupReload.GAP_MS)
+        internal val groupEvict = GroupEvict.Evictor(now = { SystemClock.elapsedRealtime() }, reloadGap = GroupReload.GAP_MS)
 
         /** Moved on by every connect and disconnect: a prepare or a start carrying an older value was overtaken. */
-        private val generation = Generation()
+        internal val generation = Generation()
 
         /**
          * The latest connect move and what it was for — the user's, always-on's,
@@ -2169,15 +1668,15 @@ class XrayVpnService : VpnService() {
          * coming up for the stored selection alone (AlwaysOnStart); it only
          * counts while its generation is still the latest move.
          */
-        @Volatile private var asked: Asked? = null
+        @Volatile internal var asked: Asked? = null
 
         /** Each connect's prepared start, by generation, from connect() to onStartCommand (Handover, plan 04 R5). */
-        private val handed = Handover<Intent>()
+        private val handed = Handover<LaunchSpec>()
 
         @Volatile private var pendingRestart = false
 
         /** An instance exists (onCreate … onDestroy): a failed connect has something to stop only then. */
-        @Volatile private var alive = false
+        @Volatile internal var alive = false
 
         /**
          * A tunnel of ours carries traffic (tun2socks started … teardown): the
@@ -2185,7 +1684,7 @@ class XrayVpnService : VpnService() {
          * (HelloCut) is asked only without one — through it, it would be about
          * our own server — so a switch in place keeps the last answer.
          */
-        @Volatile private var tunnelUp = false
+        @Volatile internal var tunnelUp = false
 
         /**
          * A ticket for work that connects LATER on its own — ⚡ fastest measures
@@ -2209,7 +1708,7 @@ class XrayVpnService : VpnService() {
          * screen — a subscription refresh replaces them wholesale — so the
          * connect and auto-start threads read and write them only through here.
          */
-        private fun <T> onMain(block: () -> T): T {
+        internal fun <T> onMain(block: () -> T): T {
             if (Looper.myLooper() == Looper.getMainLooper()) return block()
             val task = FutureTask(Callable { block() })
             Handler(Looper.getMainLooper()).post(task)
@@ -2234,7 +1733,7 @@ class XrayVpnService : VpnService() {
          * state a command left behind is whatever it got to, which the next
          * command tidies (every start begins with a teardown).
          */
-        private fun onWorker(what: String, block: () -> Unit) {
+        internal fun onWorker(what: String, block: () -> Unit) {
             worker.execute {
                 workerSince = SystemClock.uptimeMillis()
                 workerCommand = what
@@ -2254,37 +1753,6 @@ class XrayVpnService : VpnService() {
         @Volatile private var workerCommand: String? = null
         @Volatile private var workerSince = 0L
 
-        /** Every screen of ours is away: the app's UI gone (EngineReset.uiGone) and MainActivity stopped. */
-        private fun uiAway(): Boolean = EngineReset.uiGone && !VpnState.uiVisible.value
-
-        /** For the background restart's look (engineRestart): the application context, from whoever scheduled it. */
-        @Volatile private var appCtx: Context? = null
-        private val mainHandler = Handler(Looper.getMainLooper())
-
-        /** The look a grace after the service's end or the screens' going (scheduleEngineRestart). */
-        private val engineRestart = Runnable {
-            val ctx = appCtx ?: return@Runnable
-            val why = EngineReset.stuck ?: return@Runnable
-            if (EngineReset.mayRestartInBackground(true, alive, VpnState.state.value, uiAway())) restartProcess(ctx, EngineReset.STAY, why)
-        }
-
-        /**
-         * A stuck process restarts itself when nothing is lost: the service
-         * gone, every screen of ours away, nothing on its way
-         * (EngineReset.mayRestartInBackground) — looked at [graceMs] after the
-         * service's end (onDestroy: GRACE_MS, by which time the destroy
-         * teardown has run and the framework has drained the store's writes)
-         * and after the app's UI went away (uiHidden: UI_GONE_GRACE_MS — a
-         * share sheet over the app is back within that, and a screen that is
-         * back by then is seen). Nothing to do while the engine is fine.
-         */
-        private fun scheduleEngineRestart(ctx: Context, graceMs: Long) {
-            if (EngineReset.stuck == null) return
-            appCtx = ctx.applicationContext
-            mainHandler.removeCallbacks(engineRestart)
-            mainHandler.postDelayed(engineRestart, graceMs)
-        }
-
         /**
          * Every screen of ours went away (IRApp.onTrimMemory, TRIM_MEMORY_UI_HIDDEN
          * — not an Activity's onStop, which the QR scanner or a sheet over the
@@ -2298,50 +1766,6 @@ class XrayVpnService : VpnService() {
 
         /** A screen of ours shows (MainActivity.onStart). */
         fun uiShown() { EngineReset.uiGone = false }
-
-        /**
-         * End this process on purpose, for a fresh one with a clean engine
-         * (EngineReset) — what a Force Stop did by hand, done by the app at a
-         * moment of its choosing. The flag for the start that follows is
-         * stored first, with commit(): the kill is a second away. A RECONNECT
-         * is counted (EngineReset.mayReconnect): past the ceiling it becomes a
-         * STAY and a notification says the engine keeps getting stuck — a
-         * config that hangs the start every time would otherwise kill and
-         * reconnect for ever, no internet under lockdown and the battery going;
-         * and it is the crash-loop logic's attempt too (stickyRestartAt), so a
-         * real crash right after counts as one. Then, off the main thread: the
-         * log's queue written out (the lines that say why must reach the
-         * file), a moment for the store's apply() writes (the framework drains
-         * them at the end of a service's stop and a screen's going, both before
-         * this is reached), and the kill. Once per process.
-         */
-        private fun restartProcess(ctx: Context, flag0: String, why: String) {
-            if (!EngineReset.beginRestart()) return
-            val now = System.currentTimeMillis()
-            var flag = flag0
-            runCatching {
-                val p = ctx.getSharedPreferences("irnf-service", Context.MODE_PRIVATE)
-                val e = p.edit()
-                if (flag0 == EngineReset.RECONNECT) {
-                    val before = EngineReset.parseTimes(p.getString(KEY_ENGINE_RESTARTS, null))
-                    if (EngineReset.mayReconnect(before, now)) {
-                        e.putString(KEY_ENGINE_RESTARTS, EngineReset.joinTimes(EngineReset.reconnectsNoted(before, now))).putLong("stickyRestartAt", now)
-                    } else {
-                        flag = EngineReset.STAY
-                        VpnState.addLog("⚠ The engine got stuck ${EngineReset.RECONNECT_MAX} times within ${EngineReset.RECONNECT_WINDOW_MS / 60_000} minutes — not connecting again by itself this time; tap Connect when you want it back")
-                        notifyError(ctx, t("engine.keepsStuck"))
-                    }
-                }
-                e.putString(KEY_ENGINE_RESTART, flag).putString(KEY_ENGINE_WHY, why).putLong(KEY_ENGINE_AT, now).commit()
-            }
-            VpnState.addLog("Restarting IRNetFree's engine ($why): the process ends now and " +
-                if (flag == EngineReset.RECONNECT) "connects again by itself" else "stays disconnected; the next open starts fresh")
-            Thread({
-                VpnState.awaitLogFlushed(1500)
-                try { Thread.sleep(300) } catch (e: InterruptedException) { }
-                android.os.Process.killProcess(android.os.Process.myPid())
-            }, "irnf-engine-restart").apply { isDaemon = true }.start()
-        }
 
         /** An exception nothing expected: once in the log and in logcat — never the end of the process. */
         private fun unexpected(what: String, t: Throwable) {
@@ -2383,16 +1807,15 @@ class XrayVpnService : VpnService() {
             }
             Thread {
                 try {
-                    val intent = prepare(ctx, store, plan, label, gen)
+                    val spec = ConnectPrepare.prepare(ctx, store, plan, label, gen)
                     if (gen != generation.get()) { VpnState.addLog("Connect cancelled"); return@Thread }
-                    intent.putExtra(EXTRA_GEN, gen)
                     // The config and the rest stay in this process (Handover, plan 04
                     // R5): through system_server a large group or pool config could
                     // outgrow the binder buffer and fail as a bare "connect failed".
-                    handed.put(gen, intent)
+                    handed.put(gen, spec)
                     try {
                         ctx.startForegroundService(Intent(ctx, XrayVpnService::class.java).setAction(ACTION_CONNECT)
-                            .putExtra(EXTRA_GEN, gen).putExtra(EXTRA_LABEL, intent.getStringExtra(EXTRA_LABEL) ?: label))
+                            .putExtra(EXTRA_GEN, gen).putExtra(EXTRA_LABEL, spec.label))
                     } catch (e: Throwable) {
                         handed.drop(gen)
                         throw e
@@ -2423,287 +1846,6 @@ class XrayVpnService : VpnService() {
         }
 
         /**
-         * The hostname Android's Private DNS is set to on the phone's own network
-         * (strict mode), else null — Android 9+. Read from the networks that are
-         * not a VPN: with the tunnel up, the active network is the tunnel itself.
-         */
-        private fun privateDnsName(ctx: Context): String? {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
-            return runCatching {
-                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                @Suppress("DEPRECATION")
-                val nets: Array<Network> = cm.allNetworks
-                nets.firstNotNullOfOrNull { n: Network ->
-                    val caps = cm.getNetworkCapabilities(n)
-                    if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) null
-                    else cm.getLinkProperties(n)?.privateDnsServerName
-                }
-            }.getOrNull()
-        }
-
-        /** What prepare() reads from the store in one go, on the main thread. */
-        private class Fresh(val plan: ConnectionPlan, val settings: AppSettings, val pool: List<PoolEntry>, val profile: RoutingProfile?)
-
-        /**
-         * Everything before the service: pins, endpoints, mux, the config. Blocks; never on the main thread.
-         * [gen]: this connect's generation. Once a disconnect or a newer connect has moved it on, the
-         * connect is no longer wanted: the mux test starts nothing more, and prepare stops after its
-         * next blocking step with a CancellationException — which its two callers take for
-         * "superseded", as they did a prepare that ran to its end overtaken. Every write of
-         * process-wide state here (the pins saved, the group evictor's plan, the settings it is
-         * "applied" from) happens only while it is still wanted: each tap runs its own prepare
-         * on its own thread, and a slow one overtaken (a pin dial of seconds, a WireGuard name)
-         * used to write after the newer one — the evictor followed the old plan and the screens
-         * read the old connect's settings as the running ones (KI-059).
-         * [recovery]: a reconnect of the service's own after a drop (not the user's Connect, nor
-         * connect-on-open, nor always-on) — it never runs a mux test, it uses what is kept (Mux.choose).
-         * [groupReload]: the reload a group's set-aside asked for (watchGroups) — the gap between such
-         * reloads keeps counting (GroupEvict.Evictor.reset).
-         */
-        fun prepare(ctx: Context, store: Store, plan0: ConnectionPlan, label: String, gen: Long, recovery: Boolean = false, groupReload: Boolean = false): Intent {
-            val wanted: () -> Boolean = { gen == generation.get() }
-            // Overtaken: no more of this connect — said by an exception, as a timeout is (the callers' catch)
-            fun superseded(): Nothing = throw java.util.concurrent.CancellationException("Connect superseded")
-            // Certificate pinning on first use (CertPin.kt): a server whose link
-            // asked for allowInsecure is dialled once, its leaf certificate hashed
-            // and stored; the config then pins it. The core refuses allowInsecure
-            // itself, so without this such a server never connected at all.
-            //
-            // The dials run here; the store takes the result on the main thread,
-            // by id (CertPin.applyPins). This thread used to write the list by an
-            // index it had looked up earlier, while a subscription refresh could
-            // be replacing that very list on the main thread (clear + addAll).
-            // The plan holds copies of the records, so its records are taken
-            // from the store again afterwards, by id, and the pins learnt just
-            // now reach the config. By id, not by the selection: a server picked
-            // in the list while the pins were learnt used to be what this
-            // connect built — under the label of the one it was asked for.
-            //
-            // First: does the way out read the names in TLS hellos (HelloCut,
-            // the desktop's pathReadsHello)? Two dials, 2 s at most, on a
-            // thread of their own — never the main one. Not through a tunnel of
-            // ours (a switch in place keeps the last answer), and a recovery has
-            // no time for it. On a path that reads names a certificate is the
-            // real site's, not the server's: nothing is learned or dropped from
-            // it, so the pins wait for the answer.
-            //
-            // Meanwhile this thread resolves the plan's WireGuard endpoint names
-            // (TrustedDns, seconds each when the network lies): the two used to
-            // run one after the other (plan 04 R7(b)). The plan taken from the
-            // store below may name another endpoint — a server edited meanwhile —
-            // which is resolved there; nothing is resolved twice. A plan that
-            // could never be built is refused before any of it (below, again,
-            // for the plan as taken from the store).
-            EngineChoice.singboxOnlyInside(plan0).firstOrNull()?.let { srv: ServerConfig -> throw IllegalStateException(EngineChoice.singboxOnlyError(srv, EngineChoice.PLAN)) }
-            val hello: Beside? = if (!recovery && !tunnelUp) Beside.start("irnf-hellocut") { HelloCut.refresh { line -> VpnState.addLog(line) } } else null
-            val s0: AppSettings = onMain { store.settings }
-            val wgTried: List<String> = ConfigBuilder.wgEndpointHosts(plan0)
-            val wgEarly: Map<String, String> = resolveWgEndpoints(wgTried, s0)
-            hello?.join()
-            if (!wanted()) superseded()
-            val cutHello = HelloCut.pathCut
-            val pins: List<CertPin.PinUpdate> = if (cutHello) emptyList() else CertPin.learn(plan0, System.currentTimeMillis(),
-                fetch = { srv -> CertPin.fetchLeafPin(srv.address, srv.port, CertPin.sniOf(srv)) },
-                log = { line -> VpnState.addLog(line) })
-            if (!wanted()) superseded()
-            val fresh = onMain {
-                // Overtaken meanwhile: the pins stay unsaved; the next connect to these servers learns them again
-                if (wanted() && CertPin.applyPins(store.servers, pins)) store.saveServers()
-                Fresh(plan0.withRecords { id: String -> store.serverById(id) }, store.settings, store.pool.toList(),
-                    (plan0 as? ConnectionPlan.Advanced)?.let { a: ConnectionPlan.Advanced -> store.profileById(a.profileId) })
-            }
-            val plan = fresh.plan
-            val s = fresh.settings
-
-            // A group member set aside lately for not answering stays out
-            // (GroupEvict: kept across a reconnect of the same plan): the evictor
-            // follows this plan from here — what it no longer holds is forgotten
-            // first, so nothing is left out that nobody tests any more. Under the
-            // generation's lock, and only while this connect is the latest move:
-            // an overtaken one reset it to its own plan after the newer one had.
-            var groupSkip: Set<String> = emptySet()
-            if (!generation.ifCurrent(gen) {
-                    groupEvict.reset(plan, reload = groupReload)
-                    groupSkip = groupEvict.skip().toSet()
-                }) superseded()
-
-            // Which core, exactly as the desktop decides it (EngineChoice.kt):
-            // a single server takes its own choice, and a chain/pool/advanced plan
-            // runs on PattN as soon as ANY server in it asks for PattN. Whether
-            // that core is bundled for this ABI is asked separately below.
-            var engine = EngineChoice.chooseEngine(plan, s.defaultEngine)
-            val single = plan as? ConnectionPlan.Single
-            // A TUIC / AnyTLS server where sing-box cannot go (a chain, a group, a pool, a
-            // profile) is refused now, before a mux test or a DNS lookup for a config that
-            // could never be built (TunnelSetup.coreConfig refuses it as well)
-            EngineChoice.singboxOnlyInside(plan).firstOrNull()?.let { srv: ServerConfig -> throw IllegalStateException(EngineChoice.singboxOnlyError(srv, EngineChoice.PLAN)) }
-
-            // Geo rules only work when the core can read geoip.dat/geosite.dat.
-            // Ask reality instead of hardcoding a flag, so the day those files
-            // ship the bypass/block-ads rules start working on their own.
-            val geo = GeoAssets.available(ctx)
-            if (!geo && (s.routingMode == "bypass-ir" || s.routingMode == "bypass-cn" || s.blockAds))
-                VpnState.addLog("No geoip.dat/geosite.dat on this device — geo routing rules are skipped.")
-
-            // Managed DNS off drops every resolver a routing target brings — a
-            // corporate WireGuard's own DNS above all. Say so, or nothing does.
-            if (!s.dnsManaged) {
-                val corp = ConfigBuilder.routedWgResolvers(plan)   // of what it dials, not of the whole store (C2)
-                if (corp.isNotEmpty()) VpnState.addLog("⚠ Managed DNS is off, so the resolver of your WireGuard (${corp.joinToString(", ")}) is not in this config and names inside that network will not resolve — turn Settings → DNS managed by the app back on.")
-            }
-
-            // Every WireGuard endpoint that is a name gets an address, through a
-            // resolver that does not believe a fake-IP network (TrustedDns.kt):
-            // most of them already have, beside the hello check above. The
-            // config takes the same map as when they were all resolved here —
-            // a name the plan no longer dials is in no outbound, so it changes
-            // nothing (ConfigBuilderTest …_C2) — unless the resolver settings
-            // changed meanwhile: then they are all resolved again.
-            val sameResolver = s.ipv6 == s0.ipv6 && s.dnsRemote == s0.dnsRemote
-            val wgNow: List<String> = ConfigBuilder.wgEndpointHosts(plan)
-            val wgIps: Map<String, String> =
-                if (sameResolver) wgEarly + resolveWgEndpoints(wgNow.filter { h: String -> h !in wgTried }, s)
-                else resolveWgEndpoints(wgNow, s)
-            if (!wanted()) superseded()
-
-            // sing-box has its own config format and only ever runs a single
-            // server; PattN takes the very same JSON as the in-process core, so
-            // it needs nothing here beyond being present.
-            if (engine == EngineChoice.SINGBOX && (single == null || !SingboxCore.available(ctx))) {
-                // TUIC / AnyTLS have no other core: said, not handed to one that refuses them
-                if (single != null && EngineChoice.isSingboxOnly(single.server))
-                    throw IllegalStateException(EngineChoice.singboxOnlyError(single.server, EngineChoice.MISSING))
-                if (single != null) VpnState.addLog("sing-box is not bundled for this device — using the in-process core.")
-                else VpnState.addLog("sing-box cannot run a chain, pool or advanced plan — using the in-process core.")
-                engine = EngineChoice.XRAY
-            }
-            if (engine == EngineChoice.PATTN && !XrayPattnCore.available(ctx)) {
-                // A server alone that carries dialMode's OOB bytes or the `merge` mask
-                // (EngineChoice.needsPattn): the official core has neither, dials without
-                // them, and comes up "Connected" with nothing passing — refused by name
-                // instead, as the desktop refuses without PattN (xrayManager.validateWithFallback).
-                // A plan of several servers — a chain, a group, the pool, a routing profile —
-                // keeps the fallback below as it was: advanced routing and chains must not
-                // change (the owner's rule, 2026-12-03), and the rest of such a plan may well
-                // run. Plaintext VLESS/Trojan falls back too: the official core refuses it in
-                // words of its own.
-                val alone: ServerConfig? = single?.server?.takeIf { srv: ServerConfig -> !Groups.isGroupRecord(srv) }
-                if (alone != null && EngineChoice.needsPattn(alone))
-                    throw IllegalStateException(tf("engine.pattnMissing", "name" to alone.name.ifBlank { alone.address }))
-                VpnState.addLog("Xray-PattN is not bundled for this device (arm64 only) — using the in-process core. A config that needs plaintext VLESS/Trojan will be refused by it.")
-                engine = EngineChoice.XRAY
-            }
-            // Mux (Mux.kt, spec §4): which of the plan's servers carry it —
-            // Settings → Mux, and in auto the selected server's own test, run
-            // here (a throwaway core, at most 8 s) when it has no fresh verdict,
-            // its verdict is past its age, or a drop marked it for a recheck —
-            // never before a retry is due, never on a reconnect of the
-            // service's own. sing-box and a chain's hops never get it; off,
-            // the config is the one of before.
-            val mux = if (engine == EngineChoice.SINGBOX) Mux.Pick.NONE else Mux.choose(
-                mode = store.muxMode, connection = plan, cache = store.muxProbes,
-                now = { System.currentTimeMillis() },
-                test = { srv: ServerConfig -> XrayTester.probeMux(ctx, srv, s, wanted) },
-                remember = { fp: String, p: Mux.Probe -> store.rememberMux(fp, p) },
-                log = { line: String -> VpnState.addLog(line) },
-                wanted = wanted,
-                recovery = recovery
-            )
-            if (!wanted()) superseded()
-            // This session's credentials for the tunnel's own inbounds (LocalAuth.kt):
-            // hev and the app's clients present them, no other app has them.
-            val auth = LocalAuth.random()
-            // LAN sharing, when on and when it fits beside this connection's own
-            // ports (the tunnel's may have been moved onto it since it was set).
-            val lan = lanShareFor(ctx, s, fresh.pool)
-            // A config that runs a group opens the core's metrics listener on a
-            // loopback port picked free now: the session reads its groups' health
-            // check there (watchGroups). Without a group the config opens none.
-            val metricsPort = if (engine == EngineChoice.SINGBOX) 0 else freeLocalPort(setOf(s.socksPort, s.httpPort))
-            // ...and every TCP dial through a hop rides a loopback socket on another (ConfigBuilder.relayHopDials)
-            val relayPort = if (engine == EngineChoice.SINGBOX) 0 else freeLocalPort(setOf(s.socksPort, s.httpPort, metricsPort))
-            val built = TunnelSetup.coreConfig(engine, plan, s, geo, wgIps, auth, lan, muxIds = mux.ids,
-                groupSkip = groupSkip, metricsPort = metricsPort, relayPort = relayPort, cutHello = cutHello,
-                coreVersion = { e -> if (e == EngineChoice.PATTN) XrayPattnCore.version(ctx) else XrayCore.version() }) { line -> VpnState.addLog(line) }
-            engine = built.engine
-            val config = built.json
-            val watched = built.groups.isNotEmpty() && metricsPort > 0 && engine != EngineChoice.SINGBOX
-            if (watched && groupSkip.isNotEmpty() && !groupReload)
-                VpnState.addLog("Groups: ${groupSkip.size} member(s) set aside lately for not answering stay out of this connection — the app tests them and brings each back when it answers")
-
-            // What the OS resolves at: the tunnel peer under managed DNS (every
-            // query enters the TUN and dns-out answers it), the user's own public
-            // resolvers otherwise. A sing-box-format config carries no hijack.
-            val hijacks = engine != EngineChoice.SINGBOX
-            val adapterDns = DnsPlan.adapterDnsServers(s, if (hijacks) TUN_DNS4 else null)
-
-            // What this connect is built from: the screens name every change made
-            // after it that the running tunnel does not carry (SettingsApply).
-            // Only while it is the latest move, under the generation's lock: an
-            // overtaken connect's settings over the newer one's were a false
-            // "pending settings", and that holds back group reloads (pendingApply).
-            val applied = SettingsApply.Applied(s, fresh.profile, SettingsApply.muxRead(store.muxMode, plan, engine), SettingsApply.chainsOf(plan))
-            if (!generation.ifCurrent(gen) { VpnState.setApplied(applied) }) superseded()
-            // ...and what of the routing would not do what the screen says
-            TunnelSetup.routingNotes(plan, s, engine, geo, privateDnsName(ctx)).forEach { line: String -> VpnState.addLog(line) }
-
-            return Intent(ctx, XrayVpnService::class.java).apply {
-                action = ACTION_CONNECT
-                putExtra(EXTRA_CONFIG, config)
-                putExtra(EXTRA_ENGINE, engine)
-                putExtra(EXTRA_SOCKS, s.socksPort)
-                putExtra(EXTRA_SOCKS_USER, auth.user)
-                putExtra(EXTRA_SOCKS_PASS, auth.pass)
-                putStringArrayListExtra(EXTRA_DNS, ArrayList(adapterDns))
-                putExtra(EXTRA_LABEL, label)
-                putExtra(EXTRA_IPV6, s.ipv6)
-                putExtra(EXTRA_PERAPP_MODE, s.perAppMode)
-                putStringArrayListExtra(EXTRA_PERAPPS, ArrayList(s.perApps))
-                if (lan != null) putExtra(EXTRA_LAN, lan.toJson().toString())
-                if (mux.onDrop.isNotEmpty() && built.engine != EngineChoice.SINGBOX) putStringArrayListExtra(EXTRA_MUX, ArrayList(mux.onDrop))
-                if (watched) { putExtra(EXTRA_METRICS, metricsPort); putExtra(EXTRA_GROUPS, GroupEvict.mapToJson(built.groups)) }
-                if (groupReload) putExtra(EXTRA_GROUP_RELOAD, true)
-                // read off the plan as built, never fed back into it (the desktop's deadRouteNotice)
-                putExtra(EXTRA_WATCHED, StallWatch.watches(plan, s.routingMode))
-            }
-        }
-
-        /**
-         * A loopback port free right now, none of [avoid] (the tunnel's own
-         * inbounds); 0 when none could be had — the config then opens no
-         * metrics listener and no group is watched.
-         */
-        private fun freeLocalPort(avoid: Set<Int>): Int = LocalPort.free(avoid)
-
-        /** The LAN share this connection opens: null when it is off, or when it no longer fits (said in the log). */
-        private fun lanShareFor(ctx: Context, s: AppSettings, pool: List<PoolEntry>): LanShare? {
-            val lan = LanShareStore.load(ctx)
-            if (!lan.enabled) return null
-            val problem = lan.problem(s, pool)
-            if (problem != null) {
-                VpnState.addLog("⚠ LAN sharing is off for this connection: $problem — fix it under Settings → LAN sharing")
-                return null
-            }
-            return lan
-        }
-
-        /** WireGuard endpoint names ([ConfigBuilder.wgEndpointHosts]) resolved through TrustedDns; logged as the desktop does. */
-        private fun resolveWgEndpoints(hosts: List<String>, s: AppSettings): Map<String, String> {
-            val map = HashMap<String, String>()
-            for (h in hosts) {
-                val r = TrustedDns.resolveHost(h, ipv6 = s.ipv6, doh = s.dnsRemote)
-                if (r.ips.isEmpty()) { VpnState.addLog("Could not resolve the WireGuard endpoint $h — leaving it to the core"); continue }
-                map[h] = r.ips[0]
-                when (r.source) {
-                    "doh" -> VpnState.addLog("WireGuard endpoint: this network answered $h with ${r.suspect.joinToString(", ")}; using ${r.ips[0]} from DoH instead")
-                    "os-suspect" -> VpnState.addLog("WireGuard endpoint: $h resolves to ${r.ips[0]}, which no public server can be — if the endpoint is not on this LAN, the network is answering for it")
-                }
-            }
-            if (map.isNotEmpty()) VpnState.addLog("WireGuard endpoint: " + map.entries.joinToString(", ") { "${it.key} → ${it.value}" })
-            return map
-        }
-
-        /**
          * The user's Disconnect. What comes back is for the screen: null, or
          * — when the worker has not finished a command in all the time the
          * service ever takes (EngineReset.wedged), so this stop queues behind
@@ -2722,33 +1864,4 @@ class XrayVpnService : VpnService() {
             return wedged?.let { w: String -> tf("engine.wedged", "what" to w) }
         }
     }
-}
-
-/**
- * The single answer to "can the core resolve geosite:/geoip: rules?".
- *
- * Xray needs the routing data files geoip.dat / geosite.dat. The APK carries
- * them as assets (android/scripts/fetch-libs.sh fetches them beside libv2ray);
- * XrayCore.prepareAssets copies them into the app's files dir, which is where
- * the core is told to look. Both the config builder and the Routing screen ask
- * here, so a build without the files degrades honestly: the geo rules are
- * dropped and the screen says so.
- */
-object GeoAssets {
-    const val GEOIP = "geoip.dat"
-    const val GEOSITE = "geosite.dat"
-    /** Holds the package's lastUpdateTime for which the two files were copied (XrayCore.prepareAssets). */
-    const val STAMP = "geo.stamp"
-
-    /** True only when BOTH data files are actually there and non-empty. */
-    fun available(ctx: Context): Boolean = inFilesDir(ctx) || inApkAssets(ctx)
-
-    fun inFilesDir(ctx: Context): Boolean = runCatching {
-        File(ctx.filesDir, GEOIP).length() > 0L && File(ctx.filesDir, GEOSITE).length() > 0L
-    }.getOrDefault(false)
-
-    fun inApkAssets(ctx: Context): Boolean = runCatching {
-        val names = ctx.assets.list("")?.toList() ?: emptyList()
-        names.contains(GEOIP) && names.contains(GEOSITE)
-    }.getOrDefault(false)
 }

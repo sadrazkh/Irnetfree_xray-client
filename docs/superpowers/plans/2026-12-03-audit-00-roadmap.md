@@ -29,7 +29,7 @@ The work is done in ten phases, one after the other. **Each phase starts only wh
 | 6 | beta.7 | Android runtime and core speed | 04 R1–R18, C1–C4, C8, C9, C12–C14 | **done** (R5 in part, KI-091) |
 | 7 | beta.10 | Android UI, and the smaller parity items | 05 A2–A17; 06 O8, O10–O16, I1, I6, I8–I16, G1 | **done** (in part: KI-121 A-tasks, KI-122 O13, O14, I8, I10, KI-123 rests) |
 | 8 | beta.8 | Desktop structure | 01 Part B; 03 Part C, U13 | **done** (Part B steps 1–4 of 11, KI-001; U13 half, KI-101) |
-| 9 | in merge order | Android structure | 04 `XrayVpnService.kt` split, C7, C10, R15; 05 `MainActivity.kt` split | — |
+| 9 | beta.11 | Android structure | 04 `XrayVpnService.kt` split, C7, C10, R15; 05 `MainActivity.kt` split | **done** (in part: `XrayVpnService.kt` rest and R15, KI-130; C7, C10, KI-131) |
 | 10 | beta.9 | Package size | 07 B4, B9, B14, B15, B16a–c, B17 | **done** (R8 stays off, KI-114) |
 
 From 2026-12-04 phases 6 to 10 ran side by side (the owner: as many at once as can be), so each takes the next beta
