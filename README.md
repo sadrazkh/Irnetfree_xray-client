@@ -71,7 +71,8 @@
 | 🍏 **مک، Intel** | `IRNetFree-x.y.z-x64.dmg` | همان راهنما |
 | 🐧 **لینوکس** | `IRNetFree-x.y.z-amd64.deb` | دبیان و اوبونتو |
 | | `IRNetFree-x.y.z-x86_64.AppImage` | بیشتر توزیع‌ها |
-| 🤖 **اندروید** | `IRNetFree-x.y.z.apk` | اندروید ۸ به بالا |
+| 🤖 **اندروید** | `IRNetFree-arm64-v8a-x.y.z.apk` | اندروید ۸ به بالا، بیشتر گوشی‌ها |
+| | `IRNetFree-x.y.z.apk` | همگانی، برای هر گوشی (`armeabi-v7a` و `x86_64` هم فایل خودشان را دارند) |
 | 📡 **روتر OpenWrt** | `irnetfree_x.y.z_all.ipk` | [راهنمای روتر](docs/openwrt.md) |
 
 <details>
@@ -326,7 +327,7 @@ flowchart LR
 <div dir="ltr">
 
 ```bash
-git clone https://github.com/sadrazkh/Irnetfree_xray-client.git
+git clone --filter=blob:none https://github.com/sadrazkh/Irnetfree_xray-client.git
 cd Irnetfree_xray-client
 npm install
 npm run get-xray
@@ -334,6 +335,8 @@ npm start
 ```
 
 </div>
+
+`--filter=blob:none` فقط فایل‌های همین نسخه را دانلود می‌کند، نه هر فایلی که روزی در مخزن بوده (فایل‌های قدیمی هر وقت لازم شوند می‌آیند): کلون چند ثانیه طول می‌کشد، نه چند دقیقه. روی ویندوز، `npm run fetch-win-tun` فایل‌های `tun2socks.exe` و `wintun.dll` را با هش ثابت می‌گیرد؛ `npm run dist:win` این کار را خودش می‌کند.
 
 برای `npm test` به Node.js نسخه‌ی ۲۱ یا بالاتر نیاز داری. [ساخت نسخه‌ی نصبی](GUIDE.md#️-ساخت-نسخه-نصبی-build) · [نسخه‌ی اندروید](GUIDE.md#-نسخه-اندروید-android)
 

@@ -126,7 +126,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: The cores, from the cache while src/main/coreVersions.js is unchanged
+        # plan 07 B9: what an earlier run fetched for the same version table; the
+        # fetch below runs only on a miss, and its text is unchanged.
+        id: cores
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/x
+            ${{ runner.temp }}/p
+            ${{ runner.temp }}/s
+          key: cores-cores-${{ runner.os }}-${{ hashFiles('src/main/coreVersions.js') }}
       - name: Fetch the suggested cores
+        if: steps.cores.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           XV=$(node -p "require('./src/main/coreVersions').SUGGESTED.xray")
@@ -141,6 +153,16 @@ jobs:
           curl -fsSL --retry 3 -o s.tgz "https://github.com/SagerNet/sing-box/releases/download/v$SV/sing-box-$SV-linux-amd64.tar.gz"
           tar -xzf s.tgz -C "$RUNNER_TEMP/s" --strip-components=1
           chmod +x "$RUNNER_TEMP/x/xray" "$RUNNER_TEMP/p/xray" "$RUNNER_TEMP/s/sing-box"
+      - name: Keep the cores for the next run
+        # saved now, as fetched, not at the end of the job: nothing a probe writes beside a core is kept
+        if: steps.cores.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/x
+            ${{ runner.temp }}/p
+            ${{ runner.temp }}/s
+          key: ${{ steps.cores.outputs.cache-primary-key }}
       - name: Xray (suggested) accepts every config, sing-box every TUN and TUIC / AnyTLS config
         run: IRNF_XRAY_EXE="$RUNNER_TEMP/x/xray" IRNF_SINGBOX_EXE="$RUNNER_TEMP/s/sing-box" node scripts/validate-configs.js
       - name: Xray-PattN (suggested) accepts every config, and its own (dialMode with the merge mask, PattNG's ClientHello splits)
@@ -333,7 +355,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: The cores, from the cache while src/main/coreVersions.js is unchanged
+        # plan 07 B9: what an earlier run fetched for the same version table and sing-box
+        # line; the fetch below runs only on a miss, and its text is unchanged.
+        id: cores
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/x
+            ${{ runner.temp }}/s
+          key: cores-tun-dns-${{ runner.os }}-sing-box-${{ matrix.singbox }}-${{ hashFiles('src/main/coreVersions.js') }}
       - name: Fetch Xray (suggested) and sing-box ${{ matrix.singbox }}
+        if: steps.cores.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           XV=$(node -p "require('./src/main/coreVersions').SUGGESTED.xray")
@@ -345,6 +378,15 @@ jobs:
           curl -fsSL --retry 3 -o s.tgz "https://github.com/SagerNet/sing-box/releases/download/v$SV/sing-box-$SV-linux-amd64.tar.gz"
           tar -xzf s.tgz -C "$RUNNER_TEMP/s" --strip-components=1
           chmod +x "$RUNNER_TEMP/x/xray" "$RUNNER_TEMP/s/sing-box"
+      - name: Keep the cores for the next run
+        # saved now, as fetched, not at the end of the job: nothing a probe writes beside a core is kept
+        if: steps.cores.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/x
+            ${{ runner.temp }}/s
+          key: ${{ steps.cores.outputs.cache-primary-key }}
       - name: A name asked through the TUN reaches Xray and never the ISP resolver
         run: sudo IRNF_TUN_PROBE=1 IRNF_XRAY_EXE="$RUNNER_TEMP/x/xray" IRNF_SINGBOX_EXE="$RUNNER_TEMP/s/sing-box" "$(command -v node)" scripts/tun-dns-probe.js
       - name: Traffic by site on a router, device by device, through the real TUN
@@ -373,7 +415,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: The cores, from the cache while src/main/coreVersions.js is unchanged
+        # plan 07 B9: what an earlier run fetched for the same version table; the
+        # fetch below runs only on a miss, and its text is unchanged.
+        id: cores
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/s
+          key: cores-sni-spoof-${{ runner.os }}-${{ hashFiles('src/main/coreVersions.js') }}
       - name: Fetch the suggested sing-box
+        if: steps.cores.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           SV=$(node -p "require('./src/main/coreVersions').SUGGESTED['sing-box']")
@@ -382,6 +434,14 @@ jobs:
           curl -fsSL --retry 3 -o s.tgz "https://github.com/SagerNet/sing-box/releases/download/v$SV/sing-box-$SV-linux-amd64.tar.gz"
           tar -xzf s.tgz -C "$RUNNER_TEMP/s" --strip-components=1
           chmod +x "$RUNNER_TEMP/s/sing-box"
+      - name: Keep the cores for the next run
+        # saved now, as fetched, not at the end of the job: nothing a probe writes beside a core is kept
+        if: steps.cores.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/s
+          key: ${{ steps.cores.outputs.cache-primary-key }}
       - name: tcpdump and ethtool (the capture, and checksums left to the wire, not an offload)
         run: command -v tcpdump >/dev/null && command -v ethtool >/dev/null || { sudo apt-get update && sudo apt-get install -y tcpdump ethtool; }
       - name: A forged ClientHello with the fake name goes before the real one, and the connection still works
@@ -412,7 +472,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: The cores, from the cache while src/main/coreVersions.js is unchanged
+        # plan 07 B9: what an earlier run fetched for the same version table; the
+        # fetch below runs only on a miss, and its text is unchanged.
+        id: cores
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/x
+            ${{ runner.temp }}/p
+          key: cores-multiwan-${{ runner.os }}-${{ hashFiles('src/main/coreVersions.js') }}
       - name: Fetch the suggested Xray and Xray-PattN
+        if: steps.cores.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           XV=$(node -p "require('./src/main/coreVersions').SUGGESTED.xray")
@@ -424,6 +495,15 @@ jobs:
           curl -fsSL --retry 3 -o p.zip "https://github.com/patterniha/Xray-core/releases/download/v$PV/Xray-linux-64.zip"
           unzip -q p.zip -d "$RUNNER_TEMP/p"
           chmod +x "$RUNNER_TEMP/x/xray" "$RUNNER_TEMP/p/xray"
+      - name: Keep the cores for the next run
+        # saved now, as fetched, not at the end of the job: nothing a probe writes beside a core is kept
+        if: steps.cores.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/x
+            ${{ runner.temp }}/p
+          key: ${{ steps.cores.outputs.cache-primary-key }}
       - name: Xray (suggested) balances, fails over and splits over two links
         # the probe stops itself at 4 minutes and removes its namespaces whatever happened
         timeout-minutes: 5
@@ -465,7 +545,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: The cores, from the cache while src/main/coreVersions.js is unchanged
+        # plan 07 B9: what an earlier run fetched for the same version table and sing-box
+        # line; the fetch below runs only on a miss, and its text is unchanged.
+        id: cores
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/x
+            ${{ runner.temp }}/p
+            ${{ runner.temp }}/s
+          key: cores-lan-users-${{ runner.os }}-sing-box-${{ matrix.singbox }}-${{ hashFiles('src/main/coreVersions.js') }}
       - name: Fetch the suggested Xray and Xray-PattN, and sing-box ${{ matrix.singbox }}
+        if: steps.cores.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           XV=$(node -p "require('./src/main/coreVersions').SUGGESTED.xray")
@@ -480,6 +572,16 @@ jobs:
           curl -fsSL --retry 3 -o s.tgz "https://github.com/SagerNet/sing-box/releases/download/v$SV/sing-box-$SV-linux-amd64.tar.gz"
           tar -xzf s.tgz -C "$RUNNER_TEMP/s" --strip-components=1
           chmod +x "$RUNNER_TEMP/x/xray" "$RUNNER_TEMP/p/xray" "$RUNNER_TEMP/s/sing-box"
+      - name: Keep the cores for the next run
+        # saved now, as fetched, not at the end of the job: nothing a probe writes beside a core is kept
+        if: steps.cores.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/x
+            ${{ runner.temp }}/p
+            ${{ runner.temp }}/s
+          key: ${{ steps.cores.outputs.cache-primary-key }}
       - name: nft for the router's table
         run: command -v nft >/dev/null || { sudo apt-get update && sudo apt-get install -y nftables; }
       - name: Smooth speed limits — router/shaper.js shapes a device with tc on the LAN bridge (a 2000 kbit cap within ±25 % and smoother than nft policing), a 'high' device beats a 'low' one (network namespaces)
@@ -639,8 +741,45 @@ jobs:
         # can show: Android refuses an APK whose code is lower than the installed one,
         # and v1.47.1 and v1.47.2 shipped with the release workflow's run number (11, 12)
         # to phones that held up to 155. The APK must say package.json's version and
-        # carry the code made of it (1.47.3 -> 1047003).
-        run: bash scripts/check-version-code.sh "$(ls app/build/outputs/apk/release/*.apk | head -n1)" "$(node -p "require('../package.json').version")"
+        # carry the code made of it (1.47.3 -> 1047003). Every APK of the split
+        # (build.gradle.kts; plan 07 B16b): the universal one and each ABI's.
+        run: |
+          want="$(node -p "require('../package.json').version")"
+          for split in universal arm64-v8a armeabi-v7a x86_64; do
+            bash scripts/check-version-code.sh "app/build/outputs/apk/release/app-$split-release.apk" "$want"
+          done
+      - name: Each APK carries its own ABI's code, the universal one all three
+        # What the split is for: an armeabi-v7a phone no longer downloads the
+        # arm64-only sing-box and PattN. The universal APK takes every ABI its
+        # dependencies hold unless build.gradle.kts excludes them (libv2ray.aar
+        # has x86). release.yml reads the same with scripts/check-apk-contents.sh,
+        # whose tunnel pieces (hev) are built there and not here.
+        run: |
+          ls -l app/build/outputs/apk/release/
+          test "$(ls app/build/outputs/apk/release/*.apk | wc -l)" -eq 4
+          for split in universal arm64-v8a armeabi-v7a x86_64; do
+            apk="app/build/outputs/apk/release/app-$split-release.apk"
+            want="$split"; [ "$split" = universal ] && want="arm64-v8a armeabi-v7a x86_64"
+            got="$(unzip -Z1 "$apk" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+            echo "$apk: lib/ holds $got"
+            [ "$got" = "$want" ] || { echo "::error::$apk carries native code for '$got', not '$want'"; exit 1; }
+          done
+      - name: What the APK weighs, and whether its baseline profile can be installed
+        # Notices, never a failure (plan 07 B16): each APK's size, its code and
+        # its native libraries, so what a change adds or removes shows in the
+        # run's annotations, which can be read without signing in; and whether
+        # it carries a compiled baseline profile (assets/dexopt) and
+        # androidx.profileinstaller's receiver, without which an APK installed
+        # by hand, as this one is, never applies that profile.
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          aapt2="$(ls -d "$sdk"/build-tools/*/ 2>/dev/null | sort -V | tail -n1)aapt2"
+          for apk in app/build/outputs/apk/release/*.apk; do
+            sum() { unzip -l "$apk" "$@" 2>/dev/null | tail -n1 | awk '{print $1}'; }
+            prof=no; unzip -l "$apk" assets/dexopt/baseline.prof >/dev/null 2>&1 && prof=yes
+            recv=no; "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" 2>/dev/null | grep -q 'androidx.profileinstaller.ProfileInstallReceiver' && recv=yes
+            echo "::notice title=$(basename "$apk")::$(stat -c %s "$apk") bytes; classes*.dex $(sum 'classes*.dex') bytes and lib/ $(sum 'lib/*') bytes unpacked; baseline profile in assets/dexopt: $prof; ProfileInstallReceiver in the manifest: $recv"
+          done
 
   openwrt:
     # The OpenWrt package runs nowhere but a router, and nobody working on it
@@ -678,7 +817,16 @@ jobs:
           name: IRNetFree-OpenWrt-dev
           path: dist/irnetfree_*_all.ipk
           if-no-files-found: error
+      - name: The OpenWrt image, from the cache
+        # A release's image never changes, and downloads.openwrt.org is the
+        # fetch that failed most (below): it is fetched once per release (B9).
+        id: image
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/openwrt-kernel.bin
+          key: openwrt-${{ matrix.release }}-armsr-armv7-generic-initramfs-kernel
       - name: Fetch the OpenWrt image
+        if: steps.image.outputs.cache-hit != 'true'
         # On 2026-12-03 this fetch failed twice: once the host name did not
         # resolve (curl's exit 6), once the host answered HTTP errors for over
         # a minute (exit 22). A release waits for this job (D-033), so a blip
@@ -694,6 +842,13 @@ jobs:
             echo "::warning::$host did not give $f"
           done
           exit 1
+      - name: Keep the image for the next run
+        # saved now, as fetched, not at the end of the job: nothing a probe writes beside a core is kept
+        if: steps.image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/openwrt-kernel.bin
+          key: ${{ steps.image.outputs.cache-primary-key }}
       - name: Boot, install, connect, assert
         run: |
           set -o pipefail

@@ -19,12 +19,14 @@ const { spawnSync } = require('node:child_process');
 const { parseSha256Sums, sha256File } = require('../src/main/appUpdate');
 
 const YML = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'release.yml'), 'utf8');
+// The desktop build: release.yml's `build` job calls this workflow (since v1.48.0, B15).
+const PACKAGE_YML = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'package.yml'), 'utf8');
 
-/** The `- name: Checksums` step of the build job: its keys and its `run: |` script. */
+/** The `- name: Checksums` step of the desktop build: its keys and its `run: |` script. */
 function checksumStep() {
-  const lines = YML.split(/\r?\n/);
+  const lines = PACKAGE_YML.split(/\r?\n/);
   const start = lines.findIndex(l => /^ {6}- name: Checksums\s*$/.test(l));
-  assert.ok(start >= 0, 'release.yml has a "Checksums" step');
+  assert.ok(start >= 0, 'package.yml has a "Checksums" step');
   const keys = {};
   const run = [];
   let inRun = false;
@@ -399,7 +401,9 @@ test("the APK's certificate is pinned to IRNetFree's release key", () => {
   const { text, run } = androidStep("Verify the APK's certificate (release key)");
   assert.match(text, /if: steps\.keystore\.outputs\.path != ''/, 'only where the real key was used (a fork without it still builds)');
   assert.match(text, /EXPECTED_CERT_SHA256: aabda682057fde3ea565c0d972ea103eed0d6c9ee20232bee98f0b6fc8ce3fc6/);
-  assert.match(run, /apksigner" verify --print-certs "\$GITHUB_WORKSPACE\/\$\{\{ steps\.apk\.outputs\.file \}\}"/);
+  // every APK of the split, each read on its own (plan 07 B16b)
+  assert.match(text, /APKS: \$\{\{ steps\.apk\.outputs\.apks \}\}/);
+  assert.match(run, /for pair in \$APKS; do\n\s+apk="\$\{pair#\*:\}"\n\s+out="\$\("\$apksigner" verify --print-certs "\$GITHUB_WORKSPACE\/\$apk" 2>&1\)"/);
   // The runner's apksigner (build-tools 36) says "V2 Signer: certificate SHA-256 digest: …";
   // older ones "Signer #1 certificate …" or "Signer (minSdkVersion=…) certificate …". Every
   // signer is read, a source stamp's certificate set aside, and all must be the one key.
@@ -525,14 +529,20 @@ test('the versionCode check refuses an APK of another version, a name it cannot 
 });
 
 test("both workflows read the built APK's versionCode, the release before it uploads or publishes", () => {
-  const { run } = androidStep("Verify the APK's versionCode");
+  const { text, run } = androidStep("Verify the APK's versionCode");
   assert.match(run, /if \[ "\$\{GITHUB_REF_TYPE:-\}" = "tag" \]; then want="\$\{GITHUB_REF_NAME#v\}"; fi/, "a tag's APK must be the tag's version");
-  assert.ok(run.includes('bash scripts/check-version-code.sh "$GITHUB_WORKSPACE/${{ steps.apk.outputs.file }}" "$want"'), 'the APK that is published is the one read');
+  // every APK that is published is the one read: the universal one and each ABI's (plan 07 B16b)
+  assert.match(text, /APKS: \$\{\{ steps\.apk\.outputs\.apks \}\}/);
+  assert.ok(run.includes('for pair in $APKS; do\n  bash scripts/check-version-code.sh "$GITHUB_WORKSPACE/${pair#*:}" "$want"\ndone'), 'each APK that is published is read');
   assertBeforeUploadAndPublish("- name: Verify the APK's versionCode");
   // the test workflow is the only place Gradle runs before a tag: the release variant, against package.json
-  const tests = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8');
-  assert.ok(tests.includes('bash scripts/check-version-code.sh "$(ls app/build/outputs/apk/release/*.apk | head -n1)" "$(node -p "require(\'../package.json\').version")"'),
-    'test.yml checks the release APK it built against package.json\'s version');
+  const tests = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(tests.includes([
+    '          want="$(node -p "require(\'../package.json\').version")"',
+    '          for split in universal arm64-v8a armeabi-v7a x86_64; do',
+    '            bash scripts/check-version-code.sh "app/build/outputs/apk/release/app-$split-release.apk" "$want"',
+    '          done'
+  ].join('\n')), 'test.yml checks every release APK it built against package.json\'s version');
 });
 
 /*
@@ -568,9 +578,50 @@ test('one job publishes the release, after the tests and every build, and only i
   // nothing else publishes or writes
   assert.equal((yml.match(/action-gh-release/g) || []).length, 1, 'one publishing step in the whole workflow');
   assert.equal((yml.match(/contents: write/g) || []).length, 1, 'one job with write access');
-  for (const job of ['build', 'android', 'openwrt']) {
+  for (const job of ['android', 'openwrt']) {
     assert.match(releaseJob(job), /if-no-files-found: error/, `${job}: a job that built nothing fails, instead of leaving its files out`);
   }
+  // the desktop installers: package.yml, called, and it can neither publish nor write
+  assert.match(releaseJob('build'), /^ {4}uses: \.\/\.github\/workflows\/package\.yml$/m);
+  const pkg = PACKAGE_YML.replace(/\r\n/g, '\n');
+  assert.match(pkg, /^ {2}workflow_call:/m, 'package.yml can be called by the release');
+  assert.match(pkg, /^permissions:\n {2}contents: read\n/m);
+  assert.doesNotMatch(pkg, /action-gh-release|contents: write|--publish (?!never)/, 'package.yml publishes nothing');
+  assert.match(pkg, /name: IRNetFree-\$\{\{ matrix\.os \}\}\n[\s\S]*if-no-files-found: error/, 'a leg that built nothing fails, instead of leaving its files out');
+  for (const os of ['windows-latest', 'macos-latest', 'ubuntu-latest']) {
+    assert.match(pkg, new RegExp(`- os: ${os}\\n`), `package.yml builds on ${os}, whose artifact the publish job takes by name`);
+  }
+});
+
+/*
+ * Packaging runs before a tag (v1.48.0; plan 07 B15). Until then electron-builder
+ * ran only in release.yml, on a tag: a broken package was first seen in a release
+ * run. Now package.yml builds and reads all three on a push that touches what the
+ * packaging reads, and the release builds by calling it, so the two cannot drift.
+ */
+test('the desktop packages are built and read before any tag, by the same workflow the release calls', () => {
+  const pkg = PACKAGE_YML.replace(/\r\n/g, '\n');
+  const on = pkg.slice(pkg.indexOf('\non:\n'), pkg.indexOf('\npermissions:'));
+  assert.match(on, /^ {2}push:\n {4}branches: \['\*\*'\]\n {4}paths:\n/m, 'every branch, never a tag (the release calls it on a tag)');
+  for (const p of ['package.json', 'package-lock.json', 'bin/**', 'assets/**', 'native/macos/**', 'scripts/build-mac-native.js',
+    'scripts/verify-mac-native.js', 'scripts/gen-icons.js', 'scripts/check-desktop-package.js', 'scripts/fetch-win-tun.js', '.github/workflows/package.yml']) {
+    assert.ok(on.includes(`      - '${p}'\n`), `a change to ${p} builds the packages`);
+  }
+  assert.match(on, /^ {2}workflow_dispatch:/m);
+  // exactly the lock's packages, with npm's download cache
+  assert.match(pkg, /run: npm ci\n/);
+  assert.doesNotMatch(pkg, /run: npm install/);
+  assert.match(pkg, /uses: actions\/setup-node@v4\n {8}with:\n {10}node-version: '\d+'\n(?: {10}#[^\n]*\n)* {10}cache: npm\n/);
+  // the contents are read before anything is uploaded
+  const check = pkg.indexOf('run: node scripts/check-desktop-package.js dist ${{ matrix.platform }}');
+  const build = pkg.indexOf('run: ${{ matrix.build }}');
+  const upload = pkg.indexOf('- name: Upload build artifacts');
+  assert.ok(build > 0 && check > build && upload > check, 'built, then read, then uploaded');
+  for (const [os, platform, flag] of [['windows-latest', 'win', 'win'], ['macos-latest', 'mac', 'mac'], ['ubuntu-latest', 'linux', 'linux']]) {
+    assert.match(pkg, new RegExp(`- os: ${os}\\n {12}platform: ${platform}\\n {12}build: npx electron-builder --${flag} --publish never\\n`));
+  }
+  // and the release has no electron-builder of its own any more
+  assert.doesNotMatch(YML, /electron-builder/);
 });
 
 test('the build logs stay with the run, and the APK has a checksum file', () => {
@@ -582,9 +633,13 @@ test('the build logs stay with the run, and the APK has a checksum file', () => 
 
 test('no checkout leaves the token behind, and the signing job runs third-party actions by commit', () => {
   const yml = YML.replace(/\r\n/g, '\n');
-  const checkouts = yml.split('uses: actions/checkout@').length - 1;
-  const kept = (yml.match(/uses: actions\/checkout@v4\n {8}with:\n(?: {10}#[^\n]*\n)* {10}persist-credentials: false/g) || []).length;
-  assert.equal(kept, checkouts, 'every checkout says persist-credentials: false');
+  // release.yml and the desktop build it calls (package.yml)
+  for (const [name, text] of [['release.yml', yml], ['package.yml', PACKAGE_YML.replace(/\r\n/g, '\n')]]) {
+    const checkouts = text.split('uses: actions/checkout@').length - 1;
+    const kept = (text.match(/uses: actions\/checkout@v4\n {8}with:\n(?: {10}#[^\n]*\n)* {10}persist-credentials: false/g) || []).length;
+    assert.ok(checkouts > 0, `${name} checks out`);
+    assert.equal(kept, checkouts, `${name}: every checkout says persist-credentials: false`);
+  }
   const android = releaseJob('android');
   for (const action of ['android-actions/setup-android', 'gradle/actions/setup-gradle', 'nttld/setup-ndk']) {
     assert.match(android, new RegExp(`uses: ${action.replace(/\//g, '\\/')}@[0-9a-f]{40} # v\\d`), `${action} is pinned to a commit in the job that holds the release key`);
@@ -593,7 +648,7 @@ test('no checkout leaves the token behind, and the signing job runs third-party 
 });
 
 test('every job has a time limit (a hang once ran for an hour)', () => {
-  for (const name of ['release.yml', 'test.yml', 'native-macos.yml']) {
+  for (const name of ['release.yml', 'test.yml', 'native-macos.yml', 'package.yml']) {
     const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', name), 'utf8').replace(/\r\n/g, '\n');
     const jobs = yml.slice(yml.indexOf('\njobs:\n') + 7).split(/\n(?= {2}[\w-]+:\n)/);
     for (const job of jobs) {
@@ -721,7 +776,7 @@ const FULL_APK = [
 ];
 const AAR = ['AndroidManifest.xml', 'classes.jar', 'jni/arm64-v8a/libgojni.so', 'jni/armeabi-v7a/libgojni.so', 'jni/x86/libgojni.so', 'jni/x86_64/libgojni.so'];
 
-function checkApk(bash, t, { apk, aar, mode }) {
+function checkApk(bash, t, { apk, aar, mode, split }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-apk-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const unix = p => p.replace(/\\/g, '/');
@@ -735,7 +790,9 @@ function checkApk(bash, t, { apk, aar, mode }) {
   fs.writeFileSync(script, fs.readFileSync(CHECK_APK, 'utf8').replace(/\r\n/g, '\n'));
   const env = Object.assign({}, process.env, { UNZIP: unix(unzip) });
   delete env.GITHUB_STEP_SUMMARY;
-  const r = spawnSync(bash, ['--noprofile', '--norc', unix(script), unix(apkFile), unix(aarFile), mode || ''], { encoding: 'utf8', env });
+  const args = [unix(script), unix(apkFile), unix(aarFile), mode || ''];
+  if (split) args.push(split);
+  const r = spawnSync(bash, ['--noprofile', '--norc', ...args], { encoding: 'utf8', env });
   return { status: r.status, text: String(r.stdout) + String(r.stderr) };
 }
 
@@ -758,8 +815,119 @@ test('a tag refuses an APK that lacks its tunnel, a core or the geo files', (t) 
   assert.match(noCore.text, /libv2ray\.aar was not fetched/);
 });
 
-test('the release reads the APK it built before anything leaves the job', () => {
-  const { text } = androidStep('Verify the APK carries its tunnel');
-  assert.ok(text.includes('bash scripts/check-apk-contents.sh "$GITHUB_WORKSPACE/$APK" app/libs/libv2ray.aar "${GITHUB_REF_TYPE:-}"'));
+/*
+ * One APK per ABI and the universal one (OQ-25, answered 2026-12-04; plan 07 B16b).
+ * Each split APK carries its own ABI's pieces and no other ABI's code; the
+ * universal one all three, as the one APK did.
+ */
+const ONLY = (abi) => FULL_APK.filter((f) => !f.startsWith('lib/') || f.startsWith(`lib/${abi}/`));
+
+test('each ABI\'s APK carries its own pieces and no other ABI\'s code', (t) => {
+  const bash = findBash();
+  if (!bash) return t.skip('no bash here');
+  const arm64 = checkApk(bash, t, { apk: ONLY('arm64-v8a'), aar: AAR, mode: 'tag', split: 'arm64-v8a' });
+  assert.equal(arm64.status, 0, arm64.text);
+  assert.match(arm64.text, /The arm64-v8a APK carries all 6 native pieces, and native code for arm64-v8a only/, 'geo ×2, hev, sing-box, PattN, the core');
+  for (const abi of ['armeabi-v7a', 'x86_64']) {
+    const r = checkApk(bash, t, { apk: ONLY(abi), aar: AAR, mode: 'tag', split: abi });
+    assert.equal(r.status, 0, r.text);
+    assert.match(r.text, new RegExp(`The ${abi} APK carries all 4 native pieces`), 'no sing-box or PattN asked of a phone that cannot run them');
+  }
+  // the arm64 APK still needs the arm64-only cores
+  const noSingbox = checkApk(bash, t, { apk: ONLY('arm64-v8a').filter((f) => f !== 'lib/arm64-v8a/libsingbox.so'), aar: AAR, mode: 'tag', split: 'arm64-v8a' });
+  assert.notEqual(noSingbox.status, 0);
+  assert.match(noSingbox.text, /::error::the APK lacks 1 native piece\(s\): lib\/arm64-v8a\/libsingbox\.so/);
+  // a split that carries another ABI's code is refused on a tag, a warning off one
+  const fat = checkApk(bash, t, { apk: [...ONLY('armeabi-v7a'), 'lib/arm64-v8a/libsingbox.so'], aar: AAR, mode: 'tag', split: 'armeabi-v7a' });
+  assert.notEqual(fat.status, 0);
+  assert.match(fat.text, /no lib\/arm64-v8a\/ \(the armeabi-v7a APK is not built for arm64-v8a\)/);
+  const fatOff = checkApk(bash, t, { apk: [...ONLY('armeabi-v7a'), 'lib/arm64-v8a/libsingbox.so'], aar: AAR, split: 'armeabi-v7a' });
+  assert.equal(fatOff.status, 0);
+  assert.match(fatOff.text, /::warning::/);
+  // the universal APK: all three, and the aar's x86 kept out (build.gradle.kts packaging excludes)
+  const x86 = checkApk(bash, t, { apk: [...FULL_APK, 'lib/x86/libgojni.so'], aar: AAR, mode: 'tag' });
+  assert.notEqual(x86.status, 0);
+  assert.match(x86.text, /no lib\/x86\/ \(the universal APK is not built for x86\)/);
+  const named = checkApk(bash, t, { apk: FULL_APK, aar: AAR, mode: 'tag', split: 'universal' });
+  assert.equal(named.status, 0, named.text);
+  const odd = checkApk(bash, t, { apk: FULL_APK, aar: AAR, mode: 'tag', split: 'x86' });
+  assert.notEqual(odd.status, 0);
+  assert.match(odd.text, /::error::no APK is built for the ABI "x86"/);
+});
+
+test('the release collects every APK of the split, the universal one under the name installed apps look for', (t) => {
+  const bash = findBash();
+  if (!bash) return t.skip('no bash here');
+  const { text, run } = androidStep('Collect APK');
+  assert.doesNotMatch(run, /\$\{\{/, 'the step runs as it is written');
+  const go = (files, env) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-apks-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    for (const f of files) {
+      fs.mkdirSync(path.join(dir, path.dirname(f)), { recursive: true });
+      fs.writeFileSync(path.join(dir, f), f);
+    }
+    const out = path.join(dir, 'github-output');
+    const summary = path.join(dir, 'summary');
+    fs.writeFileSync(out, '');
+    fs.writeFileSync(path.join(dir, 'step.sh'), run);
+    const r = spawnSync(bash, ['--noprofile', '--norc', '-e', 'step.sh'], {
+      cwd: dir, encoding: 'utf8',
+      env: Object.assign({}, process.env, { GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, KEYSTORE_PATH: '/k', GITHUB_REF_NAME: 'v1.48.0', GITHUB_REF_TYPE: 'tag' }, env)
+    });
+    return { status: r.status, text: r.stdout + r.stderr, output: fs.readFileSync(out, 'utf8'), files: fs.readdirSync(dir).filter((f) => f.endsWith('.apk')) };
+  };
+  const SPLITS = ['universal', 'arm64-v8a', 'armeabi-v7a', 'x86_64'];
+  const release = SPLITS.map((s) => `app/build/outputs/apk/release/app-${s}-release.apk`);
+  const r = go(release, {});
+  assert.equal(r.status, 0, r.text);
+  assert.match(r.output, /^apks=universal:android\/IRNetFree-1\.48\.0\.apk arm64-v8a:android\/IRNetFree-arm64-v8a-1\.48\.0\.apk armeabi-v7a:android\/IRNetFree-armeabi-v7a-1\.48\.0\.apk x86_64:android\/IRNetFree-x86_64-1\.48\.0\.apk$/m);
+  assert.match(r.output, /^variant=release$/m);
+  // each file is the one Gradle built for its split
+  for (const s of SPLITS) {
+    const name = s === 'universal' ? 'IRNetFree-1.48.0.apk' : `IRNetFree-${s}-1.48.0.apk`;
+    assert.ok(r.files.includes(name), name);
+  }
+  // GitHub lists a release's files by name, case aside, and an app installed before the
+  // split takes the first .apk (core/UpdateCheck.kt until v1.48.0): the universal one
+  // (as v1.48.0-beta.6 was listed: ...-x86_64.AppImage, ....apk, IRNetFree-Portable-..., irnetfree_..._all.ipk)
+  const byName = (a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1);
+  const listed = [...r.files, 'IRNetFree-1.48.0-x86_64.AppImage', 'IRNetFree-Portable-1.48.0.exe', 'irnetfree_1.48.0_all.ipk'].sort(byName);
+  assert.equal(listed.find((n) => n.endsWith('.apk')), 'IRNetFree-1.48.0.apk');
+  // a split missing is no release: every APK, or none
+  const short = go(release.filter((f) => !f.includes('armeabi-v7a')), {});
+  assert.notEqual(short.status, 0);
+  assert.match(short.text, /::error::the build produced no armeabi-v7a APK \(release\)/);
+  // off a tag the files are named ci, as the one APK was
+  const ci = go(release, { GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main' });
+  assert.equal(ci.status, 0, ci.text);
+  assert.ok(ci.files.includes('IRNetFree-ci.apk') && ci.files.includes('IRNetFree-arm64-v8a-ci.apk'));
+  // with the release key configured, a tag never ships the debug build, split or not
+  const debug = go(SPLITS.map((s) => `app/build/outputs/apk/debug/app-${s}-debug.apk`), {});
+  assert.notEqual(debug.status, 0);
+  assert.match(debug.text, /refusing to publish the debug build/);
+  assert.match(text, /KEYSTORE_PATH: \$\{\{ steps\.keystore\.outputs\.path \}\}/);
+});
+
+test('the release reads every APK it built before anything leaves the job', () => {
+  const { text, run } = androidStep('Verify the APK carries its tunnel');
+  assert.match(text, /APKS: \$\{\{ steps\.apk\.outputs\.apks \}\}/);
+  assert.ok(run.includes('bash scripts/check-apk-contents.sh "$GITHUB_WORKSPACE/${pair#*:}" app/libs/libv2ray.aar "${GITHUB_REF_TYPE:-}" "${pair%%:*}" || rc=1'));
+  assert.match(run, /^exit \$rc$/m, 'every APK is read, then the step fails if one failed');
   assertBeforeUploadAndPublish('- name: Verify the APK carries its tunnel');
+  // and what is uploaded and published is every APK collected
+  assert.match(releaseJob('android'), /path: \|\n\s+android\/IRNetFree-\*\.apk\n/);
+  assert.ok(releaseJob('publish').includes('release/IRNetFree-*.apk'));
+});
+
+test('test.yml builds the split and reads each APK\'s ABIs before any tag', () => {
+  const tests = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'test.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(tests, /- name: Each APK carries its own ABI's code, the universal one all three\n/);
+  assert.ok(tests.includes('test "$(ls app/build/outputs/apk/release/*.apk | wc -l)" -eq 4'));
+  assert.ok(tests.includes('[ "$got" = "$want" ] || { echo "::error::$apk carries native code for \'$got\', not \'$want\'"; exit 1; }'));
+  const gradle = GRADLE.replace(/\r\n/g, '\n');
+  assert.match(gradle, /splits \{\n\s+abi \{\n\s+isEnable = true\n\s+reset\(\)\n\s+include\("arm64-v8a", "armeabi-v7a", "x86_64"\)\n\s+isUniversalApk = true\n/);
+  assert.doesNotMatch(gradle, /abiFilters \+=/, 'AGP refuses ndk.abiFilters beside an ABI split');
+  assert.match(gradle, /excludes \+= listOf\("\*\*\/x86\/\*\*", "\*\*\/armeabi\/\*\*"/, 'the universal APK keeps the dependencies\' other ABIs out');
+  assert.doesNotMatch(gradle, /versionCodeOverride|abiCodes/, 'D-031: one versionCode for every APK');
 });
