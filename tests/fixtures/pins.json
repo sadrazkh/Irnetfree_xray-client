@@ -3,8 +3,9 @@
   "xray": "26.11.9",
   "xray-pattn": "26.11.1",
   "sing-box": "1.14.3",
-  "_geoTag": "Loyalsoldier/v2ray-rules-dat release bundled in the APK (fetch-libs.sh GEO_TAG). The desktop has no pin: it downloads releases/latest. Bumping it per release or adding an in-app refresh is owner decision OQ-30.",
-  "geoTag": "202609152354",
+  "_geoTag": "Loyalsoldier/v2ray-rules-dat release bundled in the APK (fetch-libs.sh GEO_TAG). The desktop has no pin: it downloads releases/latest. The owner's OQ-30 (D-045): bumped every release, no in-app geo updater. geoMaxAgeDays: how much older than the newest release in docs/CHANGELOG.md the tag may be (corePins.test.js) — the agreed age, a recommendation, not measured.",
+  "geoTag": "202612032204",
+  "geoMaxAgeDays": 60,
   "waivers": {
     "sing-box-android": {
       "ki": "KI-008",

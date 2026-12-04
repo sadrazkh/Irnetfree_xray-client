@@ -138,11 +138,14 @@ done
 # the desktop downloader uses. Bundled as APK assets: without them every
 # geosite:/geoip: rule is dropped and "Bypass Iran", "Block ads" and the
 # in-country resolver silently do nothing (GeoAssets / XrayCore.prepareAssets).
-# Pinned to a release tag like the cores; bump GEO_TAG to refresh. A failed
-# download is non-fatal — the app then runs without geo rules, and says so.
+# Pinned to a release tag like the cores, and bumped every release (the
+# owner's OQ-30, D-045): tests/corePins.test.js fails when it is older than
+# tests/fixtures/pins.json geoMaxAgeDays at the newest release in
+# docs/CHANGELOG.md. Bump it there too. A failed download is non-fatal —
+# the app then runs without geo rules, and says so.
 assets="$here/app/src/main/assets"
 mkdir -p "$assets"
-GEO_TAG="${GEO_TAG:-202609152354}"
+GEO_TAG="${GEO_TAG:-202612032204}"
 echo "==> Fetching geoip.dat / geosite.dat (Loyalsoldier/v2ray-rules-dat $GEO_TAG)"
 for dat in geoip.dat geosite.dat; do
   url="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/${GEO_TAG}/${dat}"

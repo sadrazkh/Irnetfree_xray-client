@@ -40,6 +40,30 @@ test('the APK bundles the pinned geo data', () => {
   assert.equal(shDefault('GEO_TAG', 'GEO_TAG'), PINS.geoTag);
 });
 
+/**
+ * The owner's OQ-30 (plan 06 G1, D-045): the geo tag is bumped every release,
+ * and there is no in-app updater — so a release whose APK would carry old geo
+ * data fails here. Measured against the newest release line of
+ * docs/CHANGELOG.md, never the clock: the same tree passes or fails the same
+ * way on any day, online or not.
+ */
+test('the APK geo data is no more than geoMaxAgeDays older than the newest release (OQ-30: bumped every release)', () => {
+  const tag = shDefault('GEO_TAG', 'GEO_TAG');
+  const g = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(tag);
+  assert.ok(g, `GEO_TAG ${tag} is not a Loyalsoldier/v2ray-rules-dat date tag (YYYYMMDDhhmm)`);
+  const geoDay = Date.UTC(Number(g[1]), Number(g[2]) - 1, Number(g[3]));
+  const log = read('docs/CHANGELOG.md');
+  const releases = log.slice(log.indexOf('\n## Releases'));
+  const r = /^- (v\S+) \((\d{4})-(\d{2})-(\d{2})/m.exec(releases);
+  assert.ok(r, 'docs/CHANGELOG.md has no release line under ## Releases');
+  const releaseDay = Date.UTC(Number(r[2]), Number(r[3]) - 1, Number(r[4]));
+  const max = PINS.geoMaxAgeDays;
+  assert.ok(Number.isInteger(max) && max > 0 && max <= 365, 'pins.json geoMaxAgeDays: a whole number of days');
+  const days = Math.round((releaseDay - geoDay) / 86400000);
+  assert.ok(days <= max,
+    `GEO_TAG ${tag} is ${days} days older than ${r[1]} (more than ${max}): bump it in android/scripts/fetch-libs.sh and tests/fixtures/pins.json to a current Loyalsoldier/v2ray-rules-dat release`);
+});
+
 test('sing-box: the APK bundles the pinned version, or the waiver holds both sides where they differ (KI-008)', () => {
   const android = shDefault('SINGBOX_TAG', 'SINGBOX_TAG');
   const waiver = PINS.waivers && PINS.waivers['sing-box-android'];
