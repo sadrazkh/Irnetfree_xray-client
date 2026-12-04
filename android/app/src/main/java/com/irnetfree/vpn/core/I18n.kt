@@ -121,11 +121,27 @@ object I18n {
 /** The word for [key] in the app's language. */
 fun t(key: String): String = I18n.word(I18n.lang, key)
 
+/**
+ * Words by key, {placeholders} filled, for a builder in core/ that both the
+ * screen and the tests read (plan 04 C8): [EN], English as the log and the
+ * tests read it, or [SHOWN], the app's language as t() / tf() give it. The
+ * screen used to keep its own copy of each such builder, so the words the
+ * tests pinned were not the ones it showed.
+ */
+fun interface Words {
+    fun word(key: String, pairs: Array<out Pair<String, Any?>>): String
+
+    /** [key]'s word with [pairs] filled in. */
+    fun of(key: String, vararg pairs: Pair<String, Any?>): String = word(key, pairs)
+
+    companion object {
+        val EN: Words = Words { key: String, pairs: Array<out Pair<String, Any?>> -> I18n.fill(I18n.word(I18n.EN, key), pairs, false) }
+        val SHOWN: Words = Words { key: String, pairs: Array<out Pair<String, Any?>> -> tf(key, *pairs) }
+    }
+}
+
 /** The word for [key] with its {placeholders} filled from [pairs]: tf("srv.deleted", "name" to s.name). */
 fun tf(key: String, vararg pairs: Pair<String, Any?>): String = I18n.fill(t(key), pairs, I18n.rtl)
 
 /** The arrow between the hops of a flow in the app's language: → in English, ← in Persian. */
 fun flowArrow(): String = I18n.arrow(I18n.rtl)
-
-/** [s] kept left to right inside the app's sentences (an address, a key, a link). */
-fun ltr(s: String): String = I18n.ltrIn(I18n.rtl, s)

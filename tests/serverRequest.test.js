@@ -272,3 +272,28 @@ test('U6: a static file has an ETag and is a 304 with no body when the browser h
   const src = fs.readFileSync(SERVER, 'utf8');
   assert.deepEqual([...src.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]).filter((m) => !m.startsWith('.')).sort(), ['crypto', 'fs', 'http', 'path', 'zlib']);
 });
+
+test('every script index.html loads (the ones split out of app.js too) reaches the router page: the page names it, the server serves it as JavaScript, tagged and gzipped, byte for byte', async (t) => {
+  const zlib = require('node:zlib');
+  const dir = tempDir();
+  const srv = await startServer(dir);
+  t.after(() => { try { srv.child.kill('SIGKILL'); } catch {} try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} });
+  const RENDERER = path.join(__dirname, '..', 'src', 'renderer');
+  const names = require('./rendererSource').files().map((f) => f.name);
+  assert.ok(names.includes('ui.js') && names.includes('app.js'), names.join(', '));
+  const page = await getRaw(srv.port, '/', {});
+  assert.equal(page.status, 200);
+  const html = page.body.toString('utf8');
+  const served = [...html.matchAll(/<script\s[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(served.filter((n) => n !== 'web-api.js'), names, 'the router page loads the same scripts, in the same order, plus its bridge');
+  for (const name of names) {
+    const bytes = fs.readFileSync(path.join(RENDERER, name));
+    const gz = await getRaw(srv.port, '/' + name, { 'Accept-Encoding': 'gzip' });
+    assert.equal(gz.status, 200, name);
+    assert.equal(gz.headers['content-type'], 'text/javascript; charset=utf-8', name);
+    assert.ok(gz.headers.etag, name + ': tagged');
+    assert.equal(gz.headers['content-encoding'], 'gzip', name);
+    assert.ok(zlib.gunzipSync(gz.body).equals(bytes), name + ': round-trips');
+    assert.equal((await getRaw(srv.port, '/' + name, { 'Accept-Encoding': 'gzip', 'If-None-Match': gz.headers.etag })).status, 304, name);
+  }
+});

@@ -31,7 +31,7 @@ npm start              # Electron
 npm run server         # headless, see flags below
 ```
 
-`bin/` tracks only `LICENSE-tun2socks.txt` and `LICENSE-wintun.txt` (since v1.48.0-beta.11). `tun2socks.exe` (xjasonlyu/tun2socks v2.6.0) and `wintun.dll` (Wintun 0.14.1, amd64) are fetched by `scripts/fetch-win-tun.js` against pinned SHA-256s of the upstream archive and of the file, the bytes the repository carried until then (D-043); electron-builder runs it before packing Windows. Cores come from `npm run get-xray` or the app's Settings → Required files [V: `.gitignore`, `git ls-files bin`, `tests/winTun.test.js`].
+`bin/` tracks only `LICENSE-tun2socks.txt` and `LICENSE-wintun.txt` (since v1.48.0-beta.9). `tun2socks.exe` (xjasonlyu/tun2socks v2.6.0) and `wintun.dll` (Wintun 0.14.1, amd64) are fetched by `scripts/fetch-win-tun.js` against pinned SHA-256s of the upstream archive and of the file, the bytes the repository carried until then (D-043); electron-builder runs it before packing Windows. Cores come from `npm run get-xray` or the app's Settings → Required files [V: `.gitignore`, `git ls-files bin`, `tests/winTun.test.js`].
 
 Headless flags [V: `parseArgs` in `server.js`]: `--port` (6969), `--host` (loopback), `--token`, `--token-file`, `--data-dir`, `--no-auth`. A non-loopback bind without a token creates one. Linux one-liner flags: `install.sh` header (`--start`, `--service`, `--port`, `--host`, `--dir`).
 

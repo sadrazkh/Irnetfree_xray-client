@@ -67,9 +67,8 @@
  * (connection()), and redraws it on a language switch (render()).
  */
 (() => {
-  const t = (key) => window.i18n.t(key);
-  const fill = (s, map) => String(s).replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : m));
-  const lang = () => (window.i18n && window.i18n.lang) || document.documentElement.lang || 'fa';
+  // the renderer's shared helpers (ui.js, loaded before this file: UI-13) — one copy, not this file's own
+  const { t, fill, lang, el, button, ltr, bytesText, rateText } = window.IRNF_UI;
   const KINDS = ['total', 'vpn', 'direct'];       // what a limit counts (model.js limits): the grid's rows…
   const LPERIODS = ['day', 'month', 'none'];      // …and for how long, its columns — 'none' one amount for good
   const GB_MAX = 1000000;                         // model.js QUOTA_MAX_GB
@@ -125,18 +124,7 @@
 
   /* ------------------------------ building blocks ------------------------------ */
 
-  /** An element with its classes and, as text, its words. */
-  function el(tag, className, text) {
-    const n = document.createElement(tag);
-    if (className) n.className = className;
-    if (text != null && text !== '') n.textContent = String(text);
-    return n;
-  }
-  function button(className, text) {
-    const b = el('button', className, text);
-    b.type = 'button';
-    return b;
-  }
+  // el, button, ltr: ui.js's
   /** A small icon button, named for assistive tech and in its tooltip. `key` keeps the focus across a redraw. */
   function iconButton(icon, label, key, onClick) {
     const b = button('icon-btn', icon);
@@ -146,8 +134,6 @@
     b.addEventListener('click', onClick);
     return b;
   }
-  /** Left to right inside a Persian line: usernames, passwords, addresses, ports, IPs, MACs. */
-  function ltr(n) { n.setAttribute('dir', 'ltr'); return n; }
   /** A <select> of [value, label] pairs, named for assistive tech, saving on change. */
   function select(pairs, value, label, key, onChange) {
     const s = el('select', 'select');
@@ -215,15 +201,7 @@
 
   /* ------------------------------ formats ------------------------------ */
 
-  /** Bytes as the app writes them everywhere (app.js fmtBytes): binary units, one decimal. */
-  function bytesText(n) {
-    let v = Number(n) || 0;
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let i = 0;
-    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-    return (i === 0 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i];
-  }
-  const rateText = (bytesPerSec) => bytesText(bytesPerSec) + '/s';
+  // bytesText, rateText: ui.js's (fmtBytes, fmtSpeed: binary units up to PB, one decimal)
   function format(ms, opts) {
     const d = new Date(Number(ms));
     if (!Number.isFinite(d.getTime())) return '';

@@ -167,4 +167,4 @@ function testEngineFor(engineId) {
  * a DoH answer when the network's own is a fake-IP address. A name that cannot
  * be resolved at all is still left to the core.
  */
-module.exports = { chooseEngine, planServers, testEngineFor, needsInsecureCore, isMasque, isSingboxOnly, singboxOnlyError };
+module.exports = { chooseEngine, planServers, planRecords, testEngineFor, needsInsecureCore, isMasque, isSingboxOnly, singboxOnlyError };

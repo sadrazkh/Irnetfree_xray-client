@@ -1151,6 +1151,7 @@ test('writeConfig: the binary’s own version decides — 1.14+ gets dns_mode "d
 test('the connect hands the TUN its DNS policy: the user’s choice, never "core" under the strict guard; a reconnect-relevant setting, the app’s by default', () => {
   const MAIN = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
   assert.match(MAIN, /dnsPolicy: settings\.leakGuard !== 'strict' && settings\.singboxDns === 'core' \? 'core' : 'app'/);
-  assert.match(MAIN, /\n {2}singboxDns: 'app',\r?\n/);
+  // the defaults live in host/defaultSettings.js since plan 01 Part B step 2
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'host', 'defaultSettings.js'), 'utf8'), /\n {2}singboxDns: 'app',\r?\n/);
   assert.ok(require('../src/main/settingsMeta').RECONNECT_KEYS.includes('singboxDns'));
 });

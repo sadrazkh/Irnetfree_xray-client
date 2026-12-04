@@ -48,11 +48,18 @@ object Diagnostics {
     }
 
     /**
+     * What a server test uploads: 200 KB (the owner's OQ-24, 2026-12-04, plan 04
+     * R17). It was 800 KB — "test all" over 50 servers sent about 40 MB of
+     * mobile data.
+     */
+    const val UPLOAD_BYTES = 200_000
+
+    /**
      * Upload latency: time (ms) to POST `sizeBytes` THROUGH the given SOCKS port,
      * or -1 on failure. Lower = faster upload. Used to compare configs (upload is
      * often the slow/broken side even when download latency looks fine).
      */
-    fun uploadTest(socksPort: Int, sizeBytes: Int = 800_000, timeout: Int = 15000): Long {
+    fun uploadTest(socksPort: Int, sizeBytes: Int = UPLOAD_BYTES, timeout: Int = 15000): Long {
         val proxy = proxyFor(socksPort) ?: return -1
         return try {
             val c = open("https://speed.cloudflare.com/__up", timeout, proxy)
@@ -66,6 +73,16 @@ object Diagnostics {
             (System.nanoTime() - t0) / 1_000_000
         } catch (e: Exception) { -1 }
     }
+
+    /**
+     * A test's upload leg after its download leg [down] (ms; -1 = it failed):
+     * null — not run — when the download failed or was not measured, without
+     * calling [upload]; otherwise what [upload] measured (-1 when the upload
+     * itself failed). A server the round trip could not reach is not sent the
+     * upload as well, and its result says so instead of a failure that reads
+     * like the server's (the owner's OQ-24, plan 04 R17).
+     */
+    fun uploadAfter(down: Long?, upload: () -> Long): Long? = if (down == null || down < 0) null else upload()
 
     /** Egress IP + geo. Pass the SOCKS port when connected to see the exit IP. */
     fun ipInfo(socksPort: Int? = null): IpInfo {

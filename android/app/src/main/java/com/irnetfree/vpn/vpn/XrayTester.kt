@@ -15,7 +15,6 @@ import com.irnetfree.vpn.core.TrustedDns
 import com.irnetfree.vpn.net.Diagnostics
 import kotlinx.coroutines.sync.Mutex
 import org.json.JSONObject
-import java.net.ServerSocket
 import java.util.concurrent.Callable
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -143,9 +142,14 @@ object XrayTester {
         // a StartLoop that never returns must not hold coreLock. Quiet (Handle),
         // and one that returns late is stopped there: nobody holds it.
         val started = AtomicBoolean(false)
-        if (!EngineReset.bounded("a test core's start", EngineReset.CORE_START_MS, quiet = true, onLate = { runCatching { core.stop() } }) { started.set(core.start(config, 0)) }) return null
+        if (!EngineReset.bounded("a test core's start", EngineReset.CORE_START_MS, quiet = true, onLate = { runCatching { core.stop() } }) { started.set(core.start(config)) }) return null
         if (!started.get()) return null
-        try { Thread.sleep(600) } catch (e: InterruptedException) {}   // let xray bind the inbound
+        // Until the inbound answers, [INBOUND_WAIT_MS] at most (plan 04 R2): a
+        // fixed 600 ms sleep here was 0.6 s per server of every "test all" with
+        // no tunnel up, though the core has usually bound it as it started.
+        // Not answering in time is no failure, as the sleep was none: the
+        // measurement says what the core can do.
+        LocalPort.waitOpen(port, INBOUND_WAIT_MS, stepMs = 50)
         return Handle(port, core, null)
     }
 
@@ -206,5 +210,8 @@ object XrayTester {
         AppSettings.fromJson(JSONObject(raw))
     }.getOrDefault(AppSettings())
 
-    private fun freePort(): Int? = try { ServerSocket(0).use { it.localPort } } catch (e: Exception) { null }
+    private fun freePort(): Int? = LocalPort.free().takeIf { p: Int -> p > 0 }
+
+    /** The longest wait for a throwaway in-process core's inbound: the fixed sleep it replaces. */
+    const val INBOUND_WAIT_MS = 600L
 }

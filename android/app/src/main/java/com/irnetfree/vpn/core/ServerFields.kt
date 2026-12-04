@@ -26,6 +26,14 @@ data class SfPreset(val name: String, val value: String)
  * sheet's Pro view draws the fields from it.
  */
 object ServerFields {
+    // Compiled once, not per call (plan 04 C3).
+    private val RX_LIST_SEP = Regex("[,\\s]+")
+    private val RX_DIGITS = Regex("^\\d+$")
+    private val RX_RANGE = Regex("^\\d+(-\\d+)?$")
+    private val RX_OOB = Regex("^oob\\.\\d{1,3}(,\\d{1,3})*$")
+    private val RX_B64URL = Regex("^[A-Za-z0-9_-]+$")
+    private val RX_ENC_KEY = Regex("^[A-Za-z0-9_-]{40,}$")
+
     val FIELDS: List<SfField> get() = ServerFieldsTable.FIELDS
     val PATH_FIELDS: List<SfField> by lazy { ServerFieldsTable.FIELDS.filter { f: SfField -> f.path != null } }
     val TABS = listOf("basics", "protocol", "transport", "security", "advanced")
@@ -51,9 +59,6 @@ object ServerFields {
 
     /** Hysteria2, MASQUE, TUIC and AnyTLS speak TLS and nothing else, whatever a hand-written stream says. */
     fun tlsOnly(protocol: String): Boolean = protocol == "hysteria2" || protocol == "masque" || protocol == "tuic" || protocol == "anytls"
-
-    /** The HTTP version a MASQUE outbound dials (serverFields.js masqueHttpOf): "h2" or "h3". */
-    fun masqueHttpOf(tls: JSONObject?): String = Masque.httpOf(tls)
 
     data class Ctx(val protocol: String, val network: String, val security: String)
 
@@ -184,7 +189,7 @@ object ServerFields {
             "range" -> if (s.all { ch: Char -> ch.isDigit() }) s.toInt() else s
             "json" -> try { JSONObject(s) } catch (e: Exception) { s }
             "list", "chips" -> {
-                val a = s.split(Regex("[,\\s]+")).map { x: String -> x.trim() }.filter { x: String -> x.isNotEmpty() }
+                val a = s.split(RX_LIST_SEP).map { x: String -> x.trim() }.filter { x: String -> x.isNotEmpty() }
                 if (a.isEmpty()) f.emptyAs else JSONArray(a)
             }
             else -> s
@@ -196,8 +201,8 @@ object ServerFields {
         if (f.kind == "switch") return null
         val s = v.trim()
         if (s.isEmpty()) return null
-        if (f.kind == "number" && !Regex("^\\d+$").matches(s)) return "edit.err.number"
-        if (f.kind == "range" && !Regex("^\\d+(-\\d+)?$").matches(s)) return "edit.err.range"
+        if (f.kind == "number" && !RX_DIGITS.matches(s)) return "edit.err.number"
+        if (f.kind == "range" && !RX_RANGE.matches(s)) return "edit.err.range"
         if (f.kind == "json") {
             val ok = try { JSONObject(s); true } catch (e: Exception) { false }
             if (!ok) return "edit.err.json"
@@ -216,7 +221,7 @@ object ServerFields {
     fun readDialMode(v: String): List<Int>? {
         val s = v.trim()
         if (s.isEmpty()) return emptyList()
-        if (!Regex("^oob\\.\\d{1,3}(,\\d{1,3})*$").matches(s)) return null
+        if (!RX_OOB.matches(s)) return null
         val bytes = s.substring(4).split(",").map { x: String -> x.toInt() }
         return if (bytes.all { b: Int -> b <= 255 }) bytes else null
     }
@@ -262,8 +267,8 @@ object ServerFields {
         if (p.size < 3 || p[2] !in listOf("0rtt", "1rtt")) return Enc(bad = "edit.err.encRtt")
         val rest = p.drop(3)
         val key = rest.lastOrNull() ?: ""
-        val part = Regex("^[A-Za-z0-9_-]+$")
-        if (!Regex("^[A-Za-z0-9_-]{40,}$").matches(key) || rest.any { x: String -> !part.matches(x) }) return Enc(bad = "edit.err.encKey")
+        val part = RX_B64URL
+        if (!RX_ENC_KEY.matches(key) || rest.any { x: String -> !part.matches(x) }) return Enc(bad = "edit.err.encKey")
         return Enc(auth = if (key.length > 200) "ML-KEM-768" else "X25519", mode = p[1], rtt = p[2], padded = rest.size > 1)
     }
 }

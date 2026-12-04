@@ -28,6 +28,13 @@ import org.json.JSONObject
  * Pure: Store keeps the list, the JVM tests run it.
  */
 object Groups {
+    // Compiled once, not per call (plan 04 C3).
+    private val RX_BRACKETED = Regex("^\\[(.*)\\]$")
+    private val RX_NOT_AN_ADDRESS = Regex("[\\s/@]")
+    private val RX_V6_LINE = Regex("^\\[([0-9A-Fa-f:.]+)\\](?::(\\d+))?$")
+    private val RX_DIGITS = Regex("^\\d+$")
+    private val RX_DOTTED_DIGITS = Regex("^[\\d.]+$")
+
     const val ROUND_ROBIN = "roundRobin"
     const val LEAST_PING = "leastPing"
     const val RANDOM = "random"
@@ -65,8 +72,8 @@ object Groups {
         }
         val id = str(src, "id")
         if (id.isEmpty() || isGroupId(id)) return null
-        val address = str(src, "address").replace(Regex("^\\[(.*)\\]$"), "$1")
-        val keepAddress = address.isNotEmpty() && !Regex("[\\s/@]").containsMatchIn(address)
+        val address = str(src, "address").replace(RX_BRACKETED, "$1")
+        val keepAddress = address.isNotEmpty() && !RX_NOT_AN_ADDRESS.containsMatchIn(address)
         val port = AddressSwap.toPort(if (src.isNull("port")) null else src.opt("port"))
         return GroupMember(id, if (keepAddress) address else null, port)
     }
@@ -134,13 +141,7 @@ object Groups {
      */
     fun groupRecord(group: GroupConfig, serversById: Map<String, ServerConfig>): ServerConfig? {
         val g = normalizeGroup(group) ?: return null
-        val members = ArrayList<ServerConfig>()
-        for (m in g.members) {
-            val s = serversById[m.id] ?: continue
-            if (s.outbound.length() == 0 || s.protocol == PROTOCOL || isGroupRecord(s)) continue
-            val rec = memberRecord(s, m) ?: continue
-            members.add(rec)
-        }
+        val members = memberRecords(g, serversById)
         if (members.isEmpty()) return null
         // copies: the record shares nothing with the stored servers
         val arr = JSONArray()
@@ -150,6 +151,28 @@ object Groups {
         if (fb != null && fb.outbound.length() > 0 && fb.protocol != PROTOCOL && !isGroupRecord(fb)) mark.put("fallback", JSONObject(fb.toJson().toString()))
         val outbound = JSONObject().put("protocol", "loopback").put("settings", JSONObject()).put(MARK, mark)
         return ServerConfig(id = g.id, name = g.name, protocol = PROTOCOL, address = "", port = 0, outbound = outbound)
+    }
+
+    /** The members [g]'s record carries: each one still saved that can be dialled, as [memberRecord] gives it. */
+    private fun memberRecords(g: GroupConfig, serversById: Map<String, ServerConfig>): List<ServerConfig> {
+        val members = ArrayList<ServerConfig>()
+        for (m in g.members) {
+            val s = serversById[m.id] ?: continue
+            if (s.outbound.length() == 0 || s.protocol == PROTOCOL || isGroupRecord(s)) continue
+            val rec = memberRecord(s, m) ?: continue
+            members.add(rec)
+        }
+        return members
+    }
+
+    /**
+     * How many members [group]'s record carries — [sizeOf] of [groupRecord],
+     * 0 when it has none — without making the record and copying every
+     * member through JSON: what a card or a picker counts (plan 04 C4).
+     */
+    fun memberCount(group: GroupConfig, serversById: Map<String, ServerConfig>): Int {
+        val g = normalizeGroup(group) ?: return 0
+        return memberRecords(g, serversById).size
     }
 
     /** Every group as a record, keyed by id (one with no member left is not there) — what a plan's serversById takes beside the servers. */
@@ -313,7 +336,7 @@ object Groups {
 
     /** One line of "+ clean IPs" as an address and a port (null = the server's own), or null when it is neither. */
     private fun cleanTarget(line: String): Pair<String, Int?>? {
-        val v6 = Regex("^\\[([0-9A-Fa-f:.]+)\\](?::(\\d+))?$").find(line)
+        val v6 = RX_V6_LINE.find(line)
         if (v6 != null) {
             val host = v6.groupValues[1]
             if (!DnsPlan.isIpv6(host)) return null
@@ -328,13 +351,13 @@ object Groups {
         var port: Int? = null
         if (colon != -1) {
             val p = line.substring(colon + 1)
-            if (!Regex("^\\d+$").matches(p)) return null
+            if (!RX_DIGITS.matches(p)) return null
             port = AddressSwap.toPort(p) ?: return null
         }
         if (host.isEmpty() || host.contains(':')) return null
         if (DnsPlan.isIpv4(host)) return Pair(host, port)
         // four dotted numbers that are not an address (999.1.1.1) are a typo, not a host name
-        if (Regex("^[\\d.]+$").matches(host)) return null
+        if (RX_DOTTED_DIGITS.matches(host)) return null
         return if (HOST.matches(host)) Pair(host, port) else null
     }
 }

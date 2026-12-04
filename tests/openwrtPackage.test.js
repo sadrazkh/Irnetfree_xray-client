@@ -403,7 +403,9 @@ test('the QEMU guest script is POSIX sh and ends with the marker the driver look
   assert.match(src, /^set -eu$/m);
   assert.match(src, /say "SMOKE OK"\s*$/, 'the last line is the success marker');
   assert.ok(!src.includes('\r'), 'LF only');
-  assert.match(src, /^sh \/tmp\/install\.sh \/tmp\/irnetfree\.ipk$/m, 'the smoke installs with the same installer a user runs');
+  // the user's installer with the user's arguments; its output goes to a log first, so that a feed failure in
+  // it can be told from any other (KI-088, tests/guestFeeds.test.js)
+  assert.match(src, /^sh \/tmp\/install\.sh \/tmp\/irnetfree\.ipk( > \/tmp\/irnf-install\.log 2>&1 \|\| rc=\$\?)?$/m, 'the smoke installs with the same installer a user runs');
   // remote control (feat/remote): the modules on the real node, cloudflared from the feed, the dnsmasq drop-in dir
   assert.match(src, /REMOTE SELFTEST OK/, 'the remote modules are exercised on the router\'s node');
   assert.match(src, /^if opkg install cloudflared /m, 'cloudflared is installed from the feed');
@@ -640,4 +642,15 @@ test('a pre-release ranks below its release in opkg: 1.18.0~beta.1, while the fi
     assert.equal(path.basename(r.out), 'irnetfree_1.18.0-beta.1_all.ipk');
     assert.match(r.control, /^Version: 1\.18\.0~beta\.1$/m);
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
+});
+
+test('every script index.html loads (the ones split out of app.js too) ships in the package, as it is in the tree (LF)', () => {
+  const names = require('./rendererSource').files().map((f) => f.name);
+  assert.ok(names.includes('ui.js') && names.includes('app.js'), names.join(', '));
+  for (const name of names) {
+    const entry = data[`./${PREFIX}/src/renderer/${name}`];
+    assert.ok(entry, `${name} is not in the package — the router page would load without it`);
+    assert.equal(entry.mode, 0o644, name);
+    assert.equal(entry.data.toString('utf8').replace(/\r\n/g, '\n'), require('./rendererSource').file(name), name);
+  }
 });

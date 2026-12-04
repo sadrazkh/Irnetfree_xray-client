@@ -25,7 +25,7 @@ const backup = require('../src/main/backup');
 const R = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8').replace(/\r\n/g, '\n');
 const MAIN = R('src', 'main', 'main.js');
 const SVC = R('src', 'server', 'service.js');
-const APP = R('src', 'renderer', 'app.js');
+const APP = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
 const I18N = R('src', 'renderer', 'i18n.js');
 const KT = R('android', 'app', 'src', 'main', 'java', 'com', 'irnetfree', 'vpn', 'core', 'ServerFieldsTable.kt');
 const YML = R('.github', 'workflows', 'test.yml');

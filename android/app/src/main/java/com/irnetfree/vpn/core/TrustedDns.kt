@@ -23,6 +23,9 @@ import java.net.URLEncoder
  * Every call blocks — run it off the main thread.
  */
 object TrustedDns {
+    // Compiled once, not per call (plan 04 C3).
+    private val RX_LINK_LOCAL_V6 = Regex("^fe[89ab]")
+
     val DEFAULT_DOH = listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")
 
     /** Result of a lookup: the addresses, where they came from, and what the OS said if it was unusable. */
@@ -62,7 +65,7 @@ object TrustedDns {
         if (DnsPlan.isIpv6(s)) {
             val low = s.lowercase()
             return low == "::" || low == "::1" || low.startsWith("fc") || low.startsWith("fd") ||
-                Regex("^fe[89ab]").containsMatchIn(low) || low.startsWith("2001:db8:")
+                RX_LINK_LOCAL_V6.containsMatchIn(low) || low.startsWith("2001:db8:")
         }
         return true
     }

@@ -109,42 +109,32 @@ object Warp {
         "badCover", "badAddress", "busy", "createFailed", "failed", "badHop", "badConf")
     val WARNING_CODES = listOf("warpNotEnabled", "licenseFailed", "accountUnread")
 
-    /** What the sheet says for each code — the desktop's English (i18n.js warp.err.* / warp.warn.*); {msg} is the detail. */
-    private val MESSAGES: Map<String, String> = mapOf(
-        "rateLimited" to "Cloudflare is not taking new sign-ups right now (429, too many requests). Try again in a few minutes, or choose “Through the app’s connection”.",
-        "blocked" to "Could not reach the WARP sign-up server (api.cloudflareclient.com) — it is probably blocked on this network ({msg}). Connect to a server first and choose “Through the app’s connection”.",
-        "rejected" to "Cloudflare refused the request: {msg}",
-        "notConnected" to "To sign up through the app’s connection, connect to a server first.",
-        "badLicense" to "That is not a WARP+ key — it looks like xxxxxxxx-xxxxxxxx-xxxxxxxx.",
-        "badAnswer" to "Cloudflare’s answer could not be used ({msg}). Try again a little later.",
-        "badImport" to "This is not a WARP account ({msg}). Paste usque’s config.json or an Xray WARP outbound.",
-        "badCover" to "The cover domain must be just a domain name, like www.example.com.",
-        "badAddress" to "The endpoint IP or domain could not be read — like 162.159.198.2 or 162.159.198.2:443.",
-        "busy" to "A WARP sign-up is already running; wait for it to finish.",
-        "createFailed" to "The account is ready but the servers could not be made: {msg}",
-        "failed" to "WARP could not be added: {msg}",
-        "badHop" to "WARP cannot go through that config: {msg}",
-        "badConf" to "Not imported: {msg}. A WireGuard .conf has an [Interface] and a [Peer]; a link starts with wireguard://.",
-        "warn.warpNotEnabled" to "Cloudflare did not switch WARP on for this device. If the servers do not connect (“access denied”), make a new account.",
-        "warn.licenseFailed" to "The WARP+ key was not applied ({msg}); a free account was made.",
-        "warn.accountUnread" to "The account’s details could not be read ({msg}); its servers work all the same."
-    )
+    /*
+     * What the sheet says for each code is the app's words warp.err.<code> and
+     * warp.warn.<code> (I18nWords, the desktop's i18n.js); {msg} is the
+     * detail. The builders below take [Words]: English by default (the tests,
+     * the log), the app's language on screen (plan 04 C8).
+     */
 
     /**
      * A refusal in the sheet's words. A bad key of several is named by its
      * number (licensePlan's "Key 2 …"), never shown; too many keys says so.
      */
-    fun messageFor(code: String, detail: String): String {
+    fun messageFor(code: String, detail: String, words: Words = Words.EN): String {
         if (code == "badLicense") {
             val m = Regex("^Key (\\d+) ").find(detail)
-            if (m != null) return "Key ${m.groupValues[1]}: " + MESSAGES.getValue("badLicense")
+            if (m != null) return words.of("warp.keyN", "n" to m.groupValues[1]) + " " + words.of("warp.err.badLicense")
             if (detail.startsWith("At most")) return detail
         }
-        return (MESSAGES[code] ?: MESSAGES.getValue("failed")).replace("{msg}", detail)
+        val key = "warp.err.$code"
+        return words.of(if (I18n.has(key)) key else "warp.err.failed", "msg" to detail)
     }
 
-    /** A warning in the sheet's words. */
-    fun warningText(w: Warning): String = (MESSAGES["warn." + w.code] ?: w.message).replace("{msg}", w.message)
+    /** A warning in the sheet's words; a code without words of its own is its message. */
+    fun warningText(w: Warning, words: Words = Words.EN): String {
+        val key = "warp.warn." + w.code
+        return if (I18n.has(key)) words.of(key, "msg" to w.message) else w.message
+    }
 
     /** A refusal: its [code] (one of [ERROR_CODES]) and, in [detail], Cloudflare's own words, already scrubbed. */
     class WarpError(val code: String, message: String, val detail: String? = null) : Exception(message)
@@ -1210,13 +1200,8 @@ object Warp {
     /* ------------------------------ an account in words ------------------------------ */
 
     /** Cloudflare's account_type in the sheet's words. */
-    fun typeLabel(type: String): String = when (type) {
-        "free" -> "Free"
-        "limited" -> "WARP+ (data)"
-        "unlimited" -> "WARP+ Unlimited"
-        "team" -> "Team (Zero Trust)"
-        else -> "Unknown"
-    }
+    fun typeLabel(type: String, words: Words = Words.EN): String =
+        words.of("warp.type." + (if (type in ACCOUNT_TYPES) type else "unknown"))
 
     /** A byte count for people: 1024-based, one decimal, up to EB (Cloudflare's "unlimited" is about 25 PB). */
     fun humanBytes(n: Long): String {
@@ -1236,24 +1221,24 @@ object Warp {
      * quota / usage under their own names — their meaning is not documented,
      * so never "remaining" — and the devices on it. [size] shows a byte count.
      */
-    fun accountLines(info: AccountInfo, size: (Long) -> String = { n: Long -> humanBytes(n) }): List<String> {
-        if (info.imported) return listOf("Imported — Cloudflare’s account details are not known for it")
+    fun accountLines(info: AccountInfo, size: (Long) -> String = { n: Long -> humanBytes(n) }, words: Words = Words.EN): List<String> {
+        if (info.imported) return listOf(words.of("warp.acctImported"))
         val out = ArrayList<String>()
-        out.add("Type: " + typeLabel(info.type))
+        out.add(words.of("warp.acctType", "type" to typeLabel(info.type, words)))
         val tail = if (info.licenseTail.isNotEmpty()) " …${info.licenseTail}" else ""
         if (info.license == "applied") {
-            out.add("WARP+ key$tail: applied")
-            if (info.type == "free") out.add("The key was accepted, but the account is still free")
+            out.add(words.of("warp.keyApplied", "tail" to tail))
+            if (info.type == "free") out.add(words.of("warp.keyStillFree"))
         } else if (info.license == "refused") {
-            out.add("WARP+ key$tail: refused" + (if (info.licenseError.isNotEmpty()) " — ${info.licenseError}" else ""))
+            out.add(words.of("warp.keyRefused", "tail" to tail) + (if (info.licenseError.isNotEmpty()) " — ${info.licenseError}" else ""))
         } else {
-            out.add("No WARP+ key")
+            out.add(words.of("warp.noKey"))
         }
         val shown = listOf("premium_data" to info.premiumData, "quota" to info.quota, "usage" to info.usage)
             .joinToString(" · ") { p: Pair<String, Long?> -> p.first + " " + (p.second?.let { v: Long -> size(v) } ?: "—") }
         out.add(shown)
         val d = info.devices
-        if (d != null) out.add("Devices on this account: $d")
+        if (d != null) out.add(words.of("warp.devices", "n" to d))
         return out
     }
 

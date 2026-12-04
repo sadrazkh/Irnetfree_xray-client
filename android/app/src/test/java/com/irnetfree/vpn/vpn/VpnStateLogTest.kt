@@ -36,6 +36,7 @@ class VpnStateLogTest {
         writers.forEach { w: Thread -> w.start() }
         go.countDown()
         writers.forEach { w: Thread -> w.join(5_000) }
+        VpnState.showLogNow()          // the screen's copy, without waiting out its window (LOG_PUBLISH_MS)
         val log = VpnState.log.value.map { s: String -> bare(s) }
         assertEquals(threads * each, log.size)
         assertEquals(threads * each, log.toSet().size)
@@ -48,11 +49,29 @@ class VpnStateLogTest {
     @Test fun theLogKeepsTheLast300Lines() {
         VpnState.clearLog()
         for (i in 1..350) VpnState.addLog("line $i")
+        VpnState.showLogNow()
         val log = VpnState.log.value.map { s: String -> bare(s) }
         assertEquals(300, log.size)
         assertEquals("line 51", log.first())
         assertEquals("line 350", log.last())
         VpnState.clearLog()
         assertTrue(VpnState.log.value.isEmpty())
+    }
+
+    @Test fun aBurstIsPublishedOncePerWindow_theFirstLineAtOnceAndTheLastWithinTheWindow_R10() {
+        VpnState.clearLog()
+        val seen = java.util.Collections.synchronizedList(ArrayList<List<String>>())
+        VpnState.addLog("first")
+        // after a quiet moment a line is on the screen at once
+        assertEquals(listOf("first"), VpnState.log.value.map { s: String -> bare(s) })
+        for (i in 1..200) { VpnState.addLog("burst $i"); seen.add(VpnState.log.value) }
+        // a burst does not publish a copy per line: the screen's list moved at most once meanwhile
+        assertTrue("copies published during the burst: ${seen.distinct().size}", seen.distinct().size < 10)
+        // and its last line is there by the end of the window, without anyone flushing
+        val deadline = System.currentTimeMillis() + VpnState.LOG_PUBLISH_MS * 10
+        while (System.currentTimeMillis() < deadline && bare(VpnState.log.value.last()) != "burst 200") Thread.sleep(20)
+        assertEquals("burst 200", bare(VpnState.log.value.last()))
+        assertEquals(201, VpnState.log.value.size)
+        VpnState.clearLog()
     }
 }

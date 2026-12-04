@@ -15,6 +15,30 @@ import java.nio.charset.CodingErrorAction
  * become Xray-shaped records too, though only sing-box runs them.
  */
 object LinkParser {
+    // Compiled once, not per call (plan 04 C3).
+    private val RX_LINE_BREAK = Regex("\\r?\\n")
+    private val RX_PLUGIN_SEP = Regex("(?<!\\\\);")
+    private val RX_PLUGIN_UNESC = Regex("\\\\([;=,\\\\])")
+    private val RX_PLUGIN_EQ = Regex("(?<!\\\\)=")
+    private val RX_PLUGIN_ESC = Regex("[\\\\;=,]")
+    private val RX_SPACES = Regex("\\s+")
+    private val RX_PORT_LIST = Regex("^\\d+(-\\d+)?(,\\d+(-\\d+)?)*$")
+    private val RX_BANDWIDTH = Regex("^(\\d+(?:\\.\\d+)?)\\s*(|b|bps|k|kb|kbps|m|mb|mbps|g|gb|gbps|t|tb|tbps)$")
+    private val RX_RANGE = Regex("^\\d+(-\\d+)?$")
+    private val RX_DIGITS = Regex("^\\d+$")
+    private val RX_DURATION = Regex("^\\d+(\\.\\d+)?(ms|s|m|h)$")
+    private val RX_UUID_OR_HEX = Regex("^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$", RegexOption.IGNORE_CASE)
+    private val RX_COMMA_OR_SPACE = Regex("[,\\s]+")
+    private val RX_LEADING_INT = Regex("^\\s*([+-]?\\d+)")
+    private val RX_URL_SAFE = Regex("^[A-Za-z0-9_-]+$")
+    private val RX_PIN_SEPARATORS = Regex("[\\s:]")
+    private val RX_PIN_HEX = Regex("^[0-9a-f]{64}$")
+    private val RX_TRAILING_COMMA = Regex(",(\\s*[}\\]])")
+    private val RX_V6_HOST_PORT = Regex("^\\[([^\\]]+)\\](?::\\d{1,5})?$")
+    private val RX_V4_HOST_PORT = Regex("^([^:/]+):\\d{1,5}$")
+    private val RX_LEADING_DIGITS = Regex("^\\s*(\\d+)")
+    private val RX_MBPS_SUFFIX = Regex("\\s*mbps$", RegexOption.IGNORE_CASE)
+
 
     /** A URI scheme at the start of a line; at the start of ANY line; the ones this app imports (parser.js). */
     private val SCHEME = Regex("^([a-z][a-z0-9+.-]*)://", RegexOption.IGNORE_CASE)
@@ -50,7 +74,8 @@ object LinkParser {
         // A whole JSON config (Xray or sing-box; one, an array, or base64 of
         // either) or a Clash YAML is JsonImport's. Anything else is not JSON at
         // all (null) and is read as links, exactly as before.
-        val json = JsonImport.importJson(text)
+        val read = JsonImport.read(text)
+        val json = read.result
         if (json != null) return json.servers to json.errors.map { p: JsonImport.Problem -> p.text() }
         val trimmed = text.trim()
         // A pasted .conf is ONE config spanning many lines — read before the
@@ -62,10 +87,13 @@ object LinkParser {
                 emptyList<ServerConfig>() to listOf("[Interface]… : " + (e.message ?: "error"))
             }
         }
-        val body = linkText(trimmed) { s: String -> b64(s) }
+        // A base64 body JsonImport already decoded (and found no JSON in) is not
+        // decoded again (plan 04 C14) — when it decoded this very text: a body
+        // behind a byte-order mark is decoded here as before.
+        val body = linkText(trimmed) { s: String -> decodedOnce(read.body, s) ?: b64(s) }
         val out = ArrayList<ServerConfig>()
         val errors = ArrayList<String>()
-        for (raw in body.split(Regex("\\r?\\n"))) {
+        for (raw in body.split(RX_LINE_BREAK)) {
             val line = raw.trim()
             if (line.isEmpty()) continue
             if (SUPPORTED.containsMatchIn(line) || isHttpProxyLink(line)) {
@@ -101,6 +129,14 @@ object LinkParser {
         val decoded = decode(body)
         return if (SCHEME_LINE.containsMatchIn(decoded)) decoded else body
     }
+
+    /**
+     * What JsonImport decoded of [s], when it decoded exactly [s]: the same bytes
+     * [b64] would give. Its decoder refuses any '=' but the padding at the end,
+     * so whenever it decoded, cutting at the first '=' (b64Data) changes nothing.
+     */
+    internal fun decodedOnce(body: JsonImport.Body, s: String): String? =
+        if (body.decoded != null && body.from == s) body.decoded else null
 
     fun parseLink(link: String): ServerConfig {
         val l = link.trim()
@@ -330,11 +366,11 @@ object LinkParser {
         val plugin = (q["plugin"] ?: "").trim()
         if (plugin.isNotEmpty()) {
             // `;` separates options; `\;`, `\=`, `\,` and `\\` are escapes inside a value
-            val parts = plugin.split(Regex("(?<!\\\\);")).map { it.trim() }.filter { it.isNotEmpty() }
-            fun unesc(x: String) = x.replace(Regex("\\\\([;=,\\\\])"), "$1")
+            val parts = plugin.split(RX_PLUGIN_SEP).map { it.trim() }.filter { it.isNotEmpty() }
+            fun unesc(x: String) = x.replace(RX_PLUGIN_UNESC, "$1")
             val opt = HashMap<String, String>(); val flags = HashSet<String>()
             for (p in parts.drop(1)) {
-                val eq = Regex("(?<!\\\\)=").find(p)?.range?.first ?: -1
+                val eq = RX_PLUGIN_EQ.find(p)?.range?.first ?: -1
                 if (eq == -1) flags.add(unesc(p).lowercase()) else opt[unesc(p.substring(0, eq)).lowercase()] = unesc(p.substring(eq + 1))
             }
             // `plugin=;` names nothing: said, not an index out of bounds
@@ -364,7 +400,7 @@ object LinkParser {
     /** The SIP002 plugin a Shadowsocks stream stands for (ssStream's inverse); "" for plain TCP. */
     fun ssPluginOf(st: JSONObject?): String {
         if (st == null) return ""
-        fun esc(x: String) = x.replace(Regex("[\\\\;=,]")) { "\\" + it.value }
+        fun esc(x: String) = x.replace(RX_PLUGIN_ESC) { "\\" + it.value }
         val net = st.optString("network")
         if (net == "ws" && st.has("wsSettings")) {
             val w = st.optJSONObject("wsSettings") ?: JSONObject()
@@ -416,8 +452,8 @@ object LinkParser {
 
     /** A port-hopping list as the core takes it ("20000-30000,443"); "" when it names no port. */
     internal fun hopPorts(v: String?): String {
-        val s = (v ?: "").replace(Regex("\\s+"), "").replace(':', '-')
-        return if (s.isNotEmpty() && Regex("^\\d+(-\\d+)?(,\\d+(-\\d+)?)*$").matches(s)) s else ""
+        val s = (v ?: "").replace(RX_SPACES, "").replace(':', '-')
+        return if (s.isNotEmpty() && RX_PORT_LIST.matches(s)) s else ""
     }
 
     /**
@@ -428,7 +464,7 @@ object LinkParser {
      */
     private fun bandwidth(v: String?): String {
         val s = (v ?: "").trim().lowercase()
-        val m = Regex("^(\\d+(?:\\.\\d+)?)\\s*(|b|bps|k|kb|kbps|m|mb|mbps|g|gb|gbps|t|tb|tbps)$").find(s) ?: return ""
+        val m = RX_BANDWIDTH.find(s) ?: return ""
         val unit = m.groupValues[2].ifEmpty { "mbps" }
         val mul = Math.pow(1024.0, " kmgt".indexOf(if (unit[0] == 'b') ' ' else unit[0]).toDouble())
         if ((m.groupValues[1].toDoubleOrNull() ?: 0.0) * mul < 524288.0) return ""
@@ -461,7 +497,7 @@ object LinkParser {
             val iv = (f.given("hopInterval") ?: f["hop_interval"] ?: "").trim().removeSuffix("s").removeSuffix("S").trim()
             udp.put(JSONObject().put("type", "udphop").put("settings", JSONObject()
                 .put("mode", "intervalLocal,intervalRemote")
-                .put("interval", if (Regex("^\\d+(-\\d+)?$").matches(iv)) iv else HOP_INTERVAL)
+                .put("interval", if (RX_RANGE.matches(iv)) iv else HOP_INTERVAL)
                 .put("remotePorts", hop)))
         }
         val fm = JSONObject()
@@ -539,13 +575,13 @@ object LinkParser {
     internal fun tuicHeartbeat(v: String?): String? {
         val s = (v ?: "").trim().lowercase()
         if (s.isEmpty()) return ""
-        if (Regex("^\\d+$").matches(s)) return if (s.trimStart('0').isNotEmpty()) s + "s" else ""
-        return if (Regex("^\\d+(\\.\\d+)?(ms|s|m|h)$").matches(s)) s else null
+        if (RX_DIGITS.matches(s)) return if (s.trimStart('0').isNotEmpty()) s + "s" else ""
+        return if (RX_DURATION.matches(s)) s else null
     }
 
     /** A UUID as sing-box parses one — dashed, or 32 hex digits; anything else it refuses at start (parser.js isUuid). */
     internal fun isUuid(v: String?): Boolean =
-        Regex("^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$", RegexOption.IGNORE_CASE).matches((v ?: "").trim())
+        RX_UUID_OR_HEX.matches((v ?: "").trim())
 
     /**
      * tuic://<uuid>:<password>@host:port?sni=…&alpn=h3&congestion_control=bbr&udp_relay_mode=native&allow_insecure=1&reduce_rtt=1#name
@@ -691,7 +727,7 @@ object LinkParser {
     /* ------------------------- WireGuard ------------------------- */
 
     internal fun splitCommas(v: String?): List<String> =
-        (v ?: "").split(Regex("[,\\s]+")).map { it.trim() }.filter { it.isNotEmpty() }
+        (v ?: "").split(RX_COMMA_OR_SPACE).map { it.trim() }.filter { it.isNotEmpty() }
 
     /** Xray requires the interface address to be /32 (IPv4) or /128 (IPv6). */
     internal fun normalizeWgAddresses(list: List<String>): List<String> = list
@@ -707,7 +743,7 @@ object LinkParser {
      * "1,2,x" is [1,2,0] — a dropped entry shifted the bytes after it.
      */
     internal fun wgReserved(v: String?): List<Int> =
-        splitCommas(v).map { n: String -> Regex("^\\s*([+-]?\\d+)").find(n)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
+        splitCommas(v).map { n: String -> RX_LEADING_INT.find(n)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
 
     fun buildWireguardOutbound(
         privateKey: String, publicKey: String, endpoint: String,
@@ -794,7 +830,7 @@ object LinkParser {
         var section = ""
         val iface = HashMap<String, String>()
         val peer = HashMap<String, String>()
-        for (raw in text.split(Regex("\\r?\\n"))) {
+        for (raw in text.split(RX_LINE_BREAK)) {
             val line = raw.replace(WG_CONF_COMMENT, "").trim()
             if (line.isEmpty()) continue
             val sec = WG_CONF_SECTION.find(line)
@@ -838,7 +874,7 @@ object LinkParser {
      */
     internal fun mldsaKey(v: String?): String {
         val s = (v ?: "").trim().replace('+', '-').replace('/', '_').trimEnd('=')
-        if (s.length != 2603 || !Regex("^[A-Za-z0-9_-]+$").matches(s)) return ""
+        if (s.length != 2603 || !RX_URL_SAFE.matches(s)) return ""
         return try { if (java.util.Base64.getUrlDecoder().decode(s).size == 1952) s else "" } catch (e: Exception) { "" }
     }
 
@@ -853,8 +889,8 @@ object LinkParser {
     internal fun pinList(v: String?): String {
         val out = ArrayList<String>()
         for (part in (v ?: "").split(",")) {
-            val hex = part.replace(Regex("[\\s:]"), "").lowercase()
-            if (Regex("^[0-9a-f]{64}$").matches(hex) && hex !in out) out.add(hex)
+            val hex = part.replace(RX_PIN_SEPARATORS, "").lowercase()
+            if (RX_PIN_HEX.matches(hex) && hex !in out) out.add(hex)
         }
         return out.joinToString(",")
     }
@@ -926,7 +962,7 @@ object LinkParser {
             out.append(c)
             i++
         }
-        return out.toString().replace(Regex(",(\\s*[}\\]])"), "$1")
+        return out.toString().replace(RX_TRAILING_COMMA, "$1")
     }
 
     /** An ECH outbound as a share link carries it: one line, with a tag — PattN refuses one without (an existing tag wins). parser.js echOutboundShare. */
@@ -949,8 +985,8 @@ object LinkParser {
     /** An IP, "ip:port" or "[v6]:port" — the forms DnsPlan takes as a resolver (parser.js isResolverEntry). */
     fun isResolverEntry(v: String): Boolean {
         if (DnsPlan.isIp(v)) return true
-        Regex("^\\[([^\\]]+)\\](?::\\d{1,5})?$").find(v)?.let { return DnsPlan.isIpv6(it.groupValues[1]) }
-        Regex("^([^:/]+):\\d{1,5}$").find(v)?.let { return DnsPlan.isIpv4(it.groupValues[1]) }
+        RX_V6_HOST_PORT.find(v)?.let { return DnsPlan.isIpv6(it.groupValues[1]) }
+        RX_V4_HOST_PORT.find(v)?.let { return DnsPlan.isIpv4(it.groupValues[1]) }
         return false
     }
 
@@ -1123,7 +1159,7 @@ object LinkParser {
      * pool or a profile with it — over one line of a subscription.
      */
     internal fun portOf(s: String, def: Int): Int {
-        val digits = Regex("^\\s*(\\d+)").find(s)?.groupValues?.get(1) ?: return def
+        val digits = RX_LEADING_DIGITS.find(s)?.groupValues?.get(1) ?: return def
         val n = digits.trimStart('0').ifEmpty { "0" }
         if (n.length > 5 || n.toInt() > 65535) throw IllegalArgumentException("port $digits is out of range (1–65535)")
         return n.toInt().takeIf { it > 0 } ?: def
@@ -1322,8 +1358,8 @@ object LinkParser {
                 q["echOutbound"] = st.optJSONObject("tlsSettings")?.optJSONObject("echOutbound")?.let { x: JSONObject -> echOutboundShare(x) } ?: ""
                 q["obfs"] = h["obfs"] ?: ""; q["obfs-password"] = h["obfs-password"] ?: ""; q["mport"] = h["mport"] ?: ""
                 q["hopInterval"] = (h["hopInterval"] ?: "").takeIf { it.isNotEmpty() && (h["mport"] ?: "").isNotEmpty() && it != HOP_INTERVAL } ?: ""
-                q["up"] = (h["up"] ?: "").replace(Regex("\\s*mbps$", RegexOption.IGNORE_CASE), "")
-                q["down"] = (h["down"] ?: "").replace(Regex("\\s*mbps$", RegexOption.IGNORE_CASE), "")
+                q["up"] = (h["up"] ?: "").replace(RX_MBPS_SUFFIX, "")
+                q["down"] = (h["down"] ?: "").replace(RX_MBPS_SUFFIX, "")
                 extras["engine"]?.let { q["engine"] = it }
                 "hysteria2://${enc(h["auth"] ?: "")}@${joinHostPort(s.address, s.port)}/?${qstr(q)}$name"
             }

@@ -357,4 +357,86 @@ class ConfigBuilderTest {
         val wgTest = ConfigBuilder.buildTestConfig(corpWg, 39990, mapOf("vpnhost.example" to "93.184.216.23"), mux = true)
         assertFalse(wgTest.getJSONArray("outbounds").getJSONObject(0).has("mux"))
     }
+
+    /*
+     * plan 04 C2 (KI-060): a plan resolves only the WireGuard endpoints it
+     * dials. The plans are made fresh for each build, so one build never sees
+     * another's substituted addresses.
+     */
+    private fun c2Plans(): List<Pair<String, ConnectionPlan>> {
+        val a = vless("a", "a.example")
+        val b = vless("b", "b.example")
+        val corp = wg("wgcorp", "vpnhost.example:51820", listOf("192.168.0.0/16", "10.0.0.0/8"), listOf("192.168.160.1"))
+        val plain = linkedMapOf(
+            "a" to a, "b" to b, "wgcorp" to corp,
+            "wgrule" to wg("wgrule", "rule.example:51820", listOf("10.0.0.0/8")),
+            "wgdef" to wg("wgdef", "def.example:51820", listOf("0.0.0.0/0")),
+            "wgbase" to wg("wgbase", "base.example:51820", listOf("0.0.0.0/0")),
+            "wgm" to wg("wgm", "member.example:51820", listOf("0.0.0.0/0")),
+            "wgfb" to wg("wgfb", "fallback.example:51820", listOf("0.0.0.0/0")),
+            "wgx" to wg("wgx", "unused.example:51820", listOf("0.0.0.0/0")),
+            "wgy" to wg("wgy", "unusedhop.example:51820", listOf("0.0.0.0/0")))
+        val grp = Groups.groupRecord(GroupConfig("grp-1", "G", members = listOf(GroupMember("wgm"), GroupMember("a")), fallback = "wgfb"), plain)!!
+        val byId = LinkedHashMap<String, ServerConfig>(plain).apply { put("grp-1", grp) }
+        val chains = mapOf("c1" to listOf(a, corp), "c9" to listOf(b, plain.getValue("wgy")))
+        val adv = ConnectionPlan.Advanced(listOf(
+            RouteRule("ip", "10.0.0.0/8", "chain:c1"),
+            RouteRule("domain", "example.com", "wgrule"),
+            RouteRule("domain", "example.org", "grp-1"),
+            RouteRule("domain", "example.net", "b", via = "wgbase")), "wgdef", byId, chains)
+        val none = ConnectionPlan.Advanced(listOf(RouteRule("domain", "example.com", "b")), "a", byId, chains)
+        val pool = ConnectionPlan.Pool(listOf(PoolEntry("p1", "P", "a", 40001, 0, true), PoolEntry("p2", "Q", "grp-1", 40002, 0, true),
+            PoolEntry("p3", "R", "chain:c1", 40003, 0, true)), "a", byId, chains)
+        // the literal "proxy" target is the first server: a WireGuard first is resolved
+        val wgFirst = LinkedHashMap<String, ServerConfig>().apply { put("wgx", plain.getValue("wgx")); putAll(byId) }
+        val proxy = ConnectionPlan.Advanced(listOf(RouteRule("domain", "example.com", "proxy")), "a", wgFirst, chains)
+        return listOf(
+            "advanced" to adv, "advanced, no WireGuard dialled" to none, "pool" to pool,
+            "pool, its primary in no entry" to pool.copy(primary = "wgdef"), "advanced, proxy" to proxy,
+            "single" to ConnectionPlan.Single(corp), "chain" to ConnectionPlan.Chain("C", listOf(b, corp)), "group" to ConnectionPlan.Single(grp))
+    }
+
+    @Test fun aPlanResolvesOnlyTheWireGuardEndpointsItDials_andBuildsTheSameConfig_C2() {
+        val expect = listOf(
+            listOf("vpnhost.example", "rule.example", "member.example", "fallback.example", "def.example", "base.example"),
+            emptyList<String>(),
+            listOf("member.example", "fallback.example", "vpnhost.example"),
+            listOf("member.example", "fallback.example", "vpnhost.example", "def.example"),
+            listOf("unused.example"),
+            listOf("vpnhost.example"), listOf("vpnhost.example"), listOf("member.example", "fallback.example"))
+        val all = listOf("vpnhost.example", "rule.example", "def.example", "base.example", "member.example", "fallback.example", "unused.example", "unusedhop.example")
+        val every = all.mapIndexed { i: Int, h: String -> h to "203.0.113.${i + 1}" }.toMap()
+        val mine = c2Plans()
+        val before = c2Plans()
+        for (i in mine.indices) {
+            val (name, plan) = mine[i]
+            val hosts = ConfigBuilder.wgEndpointHosts(plan)
+            assertEquals(name, expect[i], hosts)
+            // every endpoint the store has resolved (the old walk) or only these: the same config
+            val only = Canon.of(ConfigBuilder.build(plan, settings(), geoAssets = true, wgEndpointIps = hosts.associateWith { h: String -> every.getValue(h) }))
+            val old = Canon.of(ConfigBuilder.build(before[i].second, settings(), geoAssets = true, wgEndpointIps = every))
+            assertEquals(name, old, only)
+            // ...and no endpoint the config dials is left a name
+            for (h in all) assertFalse("$name: $h", only.contains("\"$h:51820\""))
+        }
+    }
+
+    @Test fun theManagedDnsWarningNamesOnlyTheResolversOfWhatThePlanDials_C2() {
+        // the desktop's planInfo.routedWgResolvers (plan 01 A12): a profile or a pool carries the whole store
+        val a = vless("a", "a.example")
+        val corp = wg("wgcorp", "vpnhost.example:51820", listOf("10.0.0.0/8"), listOf("192.168.160.1"))
+        val other = wg("wgother", "other.example:51820", listOf("172.16.0.0/12"), listOf("192.168.170.1"))
+        val byId = linkedMapOf("a" to a, "wgcorp" to corp, "wgother" to other)
+        val chains = mapOf("c1" to listOf(a, corp), "c2" to listOf(a, other))
+        val adv = ConnectionPlan.Advanced(listOf(RouteRule("ip", "10.0.0.0/8", "chain:c1")), "a", byId, chains)
+        assertEquals(listOf("192.168.160.1", "192.168.170.1"), ConfigBuilder.wgResolverAddresses(adv))
+        assertEquals(listOf("192.168.160.1"), ConfigBuilder.routedWgResolvers(adv))
+        val pool = ConnectionPlan.Pool(listOf(PoolEntry("p1", "P", "wgother", 40001, 0, true)), "wgother", byId, chains)
+        assertEquals(listOf("192.168.170.1"), ConfigBuilder.routedWgResolvers(pool))
+        assertEquals(emptyList<String>(), ConfigBuilder.routedWgResolvers(ConnectionPlan.Advanced(listOf(RouteRule("domain", "example.com", "a")), "a", byId, chains)))
+        // a server, a chain, a group: what they were
+        for (plan in listOf(ConnectionPlan.Single(corp), ConnectionPlan.Chain("C", listOf(a, other, corp)),
+                ConnectionPlan.Single(Groups.groupRecord(GroupConfig("grp-1", "G", members = listOf(GroupMember("wgcorp"), GroupMember("wgother"))), byId)!!)))
+            assertEquals(ConfigBuilder.wgResolverAddresses(plan), ConfigBuilder.routedWgResolvers(plan))
+    }
 }

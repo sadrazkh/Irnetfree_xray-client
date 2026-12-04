@@ -43,8 +43,8 @@ object SubRefresh {
      * address and port, with the same credential (uuid / password / private key /
      * proxy login), over the same transport, path and host.
      */
-    fun identity(s: ServerConfig): String {
-        val f = ServerEditor.read(s)
+    fun identity(s: ServerConfig, read: (ServerConfig) -> ServerEditor.Fields = { x: ServerConfig -> ServerEditor.read(x) }): String {
+        val f = read(s)
         return listOf(
             s.protocol, s.address.trim().lowercase(), s.port.toString(),
             f.cred, f.proxyUser, f.proxyPass, f.network, f.path, f.host.lowercase()
@@ -57,11 +57,11 @@ object SubRefresh {
      * SNIs or fingerprints and reorders them must not swap their ids, which the
      * looser identity alone would do.
      */
-    fun strictIdentity(s: ServerConfig): String {
-        val f = ServerEditor.read(s)
+    fun strictIdentity(s: ServerConfig, read: (ServerConfig) -> ServerEditor.Fields = { x: ServerConfig -> ServerEditor.read(x) }): String {
+        val f = read(s)
         val flow = s.outbound.optJSONObject("settings")?.optJSONArray("vnext")?.optJSONObject(0)
             ?.optJSONArray("users")?.optJSONObject(0)?.optString("flow") ?: ""
-        return listOf(identity(s), f.security, f.sni.lowercase(), f.fp, f.pbk, f.sid, flow).joinToString("\u0001")
+        return listOf(identity(s, read), f.security, f.sni.lowercase(), f.fp, f.pbk, f.sid, flow).joinToString("\u0001")
     }
 
     /**
@@ -102,9 +102,9 @@ object SubRefresh {
     }
 
     /** The name apart from its numbers on the same account. "" without either. */
-    private fun shapeKey(s: ServerConfig): String {
+    private fun shapeKey(s: ServerConfig, read: (ServerConfig) -> ServerEditor.Fields): String {
         val n = nameShape(s)
-        val f = ServerEditor.read(s)
+        val f = read(s)
         if (n.isEmpty() || (f.cred.isEmpty() && f.proxyUser.isEmpty() && f.proxyPass.isEmpty())) return ""
         return listOf(s.protocol, f.cred, f.proxyUser, f.proxyPass, n).joinToString("\u0001")
     }
@@ -136,9 +136,9 @@ object SubRefresh {
     )
 
     /** The same country on the same account. "" without a flag or a credential to go by. */
-    private fun accountKey(s: ServerConfig): String {
+    private fun accountKey(s: ServerConfig, read: (ServerConfig) -> ServerEditor.Fields): String {
         val flag = ServerLabel.flagIn(s.name) ?: return ""
-        val f = ServerEditor.read(s)
+        val f = read(s)
         if (f.cred.isEmpty() && f.proxyUser.isEmpty() && f.proxyPass.isEmpty()) return ""
         return listOf(s.protocol, f.cred, f.proxyUser, f.proxyPass, flag).joinToString("\u0001")
     }
@@ -161,21 +161,43 @@ object SubRefresh {
      * unmatched fresh one keeps its new id; an unmatched old one is gone, as it is
      * gone from the subscription. Without a flag, a server that left and one that
      * came under another name are not taken for each other.
+     *
+     * Done in time to the list's length (plan 04 C1): each pass indexes the old
+     * servers still unclaimed by its key, in their order, so a fresh one takes
+     * the first free old one with its key exactly as a scan did; the passes stop
+     * once every fresh server (or every old one) is matched; each server's edit
+     * form is read once per merge, and its own link parsed only when needed.
+     * An unchanged 2,000-server list is matched by its links alone.
      */
     fun merge(old: List<ServerConfig>, fresh: List<ServerConfig>, subId: String): Merged {
         val claimed = BooleanArray(old.size)
         val match = IntArray(fresh.size) { -1 }
+        // one reading of each server's form for the whole merge: the keys below read it again and again
+        val forms = java.util.IdentityHashMap<ServerConfig, ServerEditor.Fields>()
+        val read = { x: ServerConfig -> forms.getOrPut(x) { ServerEditor.read(x) } }
         // What each old server's own link gives: the identities below compare the
         // panel's link with the panel's link, not with what the user made of it —
         // a server whose address the user swapped for a clean IP is still the
         // panel's server. (No link, or one that no longer parses: the server as stored.)
-        val linked = old.map { linkedForm(it) }
-        val basis = old.indices.map { panelView(old[it], linked[it]) }
+        // Each worked out the first time it is asked for.
+        val linkedRead = BooleanArray(old.size)
+        val linkedOf = arrayOfNulls<ServerConfig>(old.size)
+        fun linked(j: Int): ServerConfig? {
+            if (!linkedRead[j]) { linkedOf[j] = linkedForm(old[j]); linkedRead[j] = true }
+            return linkedOf[j]
+        }
+        val basisOf = arrayOfNulls<ServerConfig>(old.size)
+        fun basis(j: Int): ServerConfig = basisOf[j] ?: panelView(old[j], linked(j)).also { b: ServerConfig -> basisOf[j] = b }
         // 1. the identical link — the strongest evidence there is
+        val byRaw = HashMap<String, ArrayDeque<Int>>()
+        for (j in old.indices) {
+            val r = old[j].raw
+            if (r.isNotBlank()) byRaw.getOrPut(r) { ArrayDeque() }.addLast(j)
+        }
         for (i in fresh.indices) {
             val raw = fresh[i].raw
             if (raw.isBlank()) continue
-            val j = old.indices.firstOrNull { !claimed[it] && old[it].raw == raw } ?: continue
+            val j = byRaw[raw]?.removeFirstOrNull() ?: continue
             claimed[j] = true; match[i] = j
         }
         // 2. the same server under a changed link: renamed, parameters reordered,
@@ -185,30 +207,42 @@ object SubRefresh {
             Pass({ s: ServerConfig -> linkKey(s) }),
             Pass({ s: ServerConfig -> named(s, s.name.trim()) }, alone = true),
             Pass({ s: ServerConfig -> withoutRemark(s.raw).let { l: String -> if (l.isEmpty()) "" else inCountry(s, l) } }),
-            Pass({ s: ServerConfig -> inCountry(s, strictIdentity(s)) }),
-            Pass({ s: ServerConfig -> inCountry(s, identity(s)) }),
+            Pass({ s: ServerConfig -> inCountry(s, strictIdentity(s, read)) }),
+            Pass({ s: ServerConfig -> inCountry(s, identity(s, read)) }),
             Pass({ s: ServerConfig -> named(s, s.name.trim()) }),
-            Pass({ s: ServerConfig -> shapeKey(s) }),
-            Pass({ s: ServerConfig -> accountKey(s) }),
-            Pass({ s: ServerConfig -> identity(s) }, accept = { o: ServerConfig, f: ServerConfig -> ServerLabel.flagIn(o.name) == null || ServerLabel.flagIn(f.name) == null })
+            Pass({ s: ServerConfig -> shapeKey(s, read) }),
+            Pass({ s: ServerConfig -> accountKey(s, read) }),
+            Pass({ s: ServerConfig -> identity(s, read) }, accept = { o: ServerConfig, f: ServerConfig -> ServerLabel.flagIn(o.name) == null || ServerLabel.flagIn(f.name) == null })
         )
         for (pass in passes) {
-            val oldKeys = basis.map { s: ServerConfig -> pass.key(s) }
-            val freshKeys = fresh.indices.map { i: Int -> if (match[i] >= 0) "" else pass.key(fresh[i]) }
+            // every fresh server matched, or every old one claimed: no later pass can change a thing
+            if (match.none { m: Int -> m < 0 } || claimed.all { c: Boolean -> c }) break
+            // the old servers still free, by this pass's key, in their order
+            val byKey = HashMap<String, ArrayDeque<Int>>()
+            for (j in old.indices) {
+                if (claimed[j]) continue
+                val k = pass.key(basis(j))
+                if (k.isNotEmpty()) byKey.getOrPut(k) { ArrayDeque() }.addLast(j)
+            }
+            if (byKey.isEmpty()) continue
+            val freshKeys = Array(fresh.size) { i: Int -> if (match[i] >= 0) "" else pass.key(fresh[i]) }
+            val freshCount = HashMap<String, Int>()
+            if (pass.alone) for (k in freshKeys) if (k.isNotEmpty()) freshCount[k] = (freshCount[k] ?: 0) + 1
             for (i in fresh.indices) {
                 val k = freshKeys[i]
                 if (k.isEmpty()) continue
-                val free = old.indices.filter { j: Int -> !claimed[j] && oldKeys[j] == k }
+                val free = byKey[k] ?: continue
+                while (free.isNotEmpty() && claimed[free.first()]) free.removeFirst()
                 if (free.isEmpty()) continue
                 // a name two servers share says nothing until their links have been looked at
-                if (pass.alone && (free.size > 1 || freshKeys.count { o: String -> o == k } > 1)) continue
-                val j = free.firstOrNull { c: Int -> pass.accept(basis[c], fresh[i]) } ?: continue
+                if (pass.alone && (free.count { c: Int -> !claimed[c] } > 1 || (freshCount[k] ?: 0) > 1)) continue
+                val j = free.firstOrNull { c: Int -> !claimed[c] && pass.accept(basis(c), fresh[i]) } ?: continue
                 claimed[j] = true; match[i] = j
             }
         }
-        val servers = fresh.indices.map { i ->
+        val servers = fresh.indices.map { i: Int ->
             val j = match[i]
-            (if (j >= 0) carry(old[j], fresh[i], linked[j]) else fresh[i]).copy(subId = subId)
+            (if (j >= 0) carryWith(old[j], fresh[i], lazy(LazyThreadSafetyMode.NONE) { linked(j) }) else fresh[i]).copy(subId = subId)
         }
         val kept = match.count { it >= 0 }
         return Merged(servers, kept, fresh.size - kept, old.size - kept)
@@ -250,10 +284,14 @@ object SubRefresh {
      * inferred from comparing with the old link — the old parser read a '+' in
      * a noise spec's base64 as a space, and that would have passed for an edit.
      */
-    fun carry(old: ServerConfig, fresh: ServerConfig, linked: ServerConfig? = linkedForm(old)): ServerConfig {
+    fun carry(old: ServerConfig, fresh: ServerConfig, linked: ServerConfig? = linkedForm(old)): ServerConfig =
+        carryWith(old, fresh, lazyOf(linked))
+
+    /** [carry], with [old]'s own link read only if a field the user edited needs it (merge). */
+    private fun carryWith(old: ServerConfig, fresh: ServerConfig, linked: Lazy<ServerConfig?>): ServerConfig {
         if (fresh.isJson) return carryJson(old, fresh)
         // a JSON server the panel now sends as a link: its JSON-only edits mean nothing to the link
-        if (old.isJson) return carry(old.copy(edited = old.edited.filter { f: String -> f !in JSON_FIELDS }, source = "", json = null, extraOutbounds = emptyList()), fresh, linked)
+        if (old.isJson) return carryWith(old.copy(edited = old.edited.filter { f: String -> f !in JSON_FIELDS }, source = "", json = null, extraOutbounds = emptyList()), fresh, linked)
         val (base, kept) = withUsersEdits(old, linked, fresh)
         val ob = JSONObject(base.outbound.toString())
         for ((field, k) in listOf("fragment" to "_fragment", "noise" to "_noise")) {
@@ -323,10 +361,10 @@ object SubRefresh {
      * would, on the next refresh (the same handshake by then), carry what the
      * refreshed server holds for them — the PANEL's values — and freeze them.
      */
-    private fun withUsersEdits(old: ServerConfig, linked: ServerConfig?, fresh: ServerConfig): Pair<ServerConfig, List<String>> {
+    private fun withUsersEdits(old: ServerConfig, linked: Lazy<ServerConfig?>, fresh: ServerConfig): Pair<ServerConfig, List<String>> {
         if (old.edited.isEmpty()) return fresh to emptyList()
         val mine = ServerEditor.read(old)
-        val panelWas = ServerEditor.read(linked ?: old)
+        val panelWas = ServerEditor.read(linked.value ?: old)
         val f = ServerEditor.read(fresh)
         val sameHandshake = panelWas.security.lowercase() == f.security.lowercase() &&
             ServerEditor.normNet(panelWas.network) == ServerEditor.normNet(f.network)
@@ -376,11 +414,25 @@ object SubRefresh {
         sub.copy(lastTried = now, lastError = message.ifBlank { "failed" })
 
     /**
-     * Whether auto-update should fetch [sub] now: its last ATTEMPT, good or bad,
-     * is at least [maxAgeMs] old. Counting only good ones meant a failing
-     * subscription was due again the moment its fetch ended — and the Subs
-     * screen, rebuilt by that very fetch, started the next one.
+     * Whether auto-update should fetch [sub] now: its own switch is on
+     * ([Subscription.autoUpdate], as subscription.js startAuto filters — it was
+     * stored and read by nothing, plan 04 C12, the owner's OQ-23) and its last
+     * ATTEMPT, good or bad, is at least [maxAgeMs] old. Counting only good ones
+     * meant a failing subscription was due again the moment its fetch ended —
+     * and the Subs screen, rebuilt by that very fetch, started the next one.
+     * The refresh button fetches whatever its switch says.
      */
     fun due(sub: Subscription, now: Long, maxAgeMs: Long): Boolean =
-        now - maxOf(sub.lastUpdated, sub.lastTried) >= maxAgeMs
+        sub.autoUpdate && now - maxOf(sub.lastUpdated, sub.lastTried) >= maxAgeMs
+
+    /**
+     * [subs] with [id]'s auto-update switch set to [on] (subscription.js
+     * setAutoUpdate); true when that changed anything — the caller saves.
+     */
+    fun setAutoUpdate(subs: MutableList<Subscription>, id: String, on: Boolean): Boolean {
+        val at = subs.indexOfFirst { s: Subscription -> s.id == id }
+        if (at < 0 || subs[at].autoUpdate == on) return false
+        subs[at] = subs[at].copy(autoUpdate = on)
+        return true
+    }
 }

@@ -18,6 +18,8 @@ class VpnStateLogFileTest {
         File(dir, VpnState.LOG_FILE).writeText((1..200).joinToString(separator = "\n", postfix = "\n") { i: Int -> "10:00:00 old $i" })
         VpnState.clearLog()
         VpnState.attachLog(dir)
+        // the run before's file is read on the writer thread, not the caller's (plan 04 R11)
+        assertTrue("the run before's tail read within the wait", VpnState.awaitLogFlushed(3000))
 
         val shown = VpnState.log.value
         assertTrue(shown.first().contains("before the app last stopped"))

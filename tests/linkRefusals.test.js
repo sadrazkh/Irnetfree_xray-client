@@ -61,7 +61,7 @@ test('the window says each refusal in the user’s language, through its key', (
     const port = (/port (\d+) is out/.exec(c.error) || [])[1];
     assert.equal(en(c.key).replace('{port}', port), c.error, c.link);
   }
-  const app = R('app.js');
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   const reason = app.slice(app.indexOf('function importErrorReason(errors) {'), app.indexOf('\n}\n', app.indexOf('function importErrorReason(errors) {')));
   assert.match(reason, /if \(e && typeof e === 'object' && e\.key && t\(e\.key\) !== e\.key\) \{/);
   // run as the window runs it, in Persian

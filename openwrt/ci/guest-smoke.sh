@@ -30,17 +30,37 @@ EOF
 say "the package feeds (downloads.openwrt.org, else its archive host)"
 # On 2026-12-03 downloads.openwrt.org answered 503 to 23.05.5's image and every
 # package for over an hour while archive.openwrt.org served the same files, and
-# a release waits for this job (D-033). Asked twice; if the first feed still
-# does not answer, every feed points at the archive host for this run.
-feed="$(sed -n 's#^src/gz [^ ]* \(https\{0,1\}://[^ ]*\).*#\1#p' /etc/opkg/distfeeds.conf | head -n1)"
+# a release waits for this job (D-033). It also fails after a check that passed:
+# "wget returned 8" for every feed in the installer's opkg update, and for the
+# test tools' packages mid-install (KI-088). So the first feed is asked twice
+# here, and any feed failure below moves every feed to the archive host, once,
+# for the rest of the run (feeds_to_archive: false when they are already there).
+FEEDS=/etc/opkg/distfeeds.conf
+feeds_to_archive() {
+	grep -q '://downloads\.openwrt\.org/' "$FEEDS" || return 1
+	echo "downloads.openwrt.org failed: the feeds use archive.openwrt.org for the rest of this run (KI-088)"
+	sed -i 's#https\{0,1\}://downloads\.openwrt\.org/#https://archive.openwrt.org/#' "$FEEDS"
+	opkg update >/dev/null 2>&1 || true
+}
+feed="$(sed -n 's#^src/gz [^ ]* \(https\{0,1\}://[^ ]*\).*#\1#p' "$FEEDS" | head -n1)"
 if [ -n "$feed" ] && ! wget -q -T 20 -O /dev/null "$feed/Packages.gz" && ! { sleep 10; wget -q -T 20 -O /dev/null "$feed/Packages.gz"; }; then
-	echo "$feed does not answer: the feeds use archive.openwrt.org for this run"
-	sed -i 's#https\{0,1\}://downloads\.openwrt\.org/#https://archive.openwrt.org/#' /etc/opkg/distfeeds.conf
+	echo "$feed does not answer"
+	feeds_to_archive || true
 fi
-cat /etc/opkg/distfeeds.conf
+cat "$FEEDS"
 
 say "the installer, with the package it was given (feeds, node, the ipk)"
-sh /tmp/install.sh /tmp/irnetfree.ipk
+# A feed failure inside the installer (its own opkg update and installs) runs it once more from the archive
+# host; re-running install.sh is how a router upgrades, so it is safe twice. Any other failure stays a failure.
+rc=0
+sh /tmp/install.sh /tmp/irnetfree.ipk > /tmp/irnf-install.log 2>&1 || rc=$?
+cat /tmp/irnf-install.log
+if [ "$rc" != 0 ]; then
+	grep -qE 'opkg_download: Failed to download|wget returned [0-9]' /tmp/irnf-install.log && feeds_to_archive \
+		|| { echo "the installer failed (exit $rc)"; exit "$rc"; }
+	echo "the installer again, from the archive host"
+	sh /tmp/install.sh /tmp/irnetfree.ipk
+fi
 /etc/init.d/irnetfree enabled || { echo "postinst did not enable the service"; exit 1; }
 uci -q get firewall.irnetfree.name | grep -qx irnetfree || { echo "uci-defaults did not add the firewall zone"; exit 1; }
 [ "$(uci -q get firewall.irnetfree.input)" = "ACCEPT" ] || { echo "the zone's input is not ACCEPT — sing-box's system stack delivers LAN TCP as INPUT on the tun"; exit 1; }
@@ -63,7 +83,7 @@ opkg compare-versions '1.18.0~beta.1' '<<' '1.18.0' && opkg compare-versions '1.
 say "test tools and the feed cores (kmod-veth: the WAN-change interface and the LAN-side namespace below)"
 # the mirror drops a download now and then (24.10, since 2026-10): asked again, three tries in all
 n=0
-until opkg install sing-box xray-core curl jq kmod-veth >/dev/null; do n=$((n + 1)); [ $n -lt 3 ] || { echo "the feed cores did not install"; exit 1; }; sleep 3; opkg update >/dev/null 2>&1 || true; done
+until opkg install sing-box xray-core curl jq kmod-veth >/dev/null; do n=$((n + 1)); [ $n -lt 3 ] || { echo "the feed cores did not install"; exit 1; }; sleep 3; feeds_to_archive || opkg update >/dev/null 2>&1 || true; done
 
 say "service up"
 i=0
@@ -806,7 +826,7 @@ done
 if ! opkg list-installed | grep -q '^luci-base ' || ! opkg list-installed | grep -q '^rpcd '; then
 	echo "installing LuCI from the feed (opkg install luci: luci-base, the admin pages, the theme, uhttpd, rpcd)"
 	n=0
-	until opkg install luci >/dev/null; do n=$((n + 1)); [ $n -lt 3 ] || { echo "could not install LuCI from the feed"; exit 1; }; sleep 3; opkg update >/dev/null 2>&1 || true; done
+	until opkg install luci >/dev/null; do n=$((n + 1)); [ $n -lt 3 ] || { echo "could not install LuCI from the feed"; exit 1; }; sleep 3; feeds_to_archive || opkg update >/dev/null 2>&1 || true; done
 	/etc/init.d/rpcd restart >/dev/null 2>&1 || true
 	/etc/init.d/uhttpd enable >/dev/null 2>&1 || true
 	/etc/init.d/uhttpd restart >/dev/null 2>&1 || true

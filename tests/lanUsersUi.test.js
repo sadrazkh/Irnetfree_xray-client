@@ -272,6 +272,8 @@ function harness({ lang = 'fa', platform = 'win32', router = false, connected = 
   Object.assign(window, extras);   // v1.40: luVouchers.js / luReports.js stubs (window.LuVouchers, window.LuReports)
   const ctx = vm.createContext(Object.assign({ window, document, console, setTimeout, clearTimeout, Uint32Array, btoa }, qrcode ? { qrcode } : {}, globals));
   vm.runInContext(I18N, ctx, { filename: 'i18n.js' });
+  // the shared helpers it takes from window.IRNF_UI, loaded before it as on the page (plan 03 U13)
+  vm.runInContext(R('src', 'renderer', 'ui.js'), ctx, { filename: 'ui.js' });
   vm.runInContext(PAGE, ctx, { filename: 'lanUsers.js' });
   window.i18n.applyI18n(lang);
   const host = document.createElement('div');
@@ -1799,7 +1801,7 @@ test('the wiring: the four calls in the preload and the router’s bridge; app.j
     assert.match(preload, new RegExp(`${name}: \\(${arg}\\) => ipcRenderer\\.invoke${call},`), name);
     assert.match(web, new RegExp(`${name}: \\(${arg}\\) => invoke${call},`), name);
   }
-  const app = R('src', 'renderer', 'app.js');
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   assert.match(app, /window\.lanUsersPage\.mount\(\$\('#lanUsersPage'\), \{/);
   assert.match(app, /targets: \(\) => configOptions\(\),/, 'the app’s own config list');
   assert.match(app, /picker: \(o\) => makeSearchSelect\(o\),/, 'and its own picker');

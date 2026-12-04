@@ -79,7 +79,7 @@ Evidence [V]: requires at the top of `main.js` and `service.js`; `server.js` `ha
 
 ## 2. Connect path (desktop)
 
-`service.js` follows the same steps in its own `connectOnce`, plus router gates. Android's path is in section 5.
+`service.js` follows the same steps in its own `connectOnce`, plus router gates. Android's path is in section 5. Since v1.48.0-beta.8 both hosts build the plan with the same `buildPlan` (`src/main/host/connectPrep.js`, D-040); the rest of the sequence is still each host's own (KI-001).
 
 ```mermaid
 sequenceDiagram
@@ -222,4 +222,6 @@ Evidence [V]: `relay/server.js`, `src/server/remote/agent.js`, `frames.js`. The 
 
 ## 8. Size and shape
 
-Largest files [V: `wc -l`]: `src/renderer/app.js` 11,112; `android/.../ui/MainActivity.kt` 5,185; `src/server/service.js` 4,675; `src/main/main.js` 4,607; `src/renderer/i18n.js` 3,432; `src/renderer/lanUsers.js` 3,349. Pure modules (`parser`, `configBuilder`, `groups`, `routingProfiles`, ...) take no store or Electron, which is what makes the test suite possible [V: headers of those files].
+Largest files [V: `wc -l`]: `src/renderer/app.js` 11,112; `android/.../ui/MainActivity.kt` 5,185; `src/server/service.js` 4,675; `src/main/main.js` 4,607; `src/renderer/i18n.js` 3,432; `src/renderer/lanUsers.js` 3,349.
+
+Since v1.48.0-beta.8 [V: `wc -l`, `index.html`]: `app.js` is 1,753 lines, split into classic scripts loaded before it (D-041): `ui.js` (after `i18n.js`: `$`, `t`, toast, formatters, `window.IRNF_UI`), then before `app.js` `serverEditor.js` 1,769, `addDialogs.js`, `routingPage.js` 2,039, `chainsGroups.js`, `homeFlow.js`, `settingsPage.js`, `serversPage.js`. What both hosts share sits in `src/main/host/` (D-040): `defaultSettings.js`, `storeView.js`, `connState.js`, `connectPrep.js` (`buildPlan`) beside `planInfo.js`, `refusal.js`, `rebuildPolicy.js`, `reconnect.js`; `main.js` 4,355 lines, `service.js` 4,405. Pure modules (`parser`, `configBuilder`, `groups`, `routingProfiles`, ...) take no store or Electron, which is what makes the test suite possible [V: headers of those files].

@@ -21,6 +21,7 @@ import org.json.JSONObject
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -445,6 +446,34 @@ object FailHold {
 }
 
 /**
+ * What becomes of a session whose subprocess core (sing-box, Xray-PattN)
+ * exited by itself under a live tunnel (plan 04 R13; it was written inline in
+ * XrayVpnService.onCoreExit and coreGone). The TUN stays held through all of it.
+ *  - RESTART: the core again, same port, same config — unless it was
+ *    restarted under [RESTART_WINDOW_MS] ago;
+ *  - REBUILD: the whole connection built again, once (a died-again or a
+ *    restart that failed) — unless that was done under [REBUILD_EVERY_MS] ago;
+ *  - END: the session ends, with the error on screen and in a notification.
+ * The clock is elapsed real time; 0 is "never" for both stamps.
+ */
+object CoreExit {
+    /** A core restarted this recently that dies again is gone for good. */
+    const val RESTART_WINDOW_MS = 60_000L
+    /** A session rebuilt for a core gone this recently ends when it is gone again. */
+    const val REBUILD_EVERY_MS = 5 * 60_000L
+
+    enum class Step { RESTART, REBUILD, END }
+
+    /** The core exited: [restartedAt] its last restart in place, [rebuiltAt] the session's last rebuild for a core gone. */
+    fun step(restartedAt: Long, rebuiltAt: Long, now: Long): Step =
+        if (restartedAt == 0L || now - restartedAt >= RESTART_WINDOW_MS) Step.RESTART else gone(rebuiltAt, now)
+
+    /** The core is gone for good — it died again soon after its restart, or would not start again: rebuilt once, or the end. */
+    fun gone(rebuiltAt: Long, now: Long): Step =
+        if (rebuiltAt != 0L && now - rebuiltAt < REBUILD_EVERY_MS) Step.END else Step.REBUILD
+}
+
+/**
  * How far apart a group's reloads are on the phone (GroupEvict.Evictor's
  * reloadGap; the reconnect plan's A-H5). The desktop takes a set-aside member
  * out of its running core, or puts it back, live (groupLive.js), so a minute
@@ -525,5 +554,43 @@ object LocalPort {
             try { Thread.sleep(100) } catch (e: InterruptedException) { return false }
         }
         return true
+    }
+
+    /** Does something accept a connection on [host]:[port] now? Asked within [timeoutMs]. */
+    fun answers(port: Int, timeoutMs: Int = 300, host: String = "127.0.0.1"): Boolean = try {
+        Socket().use { s: Socket -> s.connect(InetSocketAddress(host, port), timeoutMs.coerceAtLeast(1)); true }
+    } catch (e: Exception) { false }
+
+    /**
+     * Wait until a core's inbound on [port] accepts a connection: true as soon
+     * as it does, false once [timeoutMs] is up or [alive] says the core is gone
+     * (the plan 04 R2 and R6 wait, where three loops of their own and one fixed
+     * 600 ms sleep were). Looks every [stepMs]. Connects a socket on the
+     * calling thread: never the main one (Android refuses any socket there,
+     * loopback included, and the wait would always say no).
+     */
+    fun waitOpen(port: Int, timeoutMs: Long, stepMs: Long = 150, host: String = "127.0.0.1", alive: () -> Boolean = { true }): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            if (!alive()) return false
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0L) return false
+            if (answers(port, minOf(left, 300L).toInt(), host)) return true
+            val nap = minOf(stepMs, deadline - System.currentTimeMillis())
+            if (nap > 0L) try { Thread.sleep(nap) } catch (e: InterruptedException) { return false }
+        }
+    }
+
+    /**
+     * A loopback port free right now and none of [avoid]: the system's pick,
+     * asked up to three times; 0 when none could be had. One helper where the
+     * service and the tester each had their own.
+     */
+    fun free(avoid: Set<Int> = emptySet()): Int {
+        repeat(3) {
+            val p = try { ServerSocket(0).use { ss: ServerSocket -> ss.localPort } } catch (e: Exception) { 0 }
+            if (p > 0 && p !in avoid) return p
+        }
+        return 0
     }
 }
