@@ -72,9 +72,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -1950,69 +1947,6 @@ private fun AddConfigSheets(store: Store, sheet: String?, setSheet: (String?) ->
     Box(Modifier.width(1.dp).fillMaxHeight().background(color))
 }
 
-/** QR + copy for a config link that carries ALL settings (incl. patterniha). */
-@Composable private fun QrDialog(s: ServerConfig, onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    // A JSON server's QR holds its config, minified — when it fits one (the
-    // desktop's 1,700 bytes); Copy gives it pretty-printed either way.
-    val cfg = s.json
-    // a MASQUE server has no link: it is shared as its one line of Xray JSON (Masque.shareJson)
-    val isJson = (s.isJson && cfg != null) || s.protocol == Masque.PROTOCOL
-    val link = remember(s.id) { if (s.isJson && cfg != null) JsonText.minify(cfg) else LinkParser.buildShareLink(s) }
-    val tooLarge = isJson && link.toByteArray(Charsets.UTF_8).size > QR_MAX_JSON_BYTES
-    val bmp = remember(link) { if (tooLarge) null else qrBitmap(link) }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(16.dp), color = CARD) {
-            Column(Modifier.padding(18.dp).widthIn(max = 320.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(t("qr.title"), color = TXT, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                // FilterQuality.None: the bitmap is one pixel per module, so nearest
-                // neighbour turns each into a crisp square. The default (bilinear) blurs
-                // the module edges a scanner has to threshold.
-                if (bmp != null) Image(
-                    bmp.asImageBitmap(), "QR",
-                    Modifier.size(248.dp).clip(RoundedCornerShape(10.dp)).background(Color.White).padding(6.dp),
-                    filterQuality = FilterQuality.None
-                )
-                else Text(if (isJson) t("qr.tooLarge") else t("qr.tooLong"), color = MUTED, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
-                Text(link, color = MUTED, fontSize = 10.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = { copyLink(ctx, s); onDismiss() }, modifier = Modifier.fillMaxWidth()) { Text(if (isJson) t("btn.copyJson") else t("btn.copyLink")) }
-            }
-        }
-    }
-}
-
-/**
- * The share QR, one pixel per module — the UI scales it up (FilterQuality.None).
- *
- * Asking ZXing for a fixed 640px bitmap made a module a non-integer number of
- * pixels, so it rounded and some modules came out a pixel wider than their
- * neighbours; it also cost 409,600 setPixel calls on the composition thread, and
- * Compose then resampled the result with its default bilinear filter. Three ways
- * to soften the edges a scanner has to threshold. Width and height 0 make ZXing
- * return the matrix at its own size (renderResult takes max(requested, matrix)),
- * which has no resampling error to inherit.
- *
- * MARGIN is the 4 modules of quiet zone the QR spec requires; it was 1, and a
- * scanner is entitled to refuse that.
- */
-private fun qrBitmap(text: String): android.graphics.Bitmap? = try {
-    val hints = mapOf(
-        com.google.zxing.EncodeHintType.MARGIN to 4,
-        com.google.zxing.EncodeHintType.CHARACTER_SET to "UTF-8"
-    )
-    val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0, hints)
-    val w = m.width; val h = m.height
-    val px = IntArray(w * h)
-    for (y in 0 until h) { val row = y * w; for (x in 0 until w) px[row + x] = if (m.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
-    android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.RGB_565)
-} catch (e: Exception) { null }
-
-/** The most a JSON server's QR holds (the minified config, UTF-8) — the desktop's limit: larger codes do not scan. */
-private const val QR_MAX_JSON_BYTES = 1700
-
 /**
  * WARP: a WARP device registered with Cloudflare from the phone — straight
  * out, or through the running tunnel's own SOCKS port — one account or
@@ -3655,7 +3589,7 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
 }
 
 /** What Routing remembers across its own rebuilds: the profile an import just brought, to open at. */
-private object RoutingUi { @Volatile var focus = "" }
+internal object RoutingUi { @Volatile var focus = "" }
 
 /** One profile in Routing's list: tap to edit it; use it for Connect, share it, duplicate or delete it. */
 @Composable private fun ProfileRow(
@@ -3866,153 +3800,6 @@ private object RoutingUi { @Volatile var focus = "" }
             modifier = Modifier.border(1.dp, STROKE, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 2.dp)
         )
     }
-}
-
-/** A routing link ready to hand over: what it is called, the text, and how many servers it carries. */
-private class SharedText(val title: String, val text: String, val servers: Int)
-
-/** A profile's share link (RouteShare), or null after saying why there is none. */
-private fun profileShare(store: Store, p: RoutingProfile): SharedText? = try {
-    val payload = RouteShare.profilePayload(p, store.servers.toList(), store.chains.toList()) { srv: ServerConfig -> LinkParser.buildShareLink(srv) }
-    SharedText(tf("share.profile", "name" to p.name), RouteShare.encode(payload), payload.getJSONArray("servers").length())
-} catch (e: Exception) {
-    AppWork.snack(tf("share.cant", "name" to p.name, "msg" to (e.message ?: t("share.error"))))
-    null
-}
-
-/** A chain's share link, or null after saying why there is none. */
-private fun chainShare(store: Store, c: ChainConfig): SharedText? = try {
-    val payload = RouteShare.chainPayload(c, store.servers.toList()) { srv: ServerConfig -> LinkParser.buildShareLink(srv) }
-    SharedText(tf("share.chain", "name" to c.name), RouteShare.encode(payload), payload.getJSONArray("servers").length())
-} catch (e: Exception) {
-    AppWork.snack(tf("share.cant", "name" to c.name, "msg" to (e.message ?: t("share.error"))))
-    null
-}
-
-/**
- * Copy (and QR, when it fits — the desktop's 1,700 bytes) a routing link. It
- * says, every time, that the servers' details are inside: whoever has the
- * link can connect to them.
- */
-@Composable private fun RouteShareDialog(st: SharedText, onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    val fits = RouteShare.fitsQr(st.text)
-    val bmp = remember(st.text) { if (fits) qrBitmap(st.text) else null }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(16.dp), color = CARD) {
-            Column(Modifier.padding(18.dp).widthIn(max = 320.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(st.title, color = TXT, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    tf("share.warn", "n" to st.servers),
-                    color = AMBER, fontSize = 12.sp
-                )
-                Spacer(Modifier.height(12.dp))
-                if (bmp != null) Image(
-                    bmp.asImageBitmap(), "QR",
-                    Modifier.size(248.dp).clip(RoundedCornerShape(10.dp)).background(Color.White).padding(6.dp),
-                    filterQuality = FilterQuality.None
-                )
-                else Text(t("qr.tooLarge"), color = MUTED, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(tf("share.bytes", "n" to st.text.toByteArray(Charsets.UTF_8).size), color = MUTED2, fontSize = 10.sp, fontFamily = MONO)
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = { copyConfigText(ctx, st.text); onDismiss() }, modifier = Modifier.fillMaxWidth()) { Text(t("btn.copyLink")) }
-            }
-        }
-    }
-}
-
-/**
- * The preview of an `irnetfree://routing/` link (pasted, typed or scanned):
- * what it is, its rules and chains, the servers already here and the new ones,
- * anything this app cannot read — then Import. A link that cannot be read says
- * why, and nothing is written.
- */
-@Composable private fun RouteImportDialog(store: Store, text: String, onClose: () -> Unit) {
-    val decoded = remember(text) { runCatching { RouteShare.decode(text) } }
-    val payload = decoded.getOrNull()
-    val summary = remember(text) {
-        payload?.let { p: JSONObject ->
-            runCatching {
-                RouteShare.previewImport(p, store.servers.toList(), store.chains.toList(), store.profiles.toList(),
-                    { l: String -> RouteShare.parseServer(l) }, { srv: ServerConfig -> SubRefresh.strictIdentity(srv) })
-            }.getOrNull()
-        }
-    }
-    val why = decoded.exceptionOrNull()?.message ?: t("imp.cantRead")
-    AlertDialog(
-        onDismissRequest = onClose,
-        containerColor = CARD,
-        title = {
-            Text(
-                when {
-                    summary == null -> t("imp.cantImport")
-                    summary.kind == RouteShare.KIND_CHAIN -> tf("imp.chainTitle", "name" to summary.name)
-                    else -> tf("imp.profileTitle", "name" to summary.name)
-                },
-                color = TXT, fontSize = 16.sp
-            )
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (summary == null) {
-                    Text(why, color = BAD, fontSize = 13.sp)
-                } else {
-                    if (summary.kind == RouteShare.KIND_PROFILE) Text(tf("imp.rulesNew", "n" to summary.rules), color = TXT, fontSize = 13.sp)
-                    Text(tf("imp.chainsN", "n" to summary.chains), color = TXT, fontSize = 13.sp)
-                    Text(tf("imp.serversN", "new" to summary.serversNew, "old" to summary.serversExisting), color = TXT, fontSize = 13.sp)
-                    if (summary.unreadable.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(t("imp.unreadable"), color = AMBER, fontSize = 12.sp)
-                        summary.unreadable.forEach { u: String -> Text("· $u", color = AMBER, fontSize = 11.sp) }
-                    }
-                    // a desktop's `process` rule and the like: kept, never silently dropped from view (plan 06 I11)
-                    if (summary.notRun.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(tf("imp.notRun", "kinds" to summary.notRun.joinToString(", ")), color = AMBER, fontSize = 12.sp)
-                    }
-                    // a chain's link is the chains extension's, a profile's advanced routing's:
-                    // imported either way, seen once that one is installed
-                    val owner = if (summary.kind == RouteShare.KIND_CHAIN) Modules.CHAINS else Modules.ADVANCED_ROUTING
-                    if (!store.moduleOn(owner)) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(tf("mod.importHidden", "name" to t(Modules.nameKey(owner))), color = AMBER, fontSize = 12.sp)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        t("imp.note"),
-                        color = MUTED, fontSize = 11.sp
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            if (summary != null && payload != null) {
-                TextButton(onClick = { importRouting(store, payload); onClose() }) { Text(t("imp.import"), color = PRIMARY) }
-            }
-        },
-        dismissButton = { TextButton(onClick = onClose) { Text(if (summary == null) t("btn.close") else t("btn.cancel"), color = MUTED) } }
-    )
-}
-
-/** Take a decoded routing link into the store (RouteShare.applyImport) and say what came of it. */
-private fun importRouting(store: Store, payload: JSONObject) {
-    val r = try {
-        RouteShare.applyImport(payload, store.servers.toList(), store.chains.toList(), store.profiles.toList(),
-            { l: String -> RouteShare.parseServer(l) }, { srv: ServerConfig -> SubRefresh.strictIdentity(srv) }, { prefix: String -> newId(prefix) })
-    } catch (e: Exception) {
-        AppWork.snack(tf("imp.nothing", "why" to (e.message ?: t("imp.linkUnread"))))
-        return
-    }
-    store.applyImported(r)
-    if (store.selection.isEmpty()) r.servers.firstOrNull()?.let { srv: ServerConfig -> store.saveSelection(srv.id) }
-    val pid = r.profileId
-    if (pid != null) RoutingUi.focus = pid
-    val what = if (pid != null) "🧭 ${store.profileById(pid)?.name ?: t("imp.theProfile")}" else t("imp.theChain")
-    val hint = if (pid != null && !store.settings.advancedRouting) " — " + t("imp.turnOn") else ""
-    AppWork.snack(tf("imp.done", "what" to what, "servers" to r.addedServers, "chains" to r.addedChains) + hint)
-    AppWork.touch()
 }
 
 /**
