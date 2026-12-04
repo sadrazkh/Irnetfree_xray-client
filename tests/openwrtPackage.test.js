@@ -641,3 +641,14 @@ test('a pre-release ranks below its release in opkg: 1.18.0~beta.1, while the fi
     assert.match(r.control, /^Version: 1\.18\.0~beta\.1$/m);
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
 });
+
+test('every script index.html loads (the ones split out of app.js too) ships in the package, as it is in the tree (LF)', () => {
+  const names = require('./rendererSource').files().map((f) => f.name);
+  assert.ok(names.includes('ui.js') && names.includes('app.js'), names.join(', '));
+  for (const name of names) {
+    const entry = data[`./${PREFIX}/src/renderer/${name}`];
+    assert.ok(entry, `${name} is not in the package — the router page would load without it`);
+    assert.equal(entry.mode, 0o644, name);
+    assert.equal(entry.data.toString('utf8').replace(/\r\n/g, '\n'), require('./rendererSource').file(name), name);
+  }
+});

@@ -10,6 +10,7 @@
  *
  *   files()                    [{ name, text }] in index.html's <script> order
  *   text()                     their concatenation, one '\n' between files
+ *   app()                      app.js with the scripts split out of it (Part C)
  *   file(name)                 one script ('app.js')
  *   fn(name, opts)             a top-level function (see below for the cuts)
  *   constOf(name, opts)        a top-level const
@@ -43,6 +44,24 @@ let joined = null;
 function text() {
   if (joined === null) joined = files().map((f) => f.text).join('\n');
   return joined;
+}
+
+/**
+ * The scripts split out of app.js by plan 03 Part C, and app.js: what was app.js
+ * alone before the split. For the tests that scan everything app.js did (every
+ * id it looks up, every class it builds), so a split step does not quietly
+ * leave the moved code unchecked. A new split file joins this list.
+ */
+const APP_PARTS = ['ui.js', 'app.js'];
+let appJoined = null;
+/** app.js with the scripts split out of it, in index.html's order, one '\n' between files. */
+function app() {
+  if (appJoined === null) {
+    const parts = files().filter((f) => APP_PARTS.includes(f.name));
+    assert.equal(parts.length, APP_PARTS.length, `index.html loads ${parts.map((f) => f.name).join(', ')}, not all of ${APP_PARTS.join(', ')}`);
+    appJoined = parts.map((f) => f.text).join('\n');
+  }
+  return appJoined;
 }
 
 /** One script's text by its path under src/renderer ('app.js', 'vendor/qrcode.js'). */
@@ -147,4 +166,4 @@ function sliceBetween(start, end, opts = {}) {
   return src.slice(a, opts.exclusive ? b : b + end.length);
 }
 
-module.exports = { files, text, file, fn, constOf, handler, sliceBetween };
+module.exports = { files, text, app, APP_PARTS, file, fn, constOf, handler, sliceBetween };

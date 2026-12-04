@@ -19,7 +19,8 @@ const path = require('path');
 
 const R = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', f), 'utf8');
 const HTML = R('index.html');
-const APP = R('app.js');
+// app.js with the scripts split out of it (plan 03 Part C): everything app.js did
+const APP = require('./rendererSource').app();
 // functions, constants and handlers are cut out of the renderer scripts through tests/rendererSource.js
 const rendererSource = require('./rendererSource');
 // The diagnostics dialog is built entirely in JS, so none of its strings and
