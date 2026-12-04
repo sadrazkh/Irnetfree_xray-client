@@ -676,5 +676,9 @@ test('the markup: the stylesheet after settings.css, the two scripts after lanUs
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
   const at = (s) => scripts.indexOf(s);
   assert.ok(at('i18n.js') < at('lanUsers.js') && at('lanUsers.js') < at('luReports.js') && at('luReports.js') < at('luVouchers.js') && at('luVouchers.js') < at('app.js'), scripts.join(', '));
-  assert.ok(at('vendor/qrcode.js') < at('luVouchers.js'), 'the QR maker first');
+  // plan 03 U7: the QR maker is not a script of every page load — app.js loads it as the Users page opens (and before any other QR)
+  assert.equal(at('vendor/qrcode.js'), -1);
+  const app = R('src', 'renderer', 'app.js');
+  assert.match(app, /if \(view === 'users' && window\.lanUsersPage\) loadQr\(\);/);
+  assert.match(app, /return typeof qrcode === 'function' \? Promise\.resolve\(true\) : loadScript\('vendor\/qrcode\.js'\);/);
 });

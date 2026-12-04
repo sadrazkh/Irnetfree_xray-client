@@ -743,7 +743,7 @@ function pickerHarness(selected) {
     closePicker: () => {}, connectAuto: () => {}, selectServer: (id) => picked.push(id), pingServer: () => {}, pingAllVisible: () => {},
     String, Array
   });
-  vm.runInContext(PRELUDE + ['renderPicker', 'isLiveSelection', 'serverGroups', 'groupKey', 'pileFolds', 'setPileFold', 'pileHead', 'srvById', 'grpCountText', 'warpNum', 'pingResultLabel', 'fmtMs', 'pingClass'].map(fnSource).join('\n'), ctx);
+  vm.runInContext(PRELUDE + ['renderPicker', 'renderPickerMenu', 'isLiveSelection', 'serverGroups', 'groupKey', 'pileFolds', 'setPileFold', 'pileHead', 'srvById', 'grpCountText', 'warpNum', 'pingResultLabel', 'fmtMs', 'pingClass'].map(fnSource).join('\n'), ctx);
   ctx.renderPicker();
   return { page, picked, rows: kids(page.get('pickerMenu')).filter((c) => hasClass(c, 'picker-item')) };
 }
@@ -781,6 +781,7 @@ test('the chain editor offers groups as hops (⧉, by their bare id); a group ho
     'chainMembers', 'chainReady', 'grpById', 'grpAddrText', 'edNode', 'appendSome', ...PAGE_FNS].map(fnSource).join('\n'), ctx);
   ctx.renderChains();
   const card = kids(page.get('chainsWrap'))[0];
+  ctx.cgSetOpen('c:c1', true);   // plan 03 U9: the pick list is filled when its card opens
   // v1.28 (tests/groupsUi2.test.js): «افزودن حلقه» in piles — the hand-added configs, then the groups; one already in it dimmed
   const pool = card.querySelector('.cg-picker-list');
   const rows = all(pool, (r) => hasClass(r, 'cg-pick'));
@@ -857,7 +858,7 @@ test('no action button is titled with an English placeholder: each title is t(�
     assert.ok(fa(key) && en(key) && fa(key) !== en(key), key);
   }
   for (const [fn, key] of [['renderPool', 'pool.delete'], ['renderAdvanced', 'adv.removeRule'], ['renderSubs', 'sub.delete'], ['renderSubs', 'srv.subRefresh'],
-    ['renderSubs', 'autoupdate.title'], ['renderPicker', 'btn.quickPing']]) {
+    ['renderSubs', 'autoupdate.title'], ['renderPickerMenu', 'btn.quickPing']]) {
     assert.ok(fnSource(fn).includes(`title="\${escapeHtml(t('${key}'))}"`), `${fn}: ${key}`);
   }
 });

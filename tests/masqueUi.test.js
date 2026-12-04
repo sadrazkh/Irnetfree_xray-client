@@ -172,7 +172,7 @@ function dialogHarness({ lang = 'en', connected = false, addWarp, servers = [] }
     selectServer: (id) => calls.push(['selectServer', id]),
     srvById: (id) => ctx.state.servers.find((s) => s.id === id),
     groupKey: (subId) => (subId ? 'sub:' + subId : 'manual'),
-    foldedGroups: new Set(), setGroupFolded: (k, f) => calls.push(['fold', k, f]),
+    foldedGroups: new Set(), setGroupFolded: (k, f) => calls.push(['fold', k, f]), flushCards: () => {},
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
     window: {
       i18n: { lang },
@@ -421,6 +421,24 @@ test('warpReadImport: usque’s config.json, an Xray WARP outbound (alone, in a 
 
 /* ------------------------------------ the server card ------------------------------------ */
 
+/** The shared #srvMenu of index.html, as fakes (plan 03 U8): its four items by class, each with its words. */
+function fakeSrvMenu() {
+  const items = {};
+  for (const cls of ['edit-srv', 'copy-srv', 'qr-srv', 'del-srv']) {
+    const words = { attrs: {}, textContent: '', setAttribute(k, v) { this.attrs[k] = String(v); } };
+    items[cls] = { attrs: {}, title: '', words, setAttribute(k, v) { this.attrs[k] = String(v); }, querySelector: (sel) => (sel === 'span' ? words : null) };
+  }
+  return { dataset: {}, items, querySelector: (sel) => items[String(sel).replace(/^\./, '')] || null };
+}
+/** What the shared menu says for a server: its id, and per item [data-i18n-title, title, words, the words' data-i18n]. */
+function menuFor(ctx, server) {
+  const m = fakeSrvMenu();
+  ctx.fillSrvMenu(m, server);
+  const out = { id: m.dataset.srvId };
+  for (const [cls, it] of Object.entries(m.items)) out[cls] = [it.attrs['data-i18n-title'], it.title, it.words.textContent, it.words.attrs['data-i18n']];
+  return out;
+}
+
 function cardHarness() {
   const ctx = vm.createContext({
     window: { ServerFields: SF }, document: { createElement: fakeEl },
@@ -429,7 +447,7 @@ function cardHarness() {
     selectServer() {}, pingServer() {}, copyServerLink() {}, showServerQr() {}, openEdit() {}, connect() {}, deleteServer() {}, clearUsageFor() {},
     String
   });
-  vm.runInContext(['escapeHtml', 'sfTable', 'srvTags', 'serverCard'].map(fnSource).join('\n'), ctx);
+  vm.runInContext(['escapeHtml', 'sfTable', 'srvTags', 'cardWords', 'serverCard', 'srvMenuKeys', 'fillSrvMenu'].map(fnSource).join('\n'), ctx);
   return ctx;
 }
 
@@ -442,13 +460,17 @@ test('a MASQUE server’s card: WARP and its HTTP version beside the name, deriv
   const card = ctx.serverCard(Object.assign(warpServer(), { id: 'w1' })).innerHTML;
   assert.match(card, /<span class="proto-badge proto-masque">masque<\/span>/);
   assert.match(card, /<span class="srv-tags"><span class="srv-tag warp" dir="ltr">WARP<\/span><span class="srv-tag" dir="ltr">h3<\/span><\/span>/);
-  assert.match(card, new RegExp(`class="icon-btn copy-srv" data-i18n-title="srv\\.copyJson" title="${en('srv.copyJson')}"`));
-  assert.match(card, new RegExp(`class="icon-btn qr-srv" data-i18n-title="btn\\.qrJson" title="${en('btn.qrJson').replace(/[()]/g, '\\$&')}"`));
-  const vless = ctx.serverCard({ id: 'v', name: 'V', protocol: 'vless', address: 'a', port: 1, outbound: {} }).innerHTML;
+  // (plan 03 U8: Copy, QR, Edit and Delete are the menu every card shares, filled for the server it opens on)
+  const masqueMenu = menuFor(ctx, Object.assign(warpServer(), { id: 'w1' }));
+  assert.deepEqual(masqueMenu['copy-srv'], ['srv.copyJson', en('srv.copyJson'), en('srv.copyJson'), 'srv.copyJson']);
+  assert.deepEqual(masqueMenu['qr-srv'], ['btn.qrJson', en('btn.qrJson'), en('btn.qrJson'), 'btn.qrJson']);
+  const vlessServer = { id: 'v', name: 'V', protocol: 'vless', address: 'a', port: 1, outbound: {} };
+  const vless = ctx.serverCard(vlessServer).innerHTML;
   assert.doesNotMatch(vless, /srv-tags/);
-  assert.match(vless, new RegExp(`data-i18n-title="btn\\.copy" title="${en('btn.copy')}"`), 'in the window’s language as it is built, not an English placeholder');
-  for (const [cls, key] of [['ping-srv', 'btn.quickPing'], ['qr-srv', 'btn.qr'], ['edit-srv', 'btn.edit'], ['del-srv', 'srv.delete']]) {
-    assert.match(vless, new RegExp(`class="icon-btn ${cls}" data-i18n-title="${key.replace('.', '\\.')}" title="${en(key)}"`), cls);
+  assert.match(vless, new RegExp(`class="icon-btn ping-srv" data-i18n-title="btn\\.quickPing" title="${en('btn.quickPing')}"`), 'in the window’s language as it is built, not an English placeholder');
+  const vlessMenu = menuFor(ctx, vlessServer);
+  for (const [cls, key] of [['copy-srv', 'btn.copy'], ['qr-srv', 'btn.qr'], ['edit-srv', 'btn.edit'], ['del-srv', 'srv.delete']]) {
+    assert.deepEqual(vlessMenu[cls], [key, en(key), en(key), key], cls);
   }
   // the QR of a MASQUE server takes the JSON path (ASCII escapes, the size limit), as a JSON server's
   assert.match(fnSource('showServerQr'), /const isJson = !!srv && \(srv\.source === 'json' \|\| srv\.protocol === 'masque'\);/);

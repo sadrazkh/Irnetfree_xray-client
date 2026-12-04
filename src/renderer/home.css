@@ -296,7 +296,6 @@
   transition: background 140ms ease-out, border-color 140ms ease-out;
 }
 button.readout:hover { background: var(--soft); border-color: var(--softline); }
-.rd-label { font-size: 12px; font-weight: 500; color: var(--ink3); white-space: nowrap; }
 .rd-val {
   font-size: 20px;
   font-weight: 600;
@@ -309,7 +308,6 @@ button.readout:hover { background: var(--soft); border-color: var(--softline); }
 .rd-sub { font-family: var(--mono); font-size: 11px; color: var(--dim); direction: ltr; }
 .rd-down .rd-val { color: var(--ok); }
 .rd-up .rd-val { color: var(--info); }
-.rd-wide { grid-column: 1 / -1; }
 
 /* The old traffic/stat/session containers keep their classes so nothing that
    references them breaks. Only the WRAPPERS dissolve, so each card becomes a

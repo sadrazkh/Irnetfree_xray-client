@@ -201,3 +201,74 @@ test('S5: app:quit on the headless service answers, then the process exits (proc
   const exit = await Promise.race([srv.exit, new Promise((_, rej) => setTimeout(() => rej(new Error('still alive after app:quit:\n' + srv.out())), 15000))]);
   assert.equal(exit.code, 0, srv.out());
 });
+
+/* ------------------- plan 03 U6: the page's files cached (ETag, 304) and gzipped ------------------- */
+
+/** GET `p` with these headers; the body as bytes (node:http does not decode it). */
+function getRaw(port, p, headers = {}) {
+  const http = require('node:http');
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port, path: p, headers }, (res) => {
+      const parts = [];
+      res.on('data', (c) => parts.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
+    });
+    req.on('error', reject);
+    req.setTimeout(10000, () => req.destroy(new Error('timeout')));
+  });
+}
+
+test('U6: a static file has an ETag and is a 304 with no body when the browser has it; gzip only when asked; the body round-trips', async (t) => {
+  const zlib = require('node:zlib');
+  const dir = tempDir();
+  const srv = await startServer(dir);
+  t.after(() => { try { srv.child.kill('SIGKILL'); } catch {} try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} });
+  const RENDERER = path.join(__dirname, '..', 'src', 'renderer');
+  for (const [p, file] of [['/app.js', path.join(RENDERER, 'app.js')], ['/styles.css', path.join(RENDERER, 'styles.css')], ['/web-api.js', path.join(__dirname, '..', 'src', 'server', 'web-api.js')]]) {
+    const bytes = fs.readFileSync(file);
+    // asked for gzip: gzipped, and it unzips to the file as it is
+    const gz = await getRaw(srv.port, p, { 'Accept-Encoding': 'gzip, deflate, br' });
+    assert.equal(gz.status, 200, p);
+    assert.equal(gz.headers['content-encoding'], 'gzip', p);
+    assert.equal(gz.headers['cache-control'], 'no-cache', p + ': still asked about each time (an upgrade is seen at once)');
+    assert.match(gz.headers.vary, /Accept-Encoding/i);
+    assert.ok(gz.body.length < bytes.length / 2, `${p}: ${gz.body.length} of ${bytes.length}`);
+    assert.ok(zlib.gunzipSync(gz.body).equals(bytes), p + ': round-trips');
+    assert.equal(Number(gz.headers['content-length']), gz.body.length);
+    // not asked (or refused with q=0): the bytes as they are
+    for (const h of [{}, { 'Accept-Encoding': 'gzip;q=0, identity' }, { 'Accept-Encoding': 'br' }]) {
+      const plain = await getRaw(srv.port, p, h);
+      assert.equal(plain.status, 200);
+      assert.equal(plain.headers['content-encoding'], undefined, `${p} ${JSON.stringify(h)}`);
+      assert.ok(plain.body.equals(bytes), p + ': plain');
+      assert.notEqual(plain.headers.etag, gz.headers.etag, 'each representation its own tag');
+    }
+    // the browser has it: 304, nothing in the body; the other representation's tag is no match
+    const again = await getRaw(srv.port, p, { 'Accept-Encoding': 'gzip', 'If-None-Match': gz.headers.etag });
+    assert.equal(again.status, 304, p);
+    assert.equal(again.body.length, 0);
+    assert.equal(again.headers.etag, gz.headers.etag);
+    assert.equal((await getRaw(srv.port, p, { 'If-None-Match': gz.headers.etag })).status, 200, 'a plain request does not take the gzip’s tag');
+    assert.equal((await getRaw(srv.port, p, { 'Accept-Encoding': 'gzip', 'If-None-Match': '"other", ' + gz.headers.etag })).status, 304, 'a list of tags');
+    assert.equal((await getRaw(srv.port, p, { 'Accept-Encoding': 'gzip', 'If-None-Match': '"other"' })).status, 200);
+  }
+  // the page itself: the bridge in it, gzipped and cached the same way
+  const page = await getRaw(srv.port, '/', { 'Accept-Encoding': 'gzip' });
+  assert.equal(page.status, 200);
+  assert.equal(page.headers['content-type'], 'text/html; charset=utf-8');
+  const html = zlib.gunzipSync(page.body).toString('utf8');
+  assert.match(html, /<script src="web-api\.js"><\/script>\n {2}<script src="i18n\.js"><\/script>/);
+  assert.equal((await getRaw(srv.port, '/index.html', { 'Accept-Encoding': 'gzip', 'If-None-Match': page.headers.etag })).status, 304);
+  // a font is compressed already: never gzipped, still tagged
+  const font = await getRaw(srv.port, '/vendor/TwemojiCountryFlags.woff2', { 'Accept-Encoding': 'gzip' });
+  assert.equal(font.status, 200);
+  assert.equal(font.headers['content-encoding'], undefined);
+  assert.ok(font.headers.etag);
+  assert.ok(font.body.equals(fs.readFileSync(path.join(RENDERER, 'vendor', 'TwemojiCountryFlags.woff2'))));
+  // what is not there is still a 404, and a directory too
+  assert.equal((await getRaw(srv.port, '/nope.js', { 'Accept-Encoding': 'gzip' })).status, 404);
+  assert.equal((await getRaw(srv.port, '/vendor', { 'Accept-Encoding': 'gzip' })).status, 404);
+  // core modules only (D-001)
+  const src = fs.readFileSync(SERVER, 'utf8');
+  assert.deepEqual([...src.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]).filter((m) => !m.startsWith('.')).sort(), ['crypto', 'fs', 'http', 'path', 'zlib']);
+});

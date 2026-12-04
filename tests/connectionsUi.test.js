@@ -498,7 +498,8 @@ test('app.js: mounts the tab after the Users page, switches the tabs, opens it w
   assert.match(fn, /\$\('#btnClearLogs'\)\.hidden = conns \|\| sites;/, 'the Clear button is the log\'s');
   assert.match(fn, /\$\('#logBox'\)\.hidden = conns \|\| sites;\n\s*\$\('#connsPage'\)\.hidden = !conns;\n\s*\$\('#sitesPage'\)\.hidden = !sites;/);
   assert.match(fn, /if \(conns && \$\('#view-logs'\)\.classList\.contains\('active'\)\) window\.connsPage\.open\(\);/);
-  assert.match(fn, /visible: \(\) => logsTabNow === 'conns' && \$\('#view-logs'\)\.classList\.contains\('active'\),/);
+  // …and not while the window or the tab is hidden (plan 03 U1: no conns:get every 1.5 s from the tray)
+  assert.match(fn, /visible: \(\) => logsTabNow === 'conns' && \$\('#view-logs'\)\.classList\.contains\('active'\) && !document\.hidden,/);
   assert.match(fn, /router: \(\) => state\.flavor === 'openwrt',/);
   assert.match(fn, /\$\('#logsTabConns'\)\.hidden = !on;/, 'no Connections tab where it cannot be');
   assert.match(fn, /\$\('#logsTabs'\)\.hidden = !on && !sites;/, 'no tab bar where neither tab can be');

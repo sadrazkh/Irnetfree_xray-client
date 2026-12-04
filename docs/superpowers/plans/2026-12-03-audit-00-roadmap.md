@@ -25,7 +25,7 @@ The work is done in ten phases, one after the other. **Each phase starts only wh
 | 3 | beta.3 | Desktop and router service: behaviour that is wrong today | 01 A1–A14; 06 O5, I7, I3, I5; 07 B5 (rest), B6 | **done** |
 | 3R | beta.4 | Reconnect without leaks (owner's report of 2026-12-03): one hard reconnect per platform, block during the gap, verify, fewer Android drops | [2026-12-03-reconnect-without-leaks.md](2026-12-03-reconnect-without-leaks.md) | **done** |
 | 4 | beta.5 | Windows connect speed | 02 W1–W19 | **done** |
-| 5 | beta.6 | Renderer and router web UI speed | 03 U1–U11, U15–U17 | — |
+| 5 | beta.6 | Renderer and router web UI speed | 03 U1–U11, U15–U17 | **done** |
 | 6 | beta.7 | Android runtime and core speed | 04 R1–R18, C1–C4, C8, C9, C12–C14 | — |
 | 7 | beta.8 | Android UI, and the smaller parity items | 05 A2–A17; 06 O8, O10–O16, I1, I6, I8–I16, G1 | — |
 | 8 | beta.9 | Desktop structure | 01 Part B; 03 Part C, U13 | — |

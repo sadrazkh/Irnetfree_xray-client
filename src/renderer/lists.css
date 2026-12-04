@@ -98,6 +98,11 @@
   border-inline-start: 3px solid transparent;
   transition: background 140ms ease-out, border-color 140ms ease-out;
 }
+/* A card off screen is neither laid out nor painted (plan 03 U8): 500 of them
+   made showing the Servers page about 85 ms of layout, 6 ms with this. Its
+   menu is #srvMenu, outside every card, so the paint containment this brings
+   clips nothing of it; a card's size is remembered once it has been shown. */
+.server-card { content-visibility: auto; contain-intrinsic-block-size: auto 56px; }
 .server-card:hover { background: var(--soft); }
 .server-card.active { border-inline-start-color: var(--accent); background: var(--accentSoft); }
 .srv-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.5; }
@@ -435,19 +440,6 @@
 
 /* three fields on one line while they fit, a stack when they do not */
 .pool-card-body { display: flex; flex-wrap: wrap; gap: 12px 16px; }
-.pool-item { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* the same class is a clickable row in the chain builder's "available servers" */
-button.pool-item {
-  width: 100%;
-  padding: 10px 12px;
-  background: var(--soft);
-  border: 1px solid var(--softline);
-  border-radius: var(--r4);
-  text-align: start;
-  font-size: 12px;
-  transition: background 140ms ease-out, border-color 140ms ease-out;
-}
-button.pool-item:hover { border-color: var(--accentLine); background: var(--panel); }
 .pool-name { flex: 1 1 160px; min-width: 0; }
 .pool-field { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 /* a field-label is a block label everywhere else; on one of these lines it sits
@@ -460,8 +452,6 @@ button.pool-item:hover { border-color: var(--accentLine); background: var(--pane
 .pool-target-mount { flex: 1 1 auto; min-width: 0; }
 .pool-target-mount .ss { display: block; width: 100%; min-width: 0; }
 .pool-enable-sw { flex: 0 0 auto; }
-.pool-add { font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--ink3); }
-button.pool-item:hover .pool-add { color: var(--accent); }
 .pool-del { color: var(--ink3); }
 .pool-warn { font-size: 11px; color: var(--warn); line-height: 1.6; margin-block-start: 12px; }
 .pool-warn:empty { display: none; }
@@ -933,7 +923,11 @@ button.pool-item:hover .pool-add { color: var(--accent); }
   box-shadow: var(--shadow);
 }
 .srv-menu[hidden] { display: none; }
-.srv-actions .srv-menu .icon-btn,
+.srv-row-menu .icon-btn {
+  display: inline-flex;
+  align-items: center;
+}
+.srv-row-menu .icon-btn,
 .head-actions .srv-menu .btn {
   inline-size: 100%;
   min-block-size: 32px;
@@ -945,9 +939,9 @@ button.pool-item:hover .pool-add { color: var(--accent); }
   background: transparent;
   border: 0;
 }
-.srv-actions .srv-menu .icon-btn:hover,
+.srv-row-menu .icon-btn:hover,
 .head-actions .srv-menu .btn:hover { background: var(--soft); }
-.srv-actions .srv-menu .del-srv,
+.srv-row-menu .del-srv,
 .head-actions .srv-menu .srv-menu-danger { color: var(--danger); }
 .btn[aria-pressed="true"] { color: var(--accentInk); background: var(--accentSoft); border-color: var(--accentLine); }
 /* each figure reads "TCP 88", "↓ 213", "↑ 305", whichever way the page runs */
