@@ -1948,9 +1948,10 @@ private fun needsNotificationAsk(ctx: Context, store: Store): Boolean =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ServersScreen(store: Store) {
-    var q by remember { mutableStateOf("") }
+    // saveable (plan 05 A16): the search and the config being edited outlive Android ending the process behind another app
+    var q by rememberSaveable { mutableStateOf("") }
     var sheet by remember { mutableStateOf<String?>(null) }
-    var editId by remember { mutableStateOf<String?>(null) }
+    var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var qrServer by remember { mutableStateOf<ServerConfig?>(null) }
     var confirmDelete by remember { mutableStateOf<ServerConfig?>(null) }
     var addMenu by remember { mutableStateOf(false) }
@@ -3774,7 +3775,8 @@ private fun proOption(fld: SfField, o: String): String {
 private fun SubsScreen(store: Store) {
     val ctx = LocalContext.current
     val rev = observeStore()
-    var url by remember { mutableStateOf("") }; var name by remember { mutableStateOf("") }
+    // saveable (plan 05 A16): a URL half typed outlives Android ending the process behind another app
+    var url by rememberSaveable { mutableStateOf("") }; var name by rememberSaveable { mutableStateOf("") }
     // Fetches run in AppWork, one at a time, and apply even if you leave the
     // tab; this screen only shows them. It used to run them itself and end
     // each one in a whole-tree rebuild, which cancelled the rest of "refresh all"
@@ -4305,7 +4307,7 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
     var shared by remember { mutableStateOf<SharedText?>(null) }
     var confirmDelete by remember { mutableStateOf<RoutingProfile?>(null) }
     var ruleDialog by remember { mutableIntStateOf(-1) }
-    var editServerId by remember { mutableStateOf<String?>(null) }
+    var editServerId by rememberSaveable { mutableStateOf<String?>(null) }   // plan 05 A16
     var sheet by remember { mutableStateOf<String?>(null) }
 
     /** [f] applied to the profile as the store holds it NOW (a field's late commit must not bring an older copy back). */
