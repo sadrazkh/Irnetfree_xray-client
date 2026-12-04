@@ -319,6 +319,41 @@ class StoreTest {
         }
     }
 
+    @Test fun buildPlan_eachRefusalIsShownInTheAppsLanguage() {
+        // plan 05 A12 / plan 06 O12: what buildPlan throws stays English (logs, the service);
+        // the screen finds it by its key (PlanWords) and says it in Persian, the name kept
+        val fa = Words { key: String, pairs: Array<out Pair<String, Any?>> -> I18n.fill(I18n.word(I18n.FA, key), pairs, false) }
+        val store = Store(MapPrefs())
+        val refusals = ArrayList<String>()
+        fun refusal(sel: String) {
+            store.saveSelection(sel)
+            try {
+                store.buildPlan()
+                fail("$sel made a plan")
+            } catch (e: IllegalStateException) {
+                refusals.add(e.message!!)
+            }
+        }
+        refusal("")
+        refusal(Store.POOL_ID)
+        refusal(Selection.forProfile("gone"))
+        refusal("chain:none")
+        store.servers.addAll(listOf(srv("a"), srv("b"))); store.saveServers()
+        store.groups.add(GroupConfig("grp-1", "Fast", members = listOf(GroupMember("x")))); store.saveGroups()
+        store.chains.addAll(listOf(ChainConfig("c3", "Short", listOf("a")), ChainConfig("c4", "Broken", listOf("a", "gone"))))
+        store.saveChains()
+        refusal("chain:c3")
+        refusal("chain:c4")
+        refusal("grp-1")
+        assertEquals(7, refusals.size)
+        for (m in refusals) {
+            assertEquals(m, PlanWords.shown(m, Words.EN))
+            assertNotEquals(m, m, PlanWords.shown(m, fa))
+        }
+        assertTrue(PlanWords.shown(refusals[5], fa).contains("«Broken»"))
+        assertTrue(PlanWords.shown(refusals[6], fa).contains("«Fast»"))
+    }
+
     @Test fun buildPlan_thePoolTakesItsValidEnabledEntries() {
         val store = Store(MapPrefs())
         store.servers.addAll(listOf(srv("a"), srv("b"))); store.saveServers()

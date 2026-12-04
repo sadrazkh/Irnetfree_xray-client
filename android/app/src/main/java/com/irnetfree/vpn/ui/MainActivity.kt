@@ -320,7 +320,7 @@ private fun App(store: Store) {
         if (plan.isFailure) {
             val why = plan.exceptionOrNull()?.message ?: "nothing to connect to"
             VpnState.addLog("Connect on open: $why")
-            AppWork.snack(tf("auto.skipped", "why" to why))
+            AppWork.snack(tf("auto.skipped", "why" to PlanWords.shown(why, Words.SHOWN)))   // the log keeps the English (plan 05 A12)
             return@LaunchedEffect
         }
         if (VpnService.prepare(ctx) != null) {
@@ -609,7 +609,8 @@ private fun HomeScreen(store: Store) {
                         // changes what the NEXT connect uses
                         state == ConnState.CONNECTED -> connectedLabel.ifBlank { selectionWord(store) }
                         state == ConnState.CONNECTING -> t("home.starting")
-                        state == ConnState.ERROR -> err.ifBlank { t("home.seeLogs") }
+                        // a refusal in the app's language (PlanWords, plan 05 A12); anything else as the service said it
+                        state == ConnState.ERROR -> PlanWords.shown(err, Words.SHOWN).ifBlank { t("home.seeLogs") }
                         else -> t("home.tapToConnect")
                     },
                     color = if (state == ConnState.ERROR && !busy) BAD else MUTED,
