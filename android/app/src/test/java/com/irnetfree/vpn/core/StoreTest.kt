@@ -319,6 +319,41 @@ class StoreTest {
         }
     }
 
+    @Test fun buildPlan_eachRefusalIsShownInTheAppsLanguage() {
+        // plan 05 A12 / plan 06 O12: what buildPlan throws stays English (logs, the service);
+        // the screen finds it by its key (PlanWords) and says it in Persian, the name kept
+        val fa = Words { key: String, pairs: Array<out Pair<String, Any?>> -> I18n.fill(I18n.word(I18n.FA, key), pairs, false) }
+        val store = Store(MapPrefs())
+        val refusals = ArrayList<String>()
+        fun refusal(sel: String) {
+            store.saveSelection(sel)
+            try {
+                store.buildPlan()
+                fail("$sel made a plan")
+            } catch (e: IllegalStateException) {
+                refusals.add(e.message!!)
+            }
+        }
+        refusal("")
+        refusal(Store.POOL_ID)
+        refusal(Selection.forProfile("gone"))
+        refusal("chain:none")
+        store.servers.addAll(listOf(srv("a"), srv("b"))); store.saveServers()
+        store.groups.add(GroupConfig("grp-1", "Fast", members = listOf(GroupMember("x")))); store.saveGroups()
+        store.chains.addAll(listOf(ChainConfig("c3", "Short", listOf("a")), ChainConfig("c4", "Broken", listOf("a", "gone"))))
+        store.saveChains()
+        refusal("chain:c3")
+        refusal("chain:c4")
+        refusal("grp-1")
+        assertEquals(7, refusals.size)
+        for (m in refusals) {
+            assertEquals(m, PlanWords.shown(m, Words.EN))
+            assertNotEquals(m, m, PlanWords.shown(m, fa))
+        }
+        assertTrue(PlanWords.shown(refusals[5], fa).contains("«Broken»"))
+        assertTrue(PlanWords.shown(refusals[6], fa).contains("«Fast»"))
+    }
+
     @Test fun buildPlan_thePoolTakesItsValidEnabledEntries() {
         val store = Store(MapPrefs())
         store.servers.addAll(listOf(srv("a"), srv("b"))); store.saveServers()
@@ -360,6 +395,70 @@ class StoreTest {
         val mark2 = store.serversWriteMark()
         store.writeServersJson(store.serversJson(listOf(srv("c"))), mark2)
         assertEquals(listOf("c"), storedIds(prefs, "servers"))
+    }
+
+    @Test fun twoWritesBegunOffTheMainThread_theOneBegunLastWins_whicheverEndsFirst_A3() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        store.servers.add(srv("a"))
+        val first = store.beginServersWrite()
+        val one = store.serversJson(store.servers.toList())
+        store.servers.add(srv("b"))
+        val second = store.beginServersWrite()
+        val two = store.serversJson(store.servers.toList())
+        // the newer ends first, the older after it: the older is skipped
+        store.writeServersJson(two, second)
+        store.writeServersJson(one, first)
+        assertEquals(listOf("a", "b"), storedIds(prefs, "servers"))
+        // a save on the main thread after a write began overtakes it too
+        store.servers.add(srv("c"))
+        val third = store.beginServersWrite()
+        val three = store.serversJson(store.servers.toList())
+        store.servers.add(srv("d")); store.saveServers()
+        store.writeServersJson(three, third)
+        assertEquals(listOf("a", "b", "c", "d"), storedIds(prefs, "servers"))
+    }
+
+    @Test fun updateSettings_eachChangeLandsOnTheCurrentSettings_noScreensCopyUndoesAnother_A7() {
+        val prefs = MapPrefs()
+        val store = Store(prefs)
+        // two screens opened on the same settings
+        val subsCopy = store.settings
+        val moreCopy = store.settings
+        // the old way: each writes its own copy back whole — the second undoes the first
+        store.saveSettings(subsCopy.copy(autoUpdateSubs = false))
+        store.saveSettings(moreCopy.copy(advancedMode = false))
+        assertEquals(true, store.settings.autoUpdateSubs)
+        // the reducer: each change is made to what is there now
+        store.updateSettings { cur: AppSettings -> cur.copy(autoUpdateSubs = false) }
+        val saved = store.updateSettings { cur: AppSettings -> cur.copy(logLevel = "debug") }
+        assertEquals(false, saved.autoUpdateSubs)
+        assertEquals("debug", saved.logLevel)
+        assertEquals(false, saved.advancedMode)
+        assertEquals(saved, store.settings)
+        // and written: the next store reads it
+        assertEquals(saved, Store(prefs).settings)
+    }
+
+    @Test fun addServers_atTheEnd_theFirstSelectedOnlyWhenNothingIs_A14() {
+        val store = Store(MapPrefs())
+        assertTrue(store.addServers(listOf(srv("a"), srv("b"))))
+        assertEquals(listOf("a", "b"), ids(store))
+        assertEquals("a", store.selection)
+        // something selected: kept
+        assertFalse(store.addServers(listOf(srv("c"))))
+        assertEquals("a", store.selection)
+        assertEquals(listOf("a", "b", "c"), ids(store))
+        // nothing selected and a pick of the caller's (WARP's chain, the list's first server)
+        val other = Store(MapPrefs())
+        assertTrue(other.addServers(listOf(srv("x")), select = "chain:c1"))
+        assertEquals("chain:c1", other.selection)
+        // no pick, or an empty list: nothing selected
+        val none = Store(MapPrefs())
+        assertFalse(none.addServers(listOf(srv("y")), select = null))
+        assertFalse(none.addServers(emptyList()))
+        assertEquals("", none.selection)
+        assertEquals(listOf("y"), ids(none))
     }
 
     @Test fun aServerListThatCannotBeWrittenKeepsTheLastSavedCopy() {

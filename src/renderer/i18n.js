@@ -500,6 +500,8 @@ const I18N = {
     'autoupdate.title': 'به‌روزرسانی خودکار', 'autoupdate.sub': 'ساب‌ها در فاصله‌ی مشخص خودکار تازه می‌شن',
     'interval.label': 'فاصله (دقیقه)', 'subs.empty': 'هنوز ساب‌اسکریپشنی اضافه نشده.',
     'sub.servers': 'سرور', 'sub.lastUpdate': 'آخرین به‌روزرسانی',
+    'sub.ua': 'دریافت به‌نام', 'sub.uaTitle': 'User-Agent این ساب: پنل‌ها بر اساس آن جواب می‌دهند (v2rayNG لینک؛ XrayClient گاهی کانفیگ کامل JSON)',
+    'sub.uaSaved': 'از به‌روزرسانی بعدی با این User-Agent دریافت می‌شود',
     'sub.delete': 'حذف ساب',
 
     'routing.title': 'روتینگ', 'routing.modeLabel': 'حالت روتینگ',
@@ -761,6 +763,9 @@ const I18N = {
     /* mux per server (spec §4): the control in Settings and the name the apply dialog lists */
     'set.mux': 'Mux (مالتی‌پلکس)',
     'mux.auto': 'خودکار', 'mux.on': 'روشن', 'mux.off': 'خاموش',
+    'set.groupProbeSeconds': 'فاصلهٔ بررسی سلامت گروه',
+    'gprobe.hint': 'هر چند ثانیه گروه از هر عضوش جواب می‌خواهد تا عضو مرده را کنار بگذارد. کمتر یعنی واکنش سریع‌تر و کمی ترافیک بیشتر.',
+    'gprobe.s': '{n} ثانیه',
     'mux.hint': '«خودکار» هر سرورِ WebSocket / HTTPUpgrade را یک بار می‌آزماید و mux را فقط جایی روشن می‌کند که کار کند: اتصال‌های زیاد روی چند اتصال سوار می‌شوند و شبکهٔ شلوغ سریع می‌ماند.',
     /* several internets used together (multiWan.js): the Settings card, and the name the apply dialog lists */
     'set.multiWan': 'ترکیب اینترنت‌ها',
@@ -1045,11 +1050,11 @@ const I18N = {
     'lu.chart': '30 روزِ گذشته',
     'lu.chartAria': 'مصرفِ 30 روزِ گذشته: VPN {vpn}، مستقیم {direct}',
     'lu.chartBar': '{date} — VPN {vpn} · مستقیم {direct}',
-    'lu.routing': 'مسیریابی',
-    'lu.route.all': 'همه از کانفیگِ کاربر', 'lu.route.router': 'طبقِ مسیریابیِ روتر', 'lu.route.bypassIr': 'سایت‌های ایرانی مستقیم',
-    'lu.route.profiles': 'پروفایل‌های مسیریابی',
-    'lu.routingHint': 'پروفایل‌ها همان‌هایی‌اند که در صفحهٔ مسیریابی ساخته‌اید؛ هر چه به قانونی نخورد از کانفیگِ همین کاربر می‌رود.',
-    'lu.routeLine': 'مسیریابی: {name}',
+    'lu.routing': 'روتینگ',
+    'lu.route.all': 'همه از کانفیگِ کاربر', 'lu.route.router': 'طبقِ روتینگِ روتر', 'lu.route.bypassIr': 'سایت‌های ایرانی مستقیم',
+    'lu.route.profiles': 'پروفایل‌های روتینگ',
+    'lu.routingHint': 'پروفایل‌ها همان‌هایی‌اند که در صفحهٔ روتینگ ساخته‌اید؛ هر چه به قانونی نخورد از کانفیگِ همین کاربر می‌رود.',
+    'lu.routeLine': 'روتینگ: {name}',
     'lu.limits': 'سقف‌های حجم',
     'lu.limitsHint': 'به گیگابایت؛ خالی یعنی بدون سقف. سقفِ VPN که پر شود فقط VPN قطع می‌شود و مسیرهای مستقیم کار می‌کنند؛ سقفِ کل همه را قطع می‌کند.',
     'lu.limitsHintRouter': 'به گیگابایت؛ خالی یعنی بدون سقف. پر که شد، یا قطع می‌شود یا تا دورهٔ بعد کند می‌شود. سقفِ VPN فقط VPN را قطع می‌کند و مسیرهای مستقیم کار می‌کنند.',
@@ -1076,7 +1081,7 @@ const I18N = {
     'lu.err.slow': 'برای «کندتر» دست‌کم سرعتِ دانلود یا آپلود را بنویسید (Mbps)',
     'lu.err.schedule': 'دست‌کم یک روز و دو ساعتِ درست انتخاب کنید',
     'lu.err.speed': 'سرعت عددی از 0.001 تا 10000 Mbps است، و هر بازه دست‌کم یک روز، دو ساعت و یک سرعت می‌خواهد',
-    'lu.err.routing': 'این مسیریابی شناخته نیست — یکی از فهرست را انتخاب کنید',
+    'lu.err.routing': 'این روتینگ شناخته نیست — یکی از فهرست را انتخاب کنید',
     'lu.err.topUp': 'مقداری بیشتر از 0 بنویسید (GB)',
     'lu.devices': 'دستگاه‌ها',
     'lu.devicesSub': '{online} آنلاین از {total}',
@@ -2206,6 +2211,8 @@ const I18N = {
     'autoupdate.title': 'Auto update', 'autoupdate.sub': 'Subscriptions refresh automatically on an interval',
     'interval.label': 'Interval (min)', 'subs.empty': 'No subscriptions yet.',
     'sub.servers': 'servers', 'sub.lastUpdate': 'Last update',
+    'sub.ua': 'Fetch as', 'sub.uaTitle': "This subscription's User-Agent: panels answer by it (v2rayNG: links; XrayClient: sometimes full JSON configs)",
+    'sub.uaSaved': 'The next refresh fetches with this User-Agent',
     'sub.delete': 'Delete subscription',
 
     'routing.title': 'Routing', 'routing.modeLabel': 'Routing mode',
@@ -2467,6 +2474,9 @@ const I18N = {
     /* mux per server (spec §4): the control in Settings and the name the apply dialog lists */
     'set.mux': 'Mux (multiplexing)',
     'mux.auto': 'Auto', 'mux.on': 'On', 'mux.off': 'Off',
+    'set.groupProbeSeconds': 'Group health check interval',
+    'gprobe.hint': 'How often a group asks each member for an answer, to set a dead one aside. Shorter reacts faster for a little more traffic.',
+    'gprobe.s': '{n} s',
     'mux.hint': 'Auto tests each WebSocket / HTTPUpgrade server once and turns mux on only where it works: many connections then ride a few, so a busy network stays fast.',
     /* several internets used together (multiWan.js): the Settings card, and the name the apply dialog lists */
     'set.multiWan': 'Combine internets',

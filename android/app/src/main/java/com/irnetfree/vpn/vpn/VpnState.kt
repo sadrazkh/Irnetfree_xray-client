@@ -237,9 +237,6 @@ object VpnState {
         }
     }
 
-    /** The file of the run before this one (attachLog), or null: what Share sends beside the screen's lines. */
-    fun previousLogFile(dir: File): File? = File(dir, PREV_FILE).takeIf { f: File -> f.exists() }
-
     private fun drain(f: File) {
         while (true) {
             val first: String = try { logQueue.take() } catch (e: InterruptedException) { return }

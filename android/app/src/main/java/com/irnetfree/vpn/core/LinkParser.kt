@@ -1102,6 +1102,58 @@ object LinkParser {
     /** Parse a finalMask JSON string, untouched. Returns null when it is unusable (JsonSafe: not an object, too deep, or a NaN). */
     fun parseFinalMask(raw: String): JSONObject? = JsonSafe.objectOf(raw)
 
+    /* ------------------ what a link carries that is not read ------------------ */
+
+    // The query keys each kind of link is read for — the desktop's parser.js LINK_KEYS,
+    // pinned on both sides by tests/fixtures/links/link-keys.json (plan 06 I6). Anything
+    // else in a link is dropped without a word, so an import names it in the log: `pcn`,
+    // one panel's name for vcn, sat in links for months while nothing read it.
+    private val TLS_LINK_KEYS = listOf("sni", "serverName", "fp", "fingerprint", "alpn", "allowInsecure", "insecure", "allow_insecure",
+        "ech", "echConfigList", "echOutbound", "pcs", "pinnedPeerCertSha256", "pinSHA256", "vcn", "verifyPeerCertByName", "pcn")
+    private val STREAM_LINK_KEYS = TLS_LINK_KEYS + listOf("type", "network", "security", "path", "host", "serviceName", "mode", "authority",
+        "headerType", "seed", "mtu", "extra", "cs", "cipherSuites", "pbk", "sid", "spx", "pqv", "mldsa65Verify", "fm", "finalMask",
+        "fragment", "noise", "engine")
+
+    /** By scheme (hy2 is hysteria2): the query keys this app reads. A kind not listed is not checked. */
+    val LINK_KEYS: Map<String, Set<String>> = mapOf(
+        "vless" to (STREAM_LINK_KEYS + listOf("encryption", "flow")).toSet(),
+        "trojan" to STREAM_LINK_KEYS.toSet(),
+        "hysteria2" to (TLS_LINK_KEYS + listOf("auth", "peer", "obfs", "obfs-password", "obfsPassword", "mport", "ports",
+            "hopInterval", "hop_interval", "up", "down", "upmbps", "downmbps", "engine")).toSet(),
+        "tuic" to (TLS_LINK_KEYS + listOf("congestion_control", "udp_relay_mode", "reduce_rtt", "zero_rtt_handshake", "heartbeat",
+            "disable_sni", "engine")).toSet(),
+        "anytls" to (TLS_LINK_KEYS + listOf("engine")).toSet()
+    )
+
+    /** Written by other clients, needed by none: VLESS's UDP is xudp anyway; a remark is the name after `#`. */
+    val HARMLESS_LINK_KEYS: Set<String> = setOf("packetEncoding", "remarks", "remark")
+
+    /** [link]'s query keys this app does not read, in the order written — empty for a kind not listed, or no query. */
+    fun unreadLinkKeys(link: String): List<String> {
+        val l = link.trim()
+        val m = SCHEME.find(l) ?: return emptyList()
+        val scheme = m.groupValues[1].lowercase().let { s: String -> if (s == "hy2") "hysteria2" else s }
+        val known = LINK_KEYS[scheme] ?: return emptyList()
+        val body = l.substring(m.value.length)
+        val hash = body.indexOf('#')
+        val main = if (hash == -1) body else body.substring(0, hash)
+        val qi = main.indexOf('?')
+        if (qi == -1) return emptyList()
+        return parseQuery(main.substring(qi + 1)).keys.filter { k: String -> k.isNotEmpty() && k !in known && k !in HARMLESS_LINK_KEYS }
+    }
+
+    /** For [servers] just read: each key their links ([ServerConfig.raw]) carry that is not read, with in how many. */
+    fun unreadOf(servers: List<ServerConfig>): Map<String, Int> {
+        val out = LinkedHashMap<String, Int>()
+        for (s in servers) for (k in unreadLinkKeys(s.raw)) out[k] = (out[k] ?: 0) + 1
+        return out
+    }
+
+    /** [unread] as one line for the log: "pcn ×12, foo ×1" (the most first); "" for none. */
+    fun unreadText(unread: Map<String, Int>): String =
+        unread.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { e -> e.value }.thenBy { e -> e.key })
+            .joinToString(", ") { e: Map.Entry<String, Int> -> "${e.key} ×${e.value}" }
+
     /* ------------------------- helpers ------------------------- */
 
     private fun splitHash(body: String): Pair<String, String> {
@@ -1116,7 +1168,7 @@ object LinkParser {
     }
 
     private fun parseQuery(qs: String): Map<String, String> {
-        val out = HashMap<String, String>()
+        val out = LinkedHashMap<String, String>()   // in the order written (unreadLinkKeys says them so)
         for (pair in qs.split("&")) {
             if (pair.isEmpty()) continue
             val i = pair.indexOf('=')
@@ -1206,7 +1258,7 @@ object LinkParser {
      * An ASCII hex digit's value, else -1. Not Character.digit, which also takes
      * every other script's digits — "%۵۰" (Persian five, zero) decoded to "P".
      */
-    private fun hexDigit(c: Char): Int = when (c) {
+    internal fun hexDigit(c: Char): Int = when (c) {
         in '0'..'9' -> c - '0'
         in 'a'..'f' -> c - 'a' + 10
         in 'A'..'F' -> c - 'A' + 10

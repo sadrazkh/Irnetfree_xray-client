@@ -32,7 +32,7 @@ class AppSettingsTest {
     @Test fun setValuesAreKept() {
         val s = AppSettings(routingMode = "bypass-ir", blockAds = false, logLevel = "debug", defaultEngine = EngineChoice.SINGBOX,
             advancedRouting = true, routeDefault = "direct", perAppMode = "allow", perApps = listOf("org.example.app"),
-            ipv6 = true, autoConnect = true, autoUpdateSubs = false, autoUpdateInterval = 120, lang = "en",
+            ipv6 = true, autoConnect = true, autoUpdateSubs = false, autoUpdateInterval = 120, lang = "en", groupProbeSeconds = 10,
             socksPort = 31000, httpPort = 31001, dnsRemote = listOf("https://dns.example/dns-query"),
             customRules = listOf(RouteRule("domain", "example.com", "direct")))
         assertEquals(s, AppSettings.fromJson(s.toJson()))

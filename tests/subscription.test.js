@@ -745,9 +745,14 @@ test('a refresh with zero usable servers keeps the old list and reports an error
     const subs = [{ id: 'sub1', url: 'https://a', serverCount: 2, lastUpdated: 1234 }];
     const { store, mgr, updates } = harness({ servers: mine, subs, bodies: [body] });
     const before = JSON.stringify(store.servers);
+    const t0 = Date.now();
     await assert.rejects(mgr.refresh('sub1'), /no usable servers/, JSON.stringify(body));
     assert.equal(JSON.stringify(store.servers), before, 'servers untouched');
-    assert.deepEqual(store.subs, subs, 'the subscription record untouched');
+    // the record keeps what it said, and (plan 06 I9, as Android's SubRefresh.failed) remembers the attempt
+    const { lastTried, lastError, ...rest } = store.subs[0];
+    assert.deepEqual([rest], subs, 'the subscription record otherwise untouched');
+    assert.ok(lastTried >= t0, 'the failed attempt is remembered: auto-update waits out the interval');
+    assert.match(lastError, /no usable servers/);
     assert.equal(updates.length, 0);
   }
 });
@@ -900,12 +905,13 @@ const { fetchSubscription } = require('../src/main/subscription');
 
 test('a JSON subscription body through the fetch path: five servers, the info rows neither servers nor errors', async () => {
   const s = await serve((req, res) => {
+    // the agent such panels answer with JSON: a subscription set to it (plan 06 I1)
     assert.equal(req.headers['user-agent'], 'XrayClient/1.0 (subscription)');
     res.writeHead(200, { 'Content-Type': 'application/json', 'Subscription-Userinfo': 'upload=1; download=2; total=10737418240; expire=1800000000' });
     res.end(JSON_SUB);
   });
   try {
-    const r = await fetchSubscription(s.url + '/sub/x', 'sub1');
+    const r = await fetchSubscription(s.url + '/sub/x', 'sub1', { userAgent: 'xrayclient' });
     assert.deepEqual(r.errors, []);
     assert.equal(r.servers.length, 5);
     assert.deepEqual(r.servers.map((x) => [x.source, x.subId, x.protocol]), Array(5).fill(['json', 'sub1', 'vless']));

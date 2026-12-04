@@ -129,8 +129,12 @@ object ConfigBuilder {
         val sniffing = sniffingFor(s, plan, customIps)
         val inbounds = standardInbounds(s, listen, sniffing, inboundAuth)
         val lanTags = addLanInbounds(inbounds, share, sniffing, setOf(s.socksPort, s.httpPort))
+        // The exit carries the resolver — unless it is `direct` (routingMode
+        // direct): a corporate resolver asked off its tunnel simply fails, so it
+        // is not offered at all (configBuilder.js, plan 06 O11).
+        val resolverTargets = if (catchAllTag == "direct") emptyList() else targets
         return assemble(s, inbounds, outbounds, rules,
-            geoAssets, catchAllTag, dnsSettings, targetResolversFor(targets), wgEndpointIps, lanTags,
+            geoAssets, catchAllTag, dnsSettings, targetResolversFor(resolverTargets), wgEndpointIps, lanTags,
             groupSkip = groupSkip, metricsPort = metricsPort, relayPort = relayPort, relayPass = inboundAuth?.pass, cutHello = cutHello)
     }
 
@@ -937,7 +941,7 @@ object ConfigBuilder {
         // (configBuilder.js expandGroups). A group's rule comes FIRST of all:
         // what loops back must meet its balancer before any other rule. A
         // member the app has set aside for not answering stays out (GroupEvict).
-        val grp = expandGroups(outboundsIn, groupSkip)
+        val grp = expandGroups(outboundsIn, groupSkip, s.groupProbeSeconds)
         val allRules = JSONArray()
         grp.rules.forEach { r: JSONObject -> allRules.put(r) }
         lanGuardRules(lanTags).forEach { allRules.put(it) }
@@ -1087,9 +1091,18 @@ object ConfigBuilder {
 
     /* ----------------------------- groups ----------------------------- */
 
-    /** How a group's health check asks: the page every ping here asks, every 30 s, all members at once. */
+    /** How a group's health check asks: the page every ping here asks, all members at once. */
     private const val GROUP_PROBE_URL = "http://cp.cloudflare.com/"
-    private const val GROUP_PROBE_INTERVAL = "30s"
+
+    /**
+     * How often it asks, in seconds: the choices Settings offers (plan 06 O8,
+     * the owner's OQ-28, D-045 — the desktop's configBuilder.js offers the
+     * same three). 30 s by default here, 10 s on the desktop; the config with
+     * the default is byte for byte what it was. Anything else stored is the default.
+     */
+    val GROUP_PROBE_CHOICES: List<Int> = listOf(10, 30, 60)
+    const val GROUP_PROBE_DEFAULT = 30
+    fun groupProbeSeconds(v: Int): Int = if (v in GROUP_PROBE_CHOICES) v else GROUP_PROBE_DEFAULT
 
     /**
      * What [expandGroups] made of an outbound list. [observatory]: null when
@@ -1123,9 +1136,11 @@ object ConfigBuilder {
      *  - one observatory over every group's members.
      * [skip]: the member keys (GroupEvict.memberKey) the app has set aside —
      * left out, unless that would leave the group empty.
+     * [probeSeconds]: the health check's interval (AppSettings.groupProbeSeconds,
+     * through [groupProbeSeconds]).
      * Without a group: the very same list, no rule, no balancer, no observatory.
      */
-    internal fun expandGroups(outbounds: JSONArray, skip: Set<String> = emptySet()): GroupParts {
+    internal fun expandGroups(outbounds: JSONArray, skip: Set<String> = emptySet(), probeSeconds: Int = GROUP_PROBE_DEFAULT): GroupParts {
         val out = JSONArray()
         val rules = ArrayList<JSONObject>()
         val balancers = JSONArray()
@@ -1191,7 +1206,7 @@ object ConfigBuilder {
         }
         val observatory = if (subjects.length() == 0) null else JSONObject()
             .put("subjectSelector", subjects).put("probeUrl", GROUP_PROBE_URL)
-            .put("probeInterval", GROUP_PROBE_INTERVAL).put("enableConcurrency", true)
+            .put("probeInterval", "${groupProbeSeconds(probeSeconds)}s").put("enableConcurrency", true)
         return GroupParts(out, rules, balancers, observatory, map)
     }
 

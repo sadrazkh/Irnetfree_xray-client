@@ -320,7 +320,7 @@ private fun App(store: Store) {
         if (plan.isFailure) {
             val why = plan.exceptionOrNull()?.message ?: "nothing to connect to"
             VpnState.addLog("Connect on open: $why")
-            AppWork.snack(tf("auto.skipped", "why" to why))
+            AppWork.snack(tf("auto.skipped", "why" to PlanWords.shown(why, Words.SHOWN)))   // the log keeps the English (plan 05 A12)
             return@LaunchedEffect
         }
         if (VpnService.prepare(ctx) != null) {
@@ -506,7 +506,7 @@ private fun HomeScreen(store: Store) {
                 val real = realDelayThrough(app, srv, Fastest.UDP_TIMEOUT_MS)
                 AppWork.putReal(srv.id, real)
                 pinging = false
-                if (real < 0) AppWork.snack("${srv.name}: no answer through it")
+                if (real < 0) AppWork.snack(tf("home.noAnswerThrough", "name" to srv.name))   // plan 05 A12
                 return@launch
             }
             val ms = withContext(Dispatchers.IO) { Diagnostics.tcpPing(srv.address, srv.port) }
@@ -609,7 +609,8 @@ private fun HomeScreen(store: Store) {
                         // changes what the NEXT connect uses
                         state == ConnState.CONNECTED -> connectedLabel.ifBlank { selectionWord(store) }
                         state == ConnState.CONNECTING -> t("home.starting")
-                        state == ConnState.ERROR -> err.ifBlank { t("home.seeLogs") }
+                        // a refusal in the app's language (PlanWords, plan 05 A12); anything else as the service said it
+                        state == ConnState.ERROR -> PlanWords.shown(err, Words.SHOWN).ifBlank { t("home.seeLogs") }
                         else -> t("home.tapToConnect")
                     },
                     color = if (state == ConnState.ERROR && !busy) BAD else MUTED,
@@ -751,7 +752,8 @@ private fun HomeScreen(store: Store) {
             val geo = remember { GeoAssets.available(ctx) }
             // The core a plan would actually run on, asked the same way the service
             // asks it — not just the default setting.
-            val core = remember(settings.defaultEngine, store.selection) {
+            // rev: an edit of the selected chain, group or profile changes its plan, and with it the core (plan 05 A6)
+            val core = remember(rev, settings.defaultEngine, store.selection) {
                 EngineChoice.chooseEngine(runCatching { store.buildPlan() }.getOrNull(), settings.defaultEngine)
             }
             FlowChips(listOf(
@@ -923,6 +925,7 @@ private fun HomeScreen(store: Store) {
  * the picker; tapping the ping measures it again (a TCP handshake, nothing more).
  */
 @Composable private fun ExitChip(store: Store, result: TestState?, pinging: Boolean, modifier: Modifier, onPick: () -> Unit, onPing: () -> Unit) {
+    observeStore()   // reads the store's lists: redrawn when they change, not only when its caller is (plan 05 A6)
     val srv = store.serverById(store.selection)
     val (flag, label) = if (srv != null) ServerLabel.split(srv.name) else null to selectionWord(store)
     // a routing profile whose traffic rides on a base says which (spec §3: the small path's "via <base>")
@@ -1133,6 +1136,12 @@ private fun doConnect(ctx: Context, store: Store, viaNext: Boolean = false) {
 }
 
 /**
+ * AppWork.reconnect for the screens in other files of this package (LanShare):
+ * one path for a Reconnect, so none skips doConnect's bookkeeping (plan 05 A11).
+ */
+internal fun uiReconnect(ctx: Context, store: Store) = AppWork.reconnect(ctx, store)
+
+/**
  * Measure the servers and hand back the winner (null = nothing answered), in
  * two stages because the two measurements cost wildly different amounts.
  *
@@ -1263,6 +1272,28 @@ private object AppWork {
     val storeRev = MutableStateFlow(0)
     /** A screen wrote the store: the screens that observe it are redrawn, and their scroll, search and open row stay. */
     fun touch() { storeRev.value = storeRev.value + 1 }
+
+    /**
+     * The server list written off the main thread (plan 05 A3): a JSON object per
+     * server and one string for them all used to be built on it after every add or
+     * edit. The list is copied here, its JSON made on Dispatchers.Default, and
+     * written unless a save began since (Store.beginServersWrite / writeServersJson).
+     */
+    fun saveServers(store: Store) {
+        val list = store.servers.toList()
+        val mark = store.beginServersWrite()
+        scope.launch {
+            val json = withContext(Dispatchers.Default) { store.serversJson(list) }
+            store.writeServersJson(json, mark)
+        }
+    }
+
+    /** [list] added (Store.addServers — selected when nothing is), written off the main thread, the screens redrawn. */
+    fun addServers(store: Store, list: List<ServerConfig>, select: String? = list.firstOrNull()?.id) {
+        store.addServers(list, select)
+        saveServers(store)
+        touch()
+    }
 
     /** ⚡ fastest: what it is measuring now ("" = not running), and what it chose. */
     val fastestPhase = MutableStateFlow("")
@@ -1452,11 +1483,14 @@ private object AppWork {
     }
 
     private suspend fun refreshNow(ctx: Context, store: Store, subId: String, announce: Boolean) {
-        val url = store.subs.firstOrNull { it.id == subId }?.url ?: return   // deleted while it waited
+        val rec = store.subs.firstOrNull { it.id == subId } ?: return   // deleted while it waited
+        val url = rec.url
+        // the User-Agent its card chose (plan 06 I1): panels answer by it
+        val agent = Subscriptions.userAgentOf(rec.userAgent)
         subsNote.value = t("subs.fetching") to false
         var error = ""
         val fetched = try {
-            coreLock.withLock { withContext(Dispatchers.IO) { SubFetch.fetch(ctx, store, url) { s -> VpnState.addLog(s) } } }
+            coreLock.withLock { withContext(Dispatchers.IO) { SubFetch.fetch(ctx, store, url, agent) { s -> VpnState.addLog(s) } } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1478,6 +1512,8 @@ private object AppWork {
         } else {
             val r = fetched.result
             VpnState.addLog("Subscription ${subForLog(sub)}: ${r.servers.size} servers via ${fetched.via}")
+            val unread = LinkParser.unreadText(LinkParser.unreadOf(r.servers))
+            if (unread.isNotEmpty()) VpnState.addLog("Subscription ${subForLog(sub)}: its links carry parameters this app does not read — $unread; those settings are not applied")
             // Off the main thread, on this copy of the list: the merge re-reads every old
             // link and makes nine passes over them, and the screen stood still for it.
             val seen = store.servers.toList()
@@ -1489,8 +1525,8 @@ private object AppWork {
             // the merge started from the old record, and a refresh must not lose an edit.
             // Merged again from what is there now, here; rare, and it costs what every refresh used to.
             if (!sameRecords(store.servers, seen, sub.id)) applied = SubRefresh.applyFetch(store.servers.toList(), sub, r.servers, r.usage, r.errors, now)
-            // ...and its switch as it is now: flipped while this merged, it stays flipped (C12)
-            store.subs[at] = applied.sub.copy(autoUpdate = store.subs[at].autoUpdate)
+            // ...and its switch and its User-Agent as they are now: changed while this merged, they stay changed (C12, I1)
+            store.subs[at] = applied.sub.copy(autoUpdate = store.subs[at].autoUpdate, userAgent = store.subs[at].userAgent)
             val m = applied.merged
             if (applied.servers == null || m == null) {
                 note = tf("subs.keptServers", "name" to sub.name, "error" to applied.sub.lastError, "n" to sub.serverCount)
@@ -1551,6 +1587,9 @@ private object AppWork {
         scope.launch {
             try {
                 val (parsed, errs) = withContext(Dispatchers.Default) { LinkParser.parseMany(text) }
+                // keys the links carry that nothing reads: named, never their values (main.js sayUnread, plan 06 I6)
+                val unread = LinkParser.unreadText(LinkParser.unreadOf(parsed))
+                if (unread.isNotEmpty()) VpnState.addLog("These links: their links carry parameters this app does not read — $unread; those settings are not applied")
                 onParsed(parsed, errs)
             } catch (e: CancellationException) {
                 throw e
@@ -1844,7 +1883,8 @@ private fun needsNotificationAsk(ctx: Context, store: Store): Boolean =
                 }
             }
             if (modes.isEmpty() && store.servers.isEmpty()) item { Text(t("pick.noServers"), color = MUTED, modifier = Modifier.padding(16.dp)) }
-            items(modes) { (id, lbl) -> PickRow(lbl, null, null, null, selKey == id, null) { pick(id) } }
+            // contentType, not keys (plan 05 A15): a chain's or a server's id is not promised unique here, and a key used twice ends the app
+            items(modes, contentType = { "mode" }) { (id, lbl) -> PickRow(lbl, null, null, null, selKey == id, null) { pick(id) } }
             for (g in groups) {
                 if (g.servers.isEmpty()) continue
                 item {
@@ -1853,10 +1893,12 @@ private fun needsNotificationAsk(ctx: Context, store: Store): Boolean =
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)
                     )
                 }
-                items(g.servers) { s ->
+                items(g.servers, contentType = { "server" }) { s ->
                     val (flag, label) = ServerLabel.split(s.name)
+                    // this row's own result: it redraws when that one changes, not on every test (plan 05 A15)
+                    val result by remember(s.id) { derivedStateOf { AppWork.tests[s.id] } }
                     // a UDP-only server ⚡ measured shows its real round trip (no handshake to time)
-                    PickRow(label, flag, s.protocol, s.address, store.selection == s.id, AppWork.tests[s.id]?.let { t: TestState -> t.tcp ?: t.down }) { pick(s.id) }
+                    PickRow(label, flag, s.protocol, s.address, store.selection == s.id, result?.let { t: TestState -> t.tcp ?: t.down }) { pick(s.id) }
                 }
             }
         }
@@ -1912,9 +1954,10 @@ private fun needsNotificationAsk(ctx: Context, store: Store): Boolean =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ServersScreen(store: Store) {
-    var q by remember { mutableStateOf("") }
+    // saveable (plan 05 A16): the search and the config being edited outlive Android ending the process behind another app
+    var q by rememberSaveable { mutableStateOf("") }
     var sheet by remember { mutableStateOf<String?>(null) }
-    var editId by remember { mutableStateOf<String?>(null) }
+    var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var qrServer by remember { mutableStateOf<ServerConfig?>(null) }
     var confirmDelete by remember { mutableStateOf<ServerConfig?>(null) }
     var addMenu by remember { mutableStateOf(false) }
@@ -1937,7 +1980,8 @@ private fun ServersScreen(store: Store) {
     // goes through the consent dialogs as its key, and its servers are looked
     // up again once Android has answered. Which header asked is kept here only
     // to put the spinner, and ⚡'s progress, on that header.
-    val fastestPhase by AppWork.fastestPhase.collectAsState()
+    // ⚡'s progress is read by the group headers themselves (plan 05 A10): read here, each
+    // tick of it redrew this screen and every visible card
     var fastestKey by remember { mutableStateOf("") }
     var testKey by remember { mutableStateOf("") }
     val haptic = LocalHapticFeedback.current
@@ -1962,9 +2006,23 @@ private fun ServersScreen(store: Store) {
     // follows, and redrew every visible row, on each write of each test. derivedStateOf
     // moves only when the answer does, and the results are read here only while they sort.
     val inFlight by remember { derivedStateOf { tests.values.any { t: TestState -> t.phase.isNotEmpty() } } }
-    val settled = remember { HashMap<String, NextConfig.Test>() }
-    if (sortByPing && !inFlight) { settled.clear(); for (e in tests.entries) settled[e.key] = plainTest(e.value) }
-    val sortKey: Map<String, NextConfig.Test>? = if (sortByPing) HashMap<String, NextConfig.Test>(settled) else null
+    // The results the order is taken from (plan 05 A9): read while nothing is in flight and
+    // held through a run, inside a derivedStateOf — they were read and copied here, at this
+    // level, on every redraw (each search keystroke copied the map) and written during
+    // composition. Now the screen redraws when they change, and only then. [held]: the last
+    // settled read; the sort button refreshes it.
+    val held = remember { arrayOf<Map<String, NextConfig.Test>>(emptyMap()) }
+    fun settle(): Map<String, NextConfig.Test> {
+        val m = HashMap<String, NextConfig.Test>()
+        for (e in tests.entries) m[e.key] = plainTest(e.value)
+        return m
+    }
+    val sortKey: Map<String, NextConfig.Test>? by remember {
+        derivedStateOf {
+            if (!sortByPing) null
+            else { if (!inFlight) held[0] = settle(); held[0] }
+        }
+    }
     // Everything the list is built from: the store's lists move storeRev when they
     // change. (A pin learnt on connect does not; no line of
     // the list shows one, and what dials a server looks it up by id below.)
@@ -1995,7 +2053,7 @@ private fun ServersScreen(store: Store) {
                 sortByPing = !sortByPing
                 // turned on while tests run: sorted by what is known now, not by nothing until the run ends
                 // (a click is not a composition: this read subscribes to nothing)
-                if (sortByPing) { settled.clear(); for (e in tests.entries) settled[e.key] = plainTest(e.value) }
+                if (sortByPing) held[0] = settle()
                 store.sortByPing = sortByPing
                 AppWork.snack(if (sortByPing) t("srv.sortedOn") else t("srv.sortedOff"))
             }) { Icon(Icons.Filled.Sort, t("srv.sortByPing"), tint = if (sortByPing) PRIMARY else MUTED) }
@@ -2085,7 +2143,7 @@ private fun ServersScreen(store: Store) {
                                     groupFastest("group:" + g.key)
                                 },
                                 testBusy = testingAll, testingHere = testingAll && testKey == g.key,
-                                fastestBusy = fastestPhase.isNotEmpty(), fastestPhase = if (fastestKey == g.key) fastestPhase else ""
+                                fastestHere = fastestKey == g.key
                             )
                         }
                         is ServerGroups.ListEntry.Item -> {
@@ -2148,7 +2206,7 @@ private fun ServersScreen(store: Store) {
     val editing = editId?.let { store.serverById(it) }
     val saveEdit: (ServerConfig) -> Unit = { updated: ServerConfig ->
         val idx = store.servers.indexOfFirst { it.id == updated.id }
-        if (idx >= 0) { store.servers[idx] = updated; store.saveServers() }
+        if (idx >= 0) { store.servers[idx] = updated; AppWork.saveServers(store) }
         editId = null
         AppWork.touch()
     }
@@ -2190,8 +2248,10 @@ private suspend fun refreshAllSubs(ctx: Context, store: Store) {
  * does — and ⚡ — connect to its fastest, as Home's ⚡ does for every server.
  * Both act on the whole group, whatever a search shows of it. 📶 waits while a
  * test is running ([testBusy]; "stop testing" up top stops it), ⚡ while a ⚡ is
- * ([fastestBusy]); the group whose own run it is shows a spinner instead, and
- * [fastestPhase] — what ⚡ is measuring in it — where its summary was.
+ * (AppWork.fastestPhase); the group whose own run it is ([fastestHere]) shows a
+ * spinner instead, and what ⚡ is measuring in it where its summary was. The
+ * progress is read here, not by the screen (plan 05 A10): a tick redraws the
+ * headers, not every card.
  */
 @Composable private fun GroupHeader(
     g: ServerGroups.Group,
@@ -2204,9 +2264,11 @@ private suspend fun refreshAllSubs(ctx: Context, store: Store) {
     onFastest: (() -> Unit)?,
     testBusy: Boolean,
     testingHere: Boolean,
-    fastestBusy: Boolean,
-    fastestPhase: String
+    fastestHere: Boolean
 ) {
+    val phaseNow by AppWork.fastestPhase.collectAsState()
+    val fastestBusy = phaseNow.isNotEmpty()
+    val fastestPhase = if (fastestHere) phaseNow else ""
     val summary = g.sub?.let { ServerGroups.summary(it, now) }
     val line = when {
         fastestPhase.isNotEmpty() -> "⚡ $fastestPhase"
@@ -2316,8 +2378,9 @@ private fun AddConfigSheets(store: Store, sheet: String?, setSheet: (String?) ->
     // An HTTP proxy link (`http://user@host:port#name`) is a config, not a
     // subscription URL — renderer/app.js isSubUrl.
     fun addParsed(parsed: List<ServerConfig>, errs: List<String>, quiet: Boolean) {
-        store.servers.addAll(parsed); store.saveServers()
-        if (parsed.isNotEmpty() && store.selection.isEmpty()) store.saveSelection(store.servers.first().id)
+        // nothing selected: the list's first server, as before (an empty list's first is the first added)
+        store.addServers(parsed, if (parsed.isEmpty()) null else (store.servers.firstOrNull() ?: parsed.first()).id)
+        AppWork.saveServers(store)
         if (quiet) return
         // nothing came of it: say why (a Clash YAML, an unsupported sing-box type…), not "0 added"
         if (parsed.isEmpty() && errs.isNotEmpty()) AppWork.snack(t("imp.nothingAdded") + " — " + errs.first())
@@ -2937,7 +3000,7 @@ private fun protoTags(s: ServerConfig): String {
                                 }))
                         }
                         if (r.ok) {
-                            store.servers.addAll(r.added); store.saveServers()
+                            store.addServers(r.added, select = null); AppWork.saveServers(store)
                             if (r.addedChains.isNotEmpty()) { store.chains.addAll(r.addedChains); store.saveChains() }
                             // nothing chosen yet: the first chain made (WARP through my config), else the first server
                             val pick: String? = r.addedChains.firstOrNull()?.let { c: ChainConfig -> "chain:" + c.id } ?: r.added.firstOrNull()?.id
@@ -3055,7 +3118,7 @@ private fun warpReadBack(keysText: String, count: Int): Pair<Boolean, String> {
             Text(t("wg.dnsHint"), color = MUTED, fontSize = 11.sp)
             Spacer(Modifier.height(10.dp))
             Button(onClick = {
-                if (ep.isNotBlank() && priv.isNotBlank() && pub.isNotBlank()) { val s = LinkParser.makeWireguardServer(name, ep, priv, pub, addr, allowed, psk, mtu, reserved, dnsLine); store.servers.add(s); store.saveServers(); if (store.selection.isEmpty()) store.saveSelection(s.id); done() }
+                if (ep.isNotBlank() && priv.isNotBlank() && pub.isNotBlank()) { val s = LinkParser.makeWireguardServer(name, ep, priv, pub, addr, allowed, psk, mtu, reserved, dnsLine); AppWork.addServers(store, listOf(s)); done() }
                 else Toast.makeText(ctx, t("wg.missing"), Toast.LENGTH_SHORT).show()
             }, modifier = Modifier.fillMaxWidth()) { Text(t("btn.add")) }
         }
@@ -3078,7 +3141,7 @@ private fun warpReadBack(keysText: String, count: Int): Pair<Boolean, String> {
                 when {
                     host.isBlank() || port.isBlank() -> Toast.makeText(ctx, t("proxy.missing"), Toast.LENGTH_SHORT).show()
                     p == null || p !in 1..65535 -> Toast.makeText(ctx, t("proxy.badPort"), Toast.LENGTH_SHORT).show()
-                    else -> { val s = LinkParser.makeProxyServer(type, name, host.trim(), p, user, pass); store.servers.add(s); store.saveServers(); if (store.selection.isEmpty()) store.saveSelection(s.id); done() }
+                    else -> { val s = LinkParser.makeProxyServer(type, name, host.trim(), p, user, pass); AppWork.addServers(store, listOf(s)); done() }
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text(t("btn.add")) }
         }
@@ -3687,8 +3750,7 @@ private fun proOption(fld: SfField, o: String): String {
                 } else {
                     try {
                         val s = ServerEditor.create(protocol, ServerEditor.fromDraft(protocol, draft, ServerEditor.Fields()))
-                        store.servers.add(s); store.saveServers()
-                        if (store.selection.isEmpty()) store.saveSelection(s.id)
+                        AppWork.addServers(store, listOf(s))
                         Toast.makeText(ctx, t("t.serverCreated").replace("{name}", s.name), Toast.LENGTH_SHORT).show()
                         done()
                     } catch (e: Exception) {
@@ -3718,8 +3780,9 @@ private fun proOption(fld: SfField, o: String): String {
 @Composable
 private fun SubsScreen(store: Store) {
     val ctx = LocalContext.current
-    observeStore()
-    var url by remember { mutableStateOf("") }; var name by remember { mutableStateOf("") }
+    val rev = observeStore()
+    // saveable (plan 05 A16): a URL half typed outlives Android ending the process behind another app
+    var url by rememberSaveable { mutableStateOf("") }; var name by rememberSaveable { mutableStateOf("") }
     // Fetches run in AppWork, one at a time, and apply even if you leave the
     // tab; this screen only shows them. It used to run them itself and end
     // each one in a whole-tree rebuild, which cancelled the rest of "refresh all"
@@ -3734,7 +3797,8 @@ private fun SubsScreen(store: Store) {
     // needs no background work and no extra permission: a list you are looking at
     // is the list worth being current. A failed attempt counts too (SubRefresh.due),
     // so a subscription that fails is not fetched again on every visit.
-    var settings by remember { mutableStateOf(store.settings) }
+    // read again whenever the store moves (plan 05 A7): never a copy older than what another screen saved
+    var settings by remember(rev) { mutableStateOf(store.settings) }
     LaunchedEffect(Unit) {
         if (!settings.autoUpdateSubs) return@LaunchedEffect
         val maxAge = settings.autoUpdateInterval.coerceAtLeast(5) * 60_000L
@@ -3754,7 +3818,7 @@ private fun SubsScreen(store: Store) {
                         Text(t("subs.auto"), color = TXT, fontSize = 13.sp)
                         Text(tf("subs.autoLine", "n" to settings.autoUpdateInterval), color = MUTED, fontSize = 11.sp, fontFamily = MONO)
                     }
-                    Switch(settings.autoUpdateSubs, { v -> settings = settings.copy(autoUpdateSubs = v); store.saveSettings(settings) },
+                    Switch(settings.autoUpdateSubs, { v -> settings = store.updateSettings { cur: AppSettings -> cur.copy(autoUpdateSubs = v) }; AppWork.touch() },
                         colors = SwitchDefaults.colors(checkedThumbColor = ON_PRIMARY, checkedTrackColor = PRIMARY, uncheckedThumbColor = MUTED, uncheckedTrackColor = CARD2, uncheckedBorderColor = STROKE))
                 }
             }
@@ -3793,6 +3857,10 @@ private fun SubsScreen(store: Store) {
                             if (sub.expire > 0) {
                                 val daysLeft = (sub.expire * 1000L - System.currentTimeMillis()) / 86_400_000L
                                 Text(if (daysLeft >= 0) tf("subs.daysLeft", "n" to daysLeft) else t("subs.expired"), color = if (daysLeft < 0) BAD else if (daysLeft <= 3) AMBER else MUTED, fontSize = 11.sp)
+                            }
+                            // which User-Agent it is fetched with (plan 06 I1, the owner's OQ-27): from the next refresh
+                            SubAgentPick(sub) { id: String ->
+                                if (SubRefresh.setUserAgent(store.subs, sub.id, id)) { store.saveSubs(); AppWork.touch(); AppWork.snack(t("subs.agentSaved")) }
                             }
                         }
                         // This subscription's own auto update (subscription.js setAutoUpdate; plan 04 C12):
@@ -3837,6 +3905,27 @@ private fun SubsScreen(store: Store) {
     }
 }
 
+/**
+ * A subscription's User-Agent (Subscriptions.USER_AGENTS; plan 06 I1): one line
+ * on its card that opens a menu of the two. An id this version does not know
+ * shows as the default it is fetched with.
+ */
+@Composable private fun SubAgentPick(sub: Subscription, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val current = if (Subscriptions.USER_AGENTS.containsKey(sub.userAgent)) sub.userAgent else Subscriptions.DEFAULT_USER_AGENT
+    Box {
+        Text(tf("subs.agent", "agent" to subAgentWord(current)), color = MUTED, fontSize = 11.sp, fontFamily = MONO,
+            modifier = Modifier.clickable { open = true }.padding(vertical = 4.dp))
+        DropdownMenu(open, { open = false }) {
+            Subscriptions.USER_AGENTS.keys.forEach { id: String ->
+                DropdownMenuItem(text = { Text(subAgentWord(id)) }, onClick = { open = false; if (id != current) onPick(id) })
+            }
+        }
+    }
+}
+
+private fun subAgentWord(id: String): String = if (id == "xrayclient") t("subs.agentXray") else t("subs.agentV2rayng")
+
 /* ================================ POOL ================================ */
 /** Change one pool entry where it is NOW: a row's index goes stale once the list has shrunk. Gone already: nothing. */
 private fun editPool(store: Store, id: String, change: (PoolEntry) -> PoolEntry) {
@@ -3868,7 +3957,7 @@ private fun PoolScreen(store: Store, back: () -> Unit) {
                                 AppWork.touch()
                             }) { Icon(Icons.Filled.DeleteOutline, null, tint = BAD) }
                         }
-                        DropPick(t("pool.exit"), targetOptions(store, e.target), e.target) { v: String -> editPool(store, e.id) { p: PoolEntry -> p.copy(target = v) }; AppWork.touch() }
+                        LazyDropPick(t("pool.exit"), { targetOptions(store, e.target) }, e.target, shownTarget(store, e.target)) { v: String -> editPool(store, e.id) { p: PoolEntry -> p.copy(target = v) }; AppWork.touch() }
                         // SOCKS is what makes an entry (Store.poolEnabledValid); an empty HTTP port is "no HTTP listener" (ConfigBuilder.buildPool)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PortField(t("set.socks"), e.socksPort, Modifier.weight(1f)) { v: Int -> editPool(store, e.id) { p: PoolEntry -> p.copy(socksPort = v) }; AppWork.touch() }
@@ -3955,6 +4044,7 @@ private fun setChainMembers(store: Store, c: ChainConfig, members: List<String>)
 
 /** The chains extension's half of the chains & groups screen: every chain, its hops, share, select, delete. */
 @Composable private fun ChainsSection(store: Store, onShare: (ChainConfig) -> Unit) {
+    observeStore()   // plan 05 A6
     Text(t("chain.section"), color = MUTED2, fontSize = 9.sp, fontFamily = MONO, letterSpacing = 0.1.em)
     if (store.chains.isEmpty()) EmptyHint(t("chain.empty"))
     store.chains.toList().forEach { c: ChainConfig ->
@@ -3981,7 +4071,8 @@ private fun setChainMembers(store: Store, c: ChainConfig, members: List<String>)
                         IconButton(onClick = { setChainMembers(store, c, c.members.filterIndexed { x: Int, _: String -> x != mi }); AppWork.touch() }) { Icon(Icons.Filled.Close, t("chain.removeHop"), tint = BAD) }
                     }
                 }
-                DropPick(t("chain.addHop"), chainHopOptions(store, c), "") { id: String -> if (id.isNotEmpty()) { setChainMembers(store, c, c.members + id); AppWork.touch() } }
+                // no entry has the id "": the button always shows its label
+                LazyDropPick(t("chain.addHop"), { chainHopOptions(store, c) }, "", null) { id: String -> if (id.isNotEmpty()) { setChainMembers(store, c, c.members + id); AppWork.touch() } }
             }
         }
     }
@@ -4009,11 +4100,12 @@ private fun chainHopOptions(store: Store, c: ChainConfig): List<Pair<String, Str
  * Groups are an extension (Modules.kt): without it none — but [keep], the one
  * the picker holds now, stays (Modules.pickerShows).
  */
-private fun groupOptions(store: Store, keep: String = ""): List<Pair<String, String>> {
-    val mods = store.modules
-    return store.groups.filter { g: GroupConfig -> store.groupSize(g.id) > 0 && Modules.pickerShows(mods, Modules.GROUPS, g.id, keep) }
-        .map { g: GroupConfig -> g.id to "⧉ ${g.name}" }
-}
+private fun groupOptions(store: Store, keep: String = ""): List<Pair<String, String>> =
+    Pickers.groupTargets(pickerGroups(store), store.modules, keep)
+
+/** The store's chains and groups as the pickers take them (Pickers.kt, plan 05 A2). */
+private fun pickerChains(store: Store): List<Pickers.Chain> = store.chains.map { c: ChainConfig -> Pickers.Chain(c.id, c.name, store.chainReady(c)) }
+private fun pickerGroups(store: Store): List<Pickers.Group> = store.groups.map { g: GroupConfig -> Pickers.Group(g.id, g.name, store.groupSize(g.id)) }
 
 /** "1 config" / "3 configs". */
 private fun configsWord(n: Int): String = if (n == 1) t("cfg.one") else tf("cfg.many", "n" to n)
@@ -4036,6 +4128,7 @@ private fun strategyHelpWord(strategy: String): String {
  * for Connect, test it, edit it, delete it.
  */
 @Composable private fun GroupCard(store: Store, g: GroupConfig, onEdit: () -> Unit) {
+    observeStore()   // plan 05 A6
     val ctx = LocalContext.current
     val rec = store.groupRecord(g.id)
     val size = Groups.sizeOf(rec)
@@ -4200,7 +4293,8 @@ private fun strategyHelpWord(strategy: String): String {
 private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit) {
     val ctx = LocalContext.current
     val rev = observeStore()
-    var s by remember { mutableStateOf(store.settings) }
+    // read again whenever the store moves (plan 05 A7): never a copy older than what another screen saved
+    var s by remember(rev) { mutableStateOf(store.settings) }
     // Without geoip.dat/geosite.dat the core drops every geo rule, so the two
     // bypass modes and Block ads would do exactly nothing. Show that instead.
     val geo = remember { GeoAssets.available(ctx) }
@@ -4219,9 +4313,8 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
     var shared by remember { mutableStateOf<SharedText?>(null) }
     var confirmDelete by remember { mutableStateOf<RoutingProfile?>(null) }
     var ruleDialog by remember { mutableIntStateOf(-1) }
-    var editServerId by remember { mutableStateOf<String?>(null) }
+    var editServerId by rememberSaveable { mutableStateOf<String?>(null) }   // plan 05 A16
     var sheet by remember { mutableStateOf<String?>(null) }
-    val state by VpnState.state.collectAsState()
 
     /** [f] applied to the profile as the store holds it NOW (a field's late commit must not bring an older copy back). */
     fun update(id: String, f: (RoutingProfile) -> RoutingProfile) {
@@ -4329,7 +4422,8 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
             Text(t("rt.base"), color = TXT, fontWeight = FontWeight.Bold)
             Text(t("rt.baseHint"), color = MUTED, fontSize = 11.sp)
             val base = prof.base
-            DropPick(if (base == null) t("rt.noBase") else "⚠ ${targetWord(store, base)}", listOf("" to t("rt.noBase")) + targetOptions(store, base ?: ""), base ?: "") { b: String ->
+            LazyDropPick(if (base == null) t("rt.noBase") else "⚠ ${targetWord(store, base)}", { listOf("" to t("rt.noBase")) + targetOptions(store, base ?: "") }, base ?: "",
+                if (base == null) t("rt.noBase") else shownTarget(store, base)) { b: String ->
                 update(prof.id) { cur: RoutingProfile -> cur.copy(base = b.ifEmpty { null }) }
             }
             if (base != null && !store.targetExists(base)) Text(t("rt.baseGone"), color = BAD, fontSize = 11.sp)
@@ -4353,14 +4447,14 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
 
             Spacer(Modifier.height(8.dp)); Text(t("rt.restVia"), color = MUTED)
             val defAtBase = prof.def == RoutingProfiles.TARGET_BASE
-            DropPick(if (defAtBase) targetWord(store, prof.def, prof) else t("rt.default"), targetOptionsFor(store, prof, prof.def), prof.def) { t: String -> update(prof.id) { cur: RoutingProfile -> cur.copy(def = t) } }
+            LazyDropPick(if (defAtBase) targetWord(store, prof.def, prof) else t("rt.default"), { targetOptionsFor(store, prof, prof.def) }, prof.def, shownTargetFor(store, prof, prof.def)) { t: String -> update(prof.id) { cur: RoutingProfile -> cur.copy(def = t) } }
             when {
                 defAtBase && prof.base == null -> Text(t("rt.noBaseDefault"), color = BAD, fontSize = 11.sp)
                 !store.targetExists(prof.def, prof) -> Text(t("rt.defaultGone"), color = BAD, fontSize = 11.sp)
             }
             // "exit at the base" IS the base: nothing to ride on
             if (RoutingProfiles.takesVia(prof.def)) {
-                DropPick(t("rt.base"), viaOptions(store, prof, prof.def, prof.defVia), prof.defVia) { v: String -> update(prof.id) { cur: RoutingProfile -> cur.copy(defVia = v) } }
+                LazyDropPick(t("rt.base"), { viaOptions(store, prof, prof.def, prof.defVia) }, prof.defVia, shownVia(store, prof, prof.def, prof.defVia)) { v: String -> update(prof.id) { cur: RoutingProfile -> cur.copy(defVia = v) } }
                 val dv = RoutingProfiles.effectiveDefVia(prof)
                 if (dv != null && !store.targetExists(dv)) Text(t("rt.itsBaseGone"), color = BAD, fontSize = 11.sp)
             }
@@ -4416,7 +4510,7 @@ private fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Unit
     if (editing != null) {
         val saveEdit: (ServerConfig) -> Unit = { updated: ServerConfig ->
             val idx = store.servers.indexOfFirst { x: ServerConfig -> x.id == updated.id }
-            if (idx >= 0) { store.servers[idx] = updated; store.saveServers() }
+            if (idx >= 0) { store.servers[idx] = updated; AppWork.saveServers(store) }
             editServerId = null
             AppWork.touch()
         }
@@ -4434,6 +4528,7 @@ private object RoutingUi { @Volatile var focus = "" }
     store: Store, p: RoutingProfile, editing: Boolean, inUse: Boolean,
     onEdit: () -> Unit, onUse: () -> Unit, onShare: () -> Unit, onDuplicate: () -> Unit, onDelete: (() -> Unit)?
 ) {
+    observeStore()   // plan 05 A6
     var menu by remember { mutableStateOf(false) }
     val dv = RoutingProfiles.effectiveDefVia(p)
     Row(
@@ -4480,6 +4575,7 @@ private object RoutingUi { @Volatile var focus = "" }
 
 /** One rule's editor row: type, value, target, and — for a target that can take one — the base it rides on. */
 @Composable private fun RuleEditor(store: Store, p: RoutingProfile, r: RouteRule, onChange: (RouteRule) -> Unit, onDelete: () -> Unit) {
+    observeStore()   // plan 05 A6
     Row(verticalAlignment = Alignment.CenterVertically) {
         DropPick(t("rt.type"), listOf("domain" to t("rt.typeDomain"), "ip" to "IP", "port" to t("rt.typePort")), r.type) { nt: String -> onChange(r.copy(type = nt)) }
         Spacer(Modifier.weight(1f))
@@ -4492,7 +4588,7 @@ private object RoutingUi { @Volatile var focus = "" }
     val unreadable = RuleValues.unusable(r.type, r.value.split(',', '|').map { v: String -> v.trim() }.filter { v: String -> v.isNotEmpty() })
     if (unreadable.isNotEmpty())
         Text(tf(if (r.type == "port") "rt.badPorts" else "rt.badIps", "list" to unreadable.take(3).joinToString(", ")), color = BAD, fontSize = 11.sp)
-    DropPick("⚠ ${targetWord(store, r.target, p)}", targetOptionsFor(store, p, r.target), r.target) { t: String -> onChange(r.copy(target = t)) }
+    LazyDropPick("⚠ ${targetWord(store, r.target, p)}", { targetOptionsFor(store, p, r.target) }, r.target, shownTargetFor(store, p, r.target)) { t: String -> onChange(r.copy(target = t)) }
     when {
         r.target == RoutingProfiles.TARGET_BASE && p.base == null -> Text(t("rt.ruleNoBase"), color = BAD, fontSize = 11.sp)
         // left out, its traffic would follow the default — perhaps direct (RoutingProfiles.planRoutes)
@@ -4501,7 +4597,8 @@ private object RoutingUi { @Volatile var focus = "" }
     }
     // "exit at the base" IS the base: no via picker
     if (RoutingProfiles.takesVia(r.target)) {
-        DropPick("⚠ " + tf("exit.via", "name" to targetWord(store, r.via)), viaOptions(store, p, r.target, r.via), r.via.ifEmpty { RoutingProfiles.VIA_INHERIT }) { v: String -> onChange(r.copy(via = v)) }
+        val viaNow = r.via.ifEmpty { RoutingProfiles.VIA_INHERIT }
+        LazyDropPick("⚠ " + tf("exit.via", "name" to targetWord(store, r.via)), { viaOptions(store, p, r.target, r.via) }, viaNow, shownVia(store, p, r.target, viaNow)) { v: String -> onChange(r.copy(via = v)) }
         val eff = RoutingProfiles.effectiveVia(r, p)
         if (eff != null && !store.targetExists(eff)) Text(t("rt.itsBaseGone"), color = BAD, fontSize = 11.sp)
     }
@@ -4610,6 +4707,7 @@ private fun targetGlyph(t: String): String = when {
  * What is gone is red, with what connecting does about it.
  */
 @Composable private fun FlowList(store: Store, p: RoutingProfile, s: AppSettings, geo: Boolean, onRule: (Int) -> Unit, onNode: (String) -> Unit) {
+    observeStore()   // plan 05 A6
     val lanes = RoutingProfiles.lanes(p) { t: String -> store.targetExists(t) }
     Text(t("rt.flow"), color = MUTED2, fontSize = 9.sp, fontFamily = MONO, letterSpacing = 0.1.em)
     Text(t("rt.flowHint"), color = MUTED, fontSize = 11.sp)
@@ -4651,6 +4749,7 @@ private fun targetGlyph(t: String): String = when {
  * red, with what connecting does about it.
  */
 @Composable private fun FlowLane(store: Store, p: RoutingProfile, lane: RoutingProfiles.Lane, onRule: (Int) -> Unit, onNode: (String) -> Unit) {
+    observeStore()   // plan 05 A6
     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
             if (lane.isDefault) {
@@ -4804,6 +4903,11 @@ private fun chainShare(store: Store, c: ChainConfig): SharedText? = try {
                         Text(t("imp.unreadable"), color = AMBER, fontSize = 12.sp)
                         summary.unreadable.forEach { u: String -> Text("· $u", color = AMBER, fontSize = 11.sp) }
                     }
+                    // a desktop's `process` rule and the like: kept, never silently dropped from view (plan 06 I11)
+                    if (summary.notRun.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(tf("imp.notRun", "kinds" to summary.notRun.joinToString(", ")), color = AMBER, fontSize = 12.sp)
+                    }
                     // a chain's link is the chains extension's, a profile's advanced routing's:
                     // imported either way, seen once that one is installed
                     val owner = if (summary.kind == RouteShare.KIND_CHAIN) Modules.CHAINS else Modules.ADVANCED_ROUTING
@@ -4851,7 +4955,9 @@ private fun importRouting(store: Store, payload: JSONObject) {
 @Composable
 private fun SettingsScreen(store: Store, back: () -> Unit, openModules: () -> Unit) {
     val ctx = LocalContext.current
-    var s by remember { mutableStateOf(store.settings) }
+    // read again whenever the store moves (plan 05 A7): never a copy older than what another screen saved
+    val rev = observeStore()
+    var s by remember(rev) { mutableStateOf(store.settings) }
     // touch(): everything here reads s or a state of its own; the whole-tree rebuild it used to take lost the scroll and the focus
     fun save(n: AppSettings) { store.saveSettings(n); s = store.settings; AppWork.touch() }
     Screen(t("set.title"), back, {}) {
@@ -4932,6 +5038,17 @@ private fun SettingsScreen(store: Store, back: () -> Unit, openModules: () -> Un
             }
         }
         Text(muxHelp(mux), color = MUTED, fontSize = 11.sp)
+        // A group's health check (plan 06 O8): the observatory's probeInterval,
+        // read by the next connect (SettingsApply names it). Shown while the
+        // groups extension is installed, like the desktop's row.
+        if (store.moduleOn(Modules.GROUPS)) {
+            DropPick(
+                t("set.groupProbe"),
+                ConfigBuilder.GROUP_PROBE_CHOICES.map { n: Int -> n.toString() to tf("gprobe.s", "n" to n) },
+                ConfigBuilder.groupProbeSeconds(s.groupProbeSeconds).toString()
+            ) { v: String -> save(s.copy(groupProbeSeconds = v.toIntOrNull() ?: ConfigBuilder.GROUP_PROBE_DEFAULT)) }
+            Text(t("gprobe.hint"), color = MUTED, fontSize = 11.sp)
+        }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = STROKE)
         Text(t("set.perApp"), color = TXT, fontWeight = FontWeight.Bold)
         listOf("off" to t("set.perAppOff"), "allow" to t("set.perAppAllow"), "disallow" to t("set.perAppDisallow")).forEach { (v, l) ->
@@ -5057,7 +5174,8 @@ private fun installedCount(ctx: Context, pkgs: List<String>): Int {
     var q by remember { mutableStateOf("") }
     var more by remember { mutableStateOf(0) }
     OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), placeholder = { Text(t("set.searchApps")) }, singleLine = true, colors = tfColors())
-    val view = PerAppList.view(apps, selected, q, pages = more + 1, known = loaded)
+    // built again only when what it reads changes, not on every redraw (plan 05 A15)
+    val view = remember(apps, selected, q, more, loaded) { PerAppList.view(apps, selected, q, pages = more + 1, known = loaded) }
     Column {
         if (apps.isEmpty() && !loaded) Text(t("set.appsLoading"), color = MUTED, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp))
         view.ticked.forEach { r: PerAppList.Row ->
@@ -5243,8 +5361,9 @@ private fun ModulesScreen(store: Store, back: () -> Unit) {
  * on shows the same chains and rules, untouched.
  */
 @Composable private fun MoreMenu(store: Store, open: (String) -> Unit) {
+    val rev = observeStore()   // plan 05 A6
     val ctx = LocalContext.current
-    var s by remember { mutableStateOf(store.settings) }
+    var s by remember(rev) { mutableStateOf(store.settings) }   // plan 05 A7
     val connectedSince by VpnState.connectedSince.collectAsState()
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar(t("more.title")) {}
@@ -5255,7 +5374,7 @@ private fun ModulesScreen(store: Store, back: () -> Unit) {
                         Text(t("more.advanced"), color = TXT, fontWeight = FontWeight.Medium)
                         Text(t("more.advancedSub"), color = MUTED, fontSize = 11.sp)
                     }
-                    Switch(s.advancedMode, { v -> store.saveSettings(s.copy(advancedMode = v)); s = store.settings; AppWork.touch() },
+                    Switch(s.advancedMode, { v -> s = store.updateSettings { cur: AppSettings -> cur.copy(advancedMode = v) }; AppWork.touch() },
                         colors = SwitchDefaults.colors(checkedThumbColor = ON_PRIMARY, checkedTrackColor = PRIMARY, uncheckedThumbColor = MUTED, uncheckedTrackColor = CARD2, uncheckedBorderColor = STROKE))
                 }
             }
@@ -5453,6 +5572,23 @@ private fun routingModeLabel(mode: String): String = when (mode) {
         DropdownMenu(open, { open = false }) { options.forEach { (v, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { onPick(v); open = false }) } }
     }
 }
+/**
+ * A DropPick whose list is built only while its menu is open (plan 05 A2): the
+ * routing screen built every server, chain and group list 3 + 2R times per
+ * redraw for menus nobody had opened. [shown]: the closed button's words for
+ * [current] (shownTarget and its kin), null for [label].
+ */
+@Composable private fun LazyDropPick(label: String, options: () -> List<Pair<String, String>>, current: String, shown: String?, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.padding(vertical = 4.dp)) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text(shown ?: label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis); Icon(Icons.Filled.ArrowDropDown, null) }
+        DropdownMenu(open, { open = false }) {
+            // composed only while the menu is shown: built once per opening, from the store as it is then
+            val list = remember { options() }
+            list.forEach { (v, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { onPick(v); open = false }) }
+        }
+    }
+}
 @Composable private fun EmptyHint(text: String) { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Text(text, color = MUTED) } }
 @Composable private fun tfColors() = OutlinedTextFieldDefaults.colors(focusedBorderColor = PRIMARY, unfocusedBorderColor = STROKE, focusedTextColor = TXT, unfocusedTextColor = TXT, cursorColor = PRIMARY)
 
@@ -5460,12 +5596,35 @@ private fun routingModeLabel(mode: String): String = when (mode) {
  * Every server, chain and group a picker offers — a routing target, a base, a pool exit: a group by its bare id, "⧉ name" (Groups.kt).
  * Chains and groups are extensions (Modules.kt): offered while theirs is installed, and [keep] — what the picker holds now — always.
  */
-private fun targetOptions(store: Store, keep: String = ""): List<Pair<String, String>> = buildList {
-    store.servers.forEach { add(it.id to it.name) }
-    val mods = store.modules
-    store.chains.filter { c: ChainConfig -> store.chainReady(c) && Modules.pickerShows(mods, Modules.CHAINS, "chain:${c.id}", keep) }
-        .forEach { c: ChainConfig -> add("chain:${c.id}" to "⛓ ${c.name}") }
-    addAll(groupOptions(store, keep))
+private fun targetOptions(store: Store, keep: String = ""): List<Pair<String, String>> =
+    Pickers.targets(store.servers.map { s: ServerConfig -> s.id to s.name }, pickerChains(store), pickerGroups(store), store.modules, keep)
+
+/**
+ * Is [target] an entry of targetOptions(store, keep = target)? Told from the one
+ * record it names (Pickers.offers), the list not built — for a closed picker.
+ */
+private fun targetOffered(store: Store, target: String): Boolean {
+    val chain = if (target.startsWith("chain:")) store.chainById(target.substring(6))?.let { c: ChainConfig -> Pickers.Chain(c.id, c.name, store.chainReady(c)) } else null
+    val group = store.groupById(target)?.let { g: GroupConfig -> Pickers.Group(g.id, g.name, store.groupSize(g.id)) }
+    return Pickers.offers(target, target.isNotEmpty() && store.serverById(target) != null, chain, group)
+}
+
+/**
+ * What a closed picker shows for what it holds — the word its list gives that
+ * entry, the same as targetWord gives it — or null when its list has no such
+ * entry (the picker then shows its own label). One per kind of list (plan 05 A2).
+ */
+private fun shownTarget(store: Store, current: String): String? =
+    if (targetOffered(store, current)) targetWord(store, current) else null
+private fun shownTargetFor(store: Store, p: RoutingProfile, current: String): String? = when (current) {
+    "proxy", "direct", "block" -> targetWord(store, current)
+    RoutingProfiles.TARGET_BASE -> if (p.base != null) targetWord(store, current, p) else null
+    else -> shownTarget(store, current)
+}
+private fun shownVia(store: Store, p: RoutingProfile, target: String, current: String): String? = when (current) {
+    RoutingProfiles.VIA_INHERIT -> p.base.let { b: String? -> if (b != null) tf("rt.viaInherit", "base" to targetWord(store, b)) else t("rt.viaInheritNone") }
+    RoutingProfiles.VIA_NONE -> t("rt.viaNone")
+    else -> if (current != target && targetOffered(store, current)) tf("exit.via", "name" to targetWord(store, current)) else null
 }
 private fun targetOptionsFull(store: Store, keep: String = ""): List<Pair<String, String>> = buildList { add("proxy" to t("tgt.proxy")); add("direct" to t("tgt.direct")); add("block" to t("tgt.block")); addAll(targetOptions(store, keep)) }
 // apiPort belongs here too: it is the core's own metrics/API listener, and a
@@ -5485,6 +5644,5 @@ private fun appVersion(ctx: Context): String = runCatching {
 private fun fmtDuration(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0); return "%02d:%02d:%02d".format(s / 3600, (s % 3600) / 60, s % 60)
 }
-private fun msLabel(ms: Long) = if (ms >= 0) "${ms}ms" else "×"
 private fun badge(p: String) = when (p) { "vless" -> "VLESS"; "vmess" -> "VMESS"; "trojan" -> "TROJAN"; "shadowsocks" -> "SS"; "wireguard" -> "WG"; "hysteria2" -> "HY2"; "tuic" -> "TUIC"; "anytls" -> "ANYTLS"; "masque" -> "MASQUE"; "socks" -> "SOCKS"; "http" -> "HTTP"; else -> p.uppercase() }
 private fun flag(cc: String): String { if (cc.length != 2) return "🏳"; val base = 0x1F1E6; return String(Character.toChars(base + (cc[0].uppercaseChar() - 'A'))) + String(Character.toChars(base + (cc[1].uppercaseChar() - 'A'))) }

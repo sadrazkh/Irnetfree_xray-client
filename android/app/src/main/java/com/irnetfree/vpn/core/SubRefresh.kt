@@ -435,4 +435,17 @@ object SubRefresh {
         subs[at] = subs[at].copy(autoUpdate = on)
         return true
     }
+
+    /**
+     * [subs] with [id]'s User-Agent set to [agent] (subscription.js
+     * setUserAgent; plan 06 I1); true when that changed anything — the caller
+     * saves. An id that is not one of Subscriptions.USER_AGENTS changes nothing.
+     */
+    fun setUserAgent(subs: MutableList<Subscription>, id: String, agent: String): Boolean {
+        if (!Subscriptions.USER_AGENTS.containsKey(agent)) return false
+        val at = subs.indexOfFirst { s: Subscription -> s.id == id }
+        if (at < 0 || subs[at].userAgent == agent) return false
+        subs[at] = subs[at].copy(userAgent = agent)
+        return true
+    }
 }

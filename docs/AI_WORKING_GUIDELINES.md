@@ -53,6 +53,7 @@ Project-specific rules. Evidence is in brackets; rules marked **[R]** are recomm
 - Keep `android/app/build.gradle.kts` `versionName` fallback and `package.json` in step (both 1.47.0 at this commit).
 - A `v*` tag runs `release.yml`. Add `docs/releases/v<version>.md` with what changed, what was tested, limits, and what is owed.
 - Add one line to [CHANGELOG.md](CHANGELOG.md) per release.
+- Bump the APK's geo data every release (the owner's OQ-30, D-045): `GEO_TAG` in `android/scripts/fetch-libs.sh` and `geoTag` in `tests/fixtures/pins.json`, to a current Loyalsoldier/v2ray-rules-dat release (`git ls-remote --tags` lists them without the API). `tests/corePins.test.js` fails when the tag is more than `geoMaxAgeDays` (60) older than the newest release line in CHANGELOG.md.
 
 ## Known traps
 

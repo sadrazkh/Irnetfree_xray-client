@@ -131,6 +131,11 @@ const DEFAULT_SETTINGS = {
   // uses, once (migrateModulesStore). The router's is the same.
   modules: {},
   modulesMigrated: true,
+  // how often a group's health check asks each member, in seconds
+  // (configBuilder.js GROUP_PROBE_CHOICES: 10, 30 or 60; plan 06 O8, the
+  // owner's OQ-28). 10 here and on the router; Android's is 30 on purpose
+  // (battery). Written into the config: a reconnect key.
+  groupProbeSeconds: 10,
   // mux on the servers' own outbounds (mux.js): 'auto' tests each ws /
   // httpupgrade server once and muxes it where it works, 'on' every such
   // server untested, 'off' never — the default: nothing changes unless the

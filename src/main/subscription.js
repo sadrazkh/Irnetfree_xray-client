@@ -6,7 +6,9 @@
  *  - supports auto-refresh on an interval.
  *
  * A subscription record:
- *   { id, name, url, lastUpdated, serverCount, autoUpdate }
+ *   { id, name, url, lastUpdated, serverCount, autoUpdate, userAgent, lastTried, lastError? }
+ * (`lastUpdated` the last refresh that brought servers; `lastTried` the last
+ * attempt of any outcome; `userAgent` an id of USER_AGENTS)
  * Servers produced carry `subId` so they can be replaced on refresh.
  */
 
@@ -422,6 +424,71 @@ function reconcileServers(previous, fresh) {
   return list.map((f, j) => (match[j] === null ? f : carryOver(old[match[j]], f, said[match[j]])));
 }
 
+/**
+ * The User-Agent a subscription is fetched with (plan 06 I1, the owner's OQ-27,
+ * D-044). A panel picks its answer by it: to `v2rayNG/1.9.5` common panels send
+ * the base64 link list and the Subscription-Userinfo header — the most
+ * compatible choice [Assumption: v2rayNG is the client panels are written for;
+ * not tried against each panel]; to `XrayClient/1.0 (subscription)`, what the
+ * desktop always sent, some answer with an array of full Xray configs
+ * (jsonImport.js). Each subscription has its own (`userAgent`, one of these
+ * ids); a record without one is fetched with the default, v2rayNG — what
+ * Android always sent. The desktop's records from before were given
+ * `xrayclient` (migrateStoredSub), so none of them fetches anything new until
+ * its user picks another. tests/fixtures/subscription/http-policy.json holds
+ * these, and Android's Subscriptions.USER_AGENTS is held to the same file.
+ */
+const USER_AGENTS = Object.freeze({ v2rayng: 'v2rayNG/1.9.5', xrayclient: 'XrayClient/1.0 (subscription)' });
+const DEFAULT_USER_AGENT = 'v2rayng';
+/** The header for a subscription's `userAgent` id: the default for none, or one this version does not know. */
+function userAgentOf(id) {
+  return Object.prototype.hasOwnProperty.call(USER_AGENTS, id) ? USER_AGENTS[id] : USER_AGENTS[DEFAULT_USER_AGENT];
+}
+
+/**
+ * A stored subscription in the shape this version reads (plan 06 I1 and I9).
+ * The desktop wrote neither key in some records — a store from before, an old
+ * backup — and read a missing `autoUpdate` as off (startAuto filtered on it) and
+ * sent XrayClient to every panel. Both rules are Android's now: a missing
+ * `autoUpdate` is on, a missing `userAgent` is the default. So such a record is
+ * given what it ran with — `autoUpdate` as it read then, `userAgent:
+ * 'xrayclient'` — and no subscription is switched on, or fetched with another
+ * agent, without its user choosing it. The very same object when there is
+ * nothing to do.
+ */
+function migrateStoredSub(sub) {
+  if (!sub || typeof sub !== 'object') return sub;
+  const hasAuto = typeof sub.autoUpdate === 'boolean';
+  const hasAgent = typeof sub.userAgent === 'string';
+  if (hasAuto && hasAgent) return sub;
+  const out = Object.assign({}, sub);
+  if (!hasAuto) out.autoUpdate = Boolean(sub.autoUpdate);
+  if (!hasAgent) out.userAgent = 'xrayclient';
+  return out;
+}
+
+/**
+ * Whether auto-update should fetch `sub` now — Android's SubRefresh.due (plan
+ * 06 I9, the owner's OQ-23, D-038): its own switch is on (missing counts as on,
+ * as on Android; migrateStoredSub gave the desktop's old records an explicit
+ * value) and its last ATTEMPT, good or bad, is at least `maxAgeMs` old. A
+ * refresh that failed waits out the interval like one that worked, and so does
+ * one made by hand.
+ */
+function autoUpdateDue(sub, now, maxAgeMs) {
+  if (!sub || sub.autoUpdate === false) return false;
+  const last = Math.max(Number(sub.lastUpdated) || 0, Number(sub.lastTried) || 0);
+  return now - last >= maxAgeMs;
+}
+
+/**
+ * How often the auto-update timer looks for a subscription that is due. Each
+ * subscription is still fetched once per interval at most (autoUpdateDue); the
+ * tick only decides how soon after it falls due — a store that was off for a
+ * day fetches minutes after the start, not a whole interval later.
+ */
+const AUTO_TICK_MS = 5 * 60 * 1000;
+
 /** No subscription comes near this; a portal, a mistake or a hostile server can. */
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 /**
@@ -446,7 +513,8 @@ function redirectTarget(from, location) {
 
 /**
  * Fetch a URL following redirects; resolves with { body, headers }.
- * opts: timeout (idle, ms), deadline (whole fetch, ms), maxBytes, redirects.
+ * opts: timeout (idle, ms), deadline (whole fetch, ms), maxBytes, redirects,
+ * userAgent (an id of USER_AGENTS; the default when absent).
  */
 function fetchUrl(url, opts = {}) {
   const timeout = opts.timeout || 15000;
@@ -471,7 +539,7 @@ function fetchUrl(url, opts = {}) {
 
     req = mod.get(url, {
       timeout,
-      headers: { 'User-Agent': 'XrayClient/1.0 (subscription)' }
+      headers: { 'User-Agent': userAgentOf(opts.userAgent) }
     }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
@@ -521,10 +589,11 @@ function parseUserinfo(h) {
 
 /**
  * Download + parse a subscription. Returns { servers, errors, usage }.
- * Each server gets subId attached.
+ * Each server gets subId attached. `opts.userAgent`: the subscription's own
+ * (USER_AGENTS), the default when absent.
  */
-async function fetchSubscription(url, subId) {
-  const { body, headers } = await fetchUrl(url);
+async function fetchSubscription(url, subId, opts) {
+  const { body, headers } = await fetchUrl(url, { userAgent: opts && opts.userAgent });
   const { servers, errors, unread } = parseMany(body);
   for (const s of servers) s.subId = subId;
   const usage = parseUserinfo(headers['subscription-userinfo']);
@@ -559,6 +628,8 @@ class SubscriptionManager {
   constructor(opts) {
     this.opts = opts;
     this.timer = null;
+    // the subscriptions an automatic refresh is fetching: a slow one is not started twice
+    this.inFlight = new Set();
   }
 
   list() { return this.opts.getSubs(); }
@@ -572,7 +643,9 @@ class SubscriptionManager {
       url,
       lastUpdated: null,
       serverCount: 0,
-      autoUpdate: true
+      autoUpdate: true,
+      // a new subscription asks as v2rayNG, the most compatible (I1; the user can change it on its card)
+      userAgent: DEFAULT_USER_AGENT
     };
     subs.push(sub);
     this.opts.setSubs(subs);
@@ -589,17 +662,24 @@ class SubscriptionManager {
     const before = this.opts.getSubs().find(s => s.id === subId);
     if (!before) throw new Error('subscription not found');
 
-    const { servers: parsed, errors, usage, unread } = await (this.opts.fetch || fetchSubscription)(before.url, subId);
-
-    // Nothing usable came back — a captive portal's page, an empty body, a
-    // panel's error, a format we do not read. That is a failed refresh, not a
-    // subscription that has no servers: keep every server it had.
-    if (!parsed.length) {
-      const why = errors.length
-        ? `${errors.length} line(s) not understood — ${errors[0].error}`
-        : 'no server links in the response';
-      throw new Error(`the subscription returned no usable servers (${why}); the servers you had are kept`);
+    let got;
+    try {
+      got = await (this.opts.fetch || fetchSubscription)(before.url, subId, { userAgent: before.userAgent });
+      // Nothing usable came back — a captive portal's page, an empty body, a
+      // panel's error, a format we do not read. That is a failed refresh, not a
+      // subscription that has no servers: keep every server it had.
+      if (!got.servers.length) {
+        const why = got.errors.length
+          ? `${got.errors.length} line(s) not understood — ${got.errors[0].error}`
+          : 'no server links in the response';
+        throw new Error(`the subscription returned no usable servers (${why}); the servers you had are kept`);
+      }
+    } catch (e) {
+      // the attempt is remembered, so auto-update waits out the interval before the next (autoUpdateDue)
+      this.noteFailure(subId, e);
+      throw e;
     }
+    const { servers: parsed, errors, usage, unread } = got;
 
     // Read the store again: other refreshes, an edit or a removal may have
     // landed while this one was on the network. A subscription removed in the
@@ -615,6 +695,8 @@ class SubscriptionManager {
     this.opts.setServers(replaceSubServers(all, subId, fresh));
 
     sub.lastUpdated = Date.now();
+    sub.lastTried = sub.lastUpdated;
+    delete sub.lastError;
     sub.serverCount = fresh.length;
     sub.usage = usage || null;   // { upload, download, total, expire } or null
     this.opts.setSubs(subs);
@@ -648,21 +730,45 @@ class SubscriptionManager {
   }
 
   /**
-   * Start a periodic refresh for subs that have autoUpdate=true. A refresh
-   * that fails is handed to onError — it used to vanish, so a subscription
-   * whose server had been blocked for days still looked merely "updated N
-   * hours ago".
+   * A failed attempt, recorded on the subscription as it is stored now (the
+   * fetch may have taken a minute): when (`lastTried`) and why (`lastError`).
+   * Android keeps the same two (SubRefresh.failed).
+   */
+  noteFailure(subId, e) {
+    try {
+      const subs = this.opts.getSubs();
+      const sub = subs.find(s => s.id === subId);
+      if (!sub) return;
+      sub.lastTried = Date.now();
+      sub.lastError = String((e && e.message) || e || 'failed').slice(0, 300);
+      this.opts.setSubs(subs);
+    } catch { /* the store's own failure: the refresh's error is what the caller hears */ }
+  }
+
+  /**
+   * Refresh, every interval, the subscriptions that are due (autoUpdateDue: the
+   * switch on, the last attempt an interval old) — a failed one waits out the
+   * interval too, as on Android (plan 06 I9). A refresh that fails is handed to
+   * onError — it used to vanish, so a subscription whose server had been
+   * blocked for days still looked merely "updated N hours ago".
    */
   startAuto(intervalMinutes = 60) {
     this.stopAuto();
-    const ms = Math.max(5, intervalMinutes) * 60 * 1000;
-    this.timer = setInterval(() => {
-      const subs = this.opts.getSubs().filter(s => s.autoUpdate);
-      subs.forEach(s => this.refresh(s.id).catch((e) => {
-        try { if (this.opts.onError) this.opts.onError(s, e); } catch { /* a listener's own failure */ }
-      }));
-    }, ms);
+    const maxAgeMs = Math.max(5, Number(intervalMinutes) || 60) * 60 * 1000;
+    this.timer = setInterval(() => this.autoTick(maxAgeMs), Math.min(AUTO_TICK_MS, maxAgeMs));
     if (this.timer.unref) this.timer.unref();
+  }
+
+  /** One look: every due subscription not already being fetched, refreshed. */
+  autoTick(maxAgeMs, now = Date.now()) {
+    const subs = this.opts.getSubs().filter(s => s && !this.inFlight.has(s.id) && autoUpdateDue(s, now, maxAgeMs));
+    for (const s of subs) {
+      this.inFlight.add(s.id);
+      this.refresh(s.id).catch((e) => {
+        try { if (this.opts.onError) this.opts.onError(s, e); } catch { /* a listener's own failure */ }
+      }).finally(() => this.inFlight.delete(s.id));
+    }
+    return subs.map(s => s.id);
   }
 
   stopAuto() {
@@ -675,10 +781,22 @@ class SubscriptionManager {
     if (sub) { sub.autoUpdate = enabled; this.opts.setSubs(subs); }
     return sub;
   }
+
+  /** The User-Agent `subId` is fetched with from now on: an id of USER_AGENTS; anything else is refused. */
+  setUserAgent(subId, agent) {
+    if (!Object.prototype.hasOwnProperty.call(USER_AGENTS, agent)) throw new Error('unknown User-Agent: ' + String(agent).slice(0, 40));
+    const subs = this.opts.getSubs();
+    const sub = subs.find(s => s.id === subId);
+    if (sub) { sub.userAgent = agent; this.opts.setSubs(subs); }
+    return sub;
+  }
 }
 
 function hostnameOf(url) {
   try { return new URL(url).hostname; } catch { return ''; }
 }
 
-module.exports = { SubscriptionManager, fetchSubscription, reconcileServers, replaceSubServers, fetchUrl, redirectTarget, MAX_BODY_BYTES, serverIdentity };
+module.exports = {
+  SubscriptionManager, fetchSubscription, reconcileServers, replaceSubServers, fetchUrl, redirectTarget, MAX_BODY_BYTES, serverIdentity,
+  USER_AGENTS, DEFAULT_USER_AGENT, userAgentOf, migrateStoredSub, autoUpdateDue, AUTO_TICK_MS
+};

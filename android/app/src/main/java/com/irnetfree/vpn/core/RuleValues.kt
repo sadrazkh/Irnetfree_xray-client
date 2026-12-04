@@ -19,7 +19,7 @@ object RuleValues {
             return v.substringAfter(':').isNotBlank()
         val slash = v.indexOf('/')
         val host = if (slash >= 0) v.substring(0, slash) else v
-        val prefix: Int? = if (slash >= 0) (v.substring(slash + 1).takeIf { p: String -> p.isNotEmpty() && p.all { c: Char -> c.isDigit() } }?.toIntOrNull() ?: return false) else null
+        val prefix: Int? = if (slash >= 0) (v.substring(slash + 1).takeIf { p: String -> p.isNotEmpty() && p.all { c: Char -> c in '0'..'9' } }?.toIntOrNull() ?: return false) else null
         return when (Masque.ipFamily(host)) {
             4 -> prefix == null || prefix in 0..32
             6 -> prefix == null || prefix in 0..128
@@ -30,7 +30,7 @@ object RuleValues {
     /** A port rule's value a core reads: `443`, or a range `1000-2000` (0–65535, low ≤ high). */
     fun isPort(v0: String): Boolean {
         val parts = v0.trim().split('-')
-        fun num(s: String): Int? = s.trim().takeIf { t: String -> t.isNotEmpty() && t.length <= 5 && t.all { c: Char -> c.isDigit() } }?.toInt()?.takeIf { n: Int -> n in 0..65535 }
+        fun num(s: String): Int? = s.trim().takeIf { t: String -> t.isNotEmpty() && t.length <= 5 && t.all { c: Char -> c in '0'..'9' } }?.toInt()?.takeIf { n: Int -> n in 0..65535 }
         return when (parts.size) {
             1 -> num(parts[0]) != null
             2 -> { val a = num(parts[0]); val b = num(parts[1]); a != null && b != null && a <= b }

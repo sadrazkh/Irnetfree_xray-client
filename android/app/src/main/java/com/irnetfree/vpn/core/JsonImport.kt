@@ -849,8 +849,10 @@ object JsonImport {
                 "wireguard://" + enc(o.optString("private_key")) + "@" + hostPort(host, port) + "?" + qs(q) + frag
             }
             "socks", "http" -> {
-                if (type == "http" && o.optJSONObject("tls")?.optBoolean("enabled", false) == true) {
-                    throw IllegalArgumentException("an HTTP proxy over TLS is not supported")
+                // over TLS, either: refused by name, never imported as the plain proxy it is not
+                // (jsonImport.js; a SOCKS one used to come in plain — plan 06 I13)
+                if (o.optJSONObject("tls")?.optBoolean("enabled", false) == true) {
+                    throw IllegalArgumentException(if (type == "http") "an HTTP proxy over TLS is not supported" else "a SOCKS proxy over TLS is not supported")
                 }
                 val user = o.optString("username")
                 val pass = o.optString("password")

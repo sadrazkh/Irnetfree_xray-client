@@ -871,6 +871,13 @@
             </select>
             <p class="hint" data-i18n="mux.hint"></p>
           </div>
+          <!-- a group's health check (configBuilder.js GROUP_PROBE_CHOICES; plan 06 O8): the
+               observatory's probeInterval, so a change waits for a reconnect -->
+          <div class="setting-row" id="groupProbeRow" data-module="groups">
+            <label class="field-label" for="optGroupProbe" data-i18n="set.groupProbeSeconds">فاصلهٔ بررسی سلامت گروه</label>
+            <select id="optGroupProbe" class="select"></select>
+            <p class="hint" data-i18n="gprobe.hint"></p>
+          </div>
           <div class="switch-row">
             <div><div class="switch-title" data-i18n="kill.title">کیل سوییچ (Kill switch)</div>
               <div class="switch-sub" data-i18n="kill.sub">اگر اتصال ناگهانی قطع شد، کل اینترنت بسته می‌شود تا نشتی نباشد (ویندوز، نیازمند ادمین)</div></div>

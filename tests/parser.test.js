@@ -1586,6 +1586,15 @@ test('a link\'s keys this app does not read are named (VLESS, Trojan, Hysteria2)
   assert.equal(unreadText({}), '');
 });
 
+test('the keys each kind of link is read for are the shared list Android reads too (plan 06 I6)', () => {
+  const { LINK_KEYS, HARMLESS_LINK_KEYS } = require('../src/main/parser');
+  const fx = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures', 'links', 'link-keys.json'), 'utf8'));
+  const mine = {};
+  for (const [k, v] of Object.entries(LINK_KEYS)) mine[k] = [...v].sort();
+  assert.deepEqual(mine, fx.keys, 'parser.js LINK_KEYS against tests/fixtures/links/link-keys.json — LinkParserValuesTest holds Android to the same file');
+  assert.deepEqual([...HARMLESS_LINK_KEYS].sort(), fx.harmless);
+});
+
 test('an import, a single link and a subscription\'s refresh say the keys they did not read — desktop and headless service', () => {
   const fs = require('node:fs');
   const path = require('node:path');

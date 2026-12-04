@@ -30,7 +30,7 @@ Android uses one `SharedPreferences` file `irnetfree` (`core/Store.kt` `Store`).
 | Record | Shape | Evidence |
 |---|---|---|
 | Server | `{ id, name, protocol, address, port, raw, outbound, subId?, engine?, certPin?, certPinAt?, mux?, source?, json?, extraOutbounds?, jsonMode?, sniSpoof?, sniSpoofNames?, sniSpoofMethod?, warp? }`; `outbound` is an Xray-shaped outbound | `parser.js` `mkServer`; `jsonImport.js` header; `sniSpoof.js` header; Kotlin twin `core/Models.kt` `ServerConfig` |
-| Subscription | `{ id, name, url, lastUpdated, serverCount, autoUpdate }` | `subscription.js` header |
+| Subscription | `{ id, name, url, lastUpdated, serverCount, autoUpdate, userAgent, lastTried, lastError?, usage? }`; `userAgent` an id of `USER_AGENTS` (`v2rayng`, `xrayclient`; D-044), `lastTried` the last attempt of any outcome (v1.48.0-beta.10) | `subscription.js` header, `migrateStoredSub`; Kotlin twin `core/Models.kt` `Subscription` |
 | Chain | `{ id, name, members: [serverId or groupId] }` | `app.js` `state.chains` comment; `main.js` `buildPlan` |
 | Group | `{ id: 'grp-…', name, strategy: roundRobin, leastPing, random, members: [{ id, address?, port? }] }`; a member is never a group | `groups.js` header, `normalizeMember` |
 | Pool entry | `{ id, name, target, socksPort, httpPort, enabled }` | `app.js` `state.pool` comment; `buildPlan` |
@@ -38,6 +38,20 @@ Android uses one `SharedPreferences` file `irnetfree` (`core/Store.kt` `Store`).
 | LAN user | `{ id, username, password, name, target, quotaGb, quotaPeriod, limits, routing, schedule, speed, expiresAt, maxDevices, enabled, remember, priority, filter, voucher, … }` | `src/modules/lanUsers/model.js` header |
 
 Backup format: `exportBundle` / `importBundle` in `backup.js`. Export is a plain copy; import merges by id and drops anything failing `validId` or `PROTOCOLS`.
+
+### Desktop and Android stored shapes differ (plan 06 I15)
+
+The two stores are not interchangeable. Nothing reads one side's records on the other today: Android has no backup or restore. Any phone-to-PC backup must map at least these. [V: re-read 2026-12-04]
+
+| What | Desktop (`store.json`) | Android (`irnetfree` preferences) | Evidence |
+|---|---|---|---|
+| Fields the user changed on an imported JSON server | `_edited` (array) | `edited` (array) | `jsonImport.js` (`out._edited`); `core/Models.kt` `ServerConfig.edited` |
+| Subscription traffic and expiry | nested `usage: { upload, download, total, expire }`, or `null` | flat `upload`, `download`, `total`, `expire` (0 when unknown) | `subscription.js` (`sub.usage = usage \|\| null`); `Models.kt` `Subscription` |
+| Subscriptions list | key `subscriptions` | key `subs` | `main.js` `store.get`; `core/Store.kt` `read("subs")` |
+| What is selected | `activeServerId`, `selectedServerId` (and `lastServerId`) | `selection` (and `selectionPrev`) | `main.js`; `Store.kt` `writeSelection` |
+| When a certificate was pinned | `certPinAt`: ISO 8601 (`new Date().toISOString()`) | `certPinAt`: `java.util.Date.toString()` (local zone, English) | `src/main/host/connectPrep.js`; `core/CertPin.kt` |
+
+[R] Write the mapping into code, with a fixture both sides read, before any backup crosses platforms.
 
 ### Target ids
 
@@ -155,6 +169,7 @@ Pins [V]: `SUGGESTED` in `coreVersions.js`. Android, in `android/scripts/fetch-l
 | `routingMode` | `global` |
 | `tunMode` / `tunBackend` / `leakGuard` | `true` / `sing-box` / `standard` |
 | `mux` | `off` |
+| `groupProbeSeconds` | `10` (Android `30`); 10, 30 or 60, how often a group probes its members; another value is the default (D-045, v1.48.0-beta.10; a reconnect key) |
 | `killSwitch` | `false` |
 | `autoUpdateAssets` | `geo` |
 | `defaultEngine` | `xray` |

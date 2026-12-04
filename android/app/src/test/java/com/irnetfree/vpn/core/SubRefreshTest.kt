@@ -5,7 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import org.json.JSONObject
+import java.io.File
 
 /**
  * A subscription refresh against the servers it already gave you (SubRefresh).
@@ -511,5 +514,36 @@ class SubRefreshTest {
         assertFalse("no such subscription", SubRefresh.setAutoUpdate(subs, "sub-9", false))
         assertTrue(SubRefresh.setAutoUpdate(subs, "sub-2", true))
         assertEquals(listOf(sub, other), subs)
+    }
+
+    /*
+     * Auto-update's rule, as the desktop now applies it too (plan 06 I9, the
+     * owner's OQ-23): the cases both sides are held to.
+     */
+    @Test fun due_theSharedCasesTheDesktopIsHeldTo_I9() {
+        val f = File("../../tests/fixtures/subscription/http-policy.json")
+        if (!f.isFile) fail("missing shared fixture ../../tests/fixtures/subscription/http-policy.json (looked at ${f.absolutePath}) — the JVM tests run in android/app")
+        val cases = JSONObject(f.readText(Charsets.UTF_8)).getJSONArray("due")
+        assertTrue(cases.length() > 0)
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            // the record as the store reads it: a missing switch is read as missing
+            val rec = Subscription.fromJson(c.getJSONObject("sub").put("id", "s").put("url", "https://panel.example/sub"))
+            assertEquals(c.getString("why"), c.getBoolean("due"), SubRefresh.due(rec, c.getLong("now"), c.getLong("maxAgeMs")))
+        }
+    }
+
+    @Test fun setUserAgentChangesThatSubscriptionAlone_andRefusesAnIdItDoesNotKnow_I1() {
+        val other = Subscription("sub-2", "other", "https://other.example/sub")
+        val subs = mutableListOf(sub, other)
+        assertTrue(SubRefresh.setUserAgent(subs, "sub-2", "xrayclient"))
+        assertEquals(listOf("v2rayng", "xrayclient"), subs.map { s: Subscription -> s.userAgent })
+        assertFalse("no change", SubRefresh.setUserAgent(subs, "sub-2", "xrayclient"))
+        assertFalse("not one of USER_AGENTS", SubRefresh.setUserAgent(subs, "sub-2", "curl/8"))
+        assertFalse("no such subscription", SubRefresh.setUserAgent(subs, "sub-9", "v2rayng"))
+        // a refresh's new record keeps it
+        val applied = SubRefresh.applyFetch(emptyList(), subs[1], listOf(parse(link("a.example", "A")).copy(subId = "sub-2")), null, emptyList(), 7L)
+        assertEquals("xrayclient", applied.sub.userAgent)
+        assertEquals("xrayclient", SubRefresh.failed(subs[1], "HTTP 500", 5L).userAgent)
     }
 }

@@ -146,6 +146,38 @@ class SubscriptionsTest {
         }
     }
 
+    /*
+     * The User-Agent (plan 06 I1, the owner's OQ-27): each subscription picks
+     * one; the desktop's subscription.js holds the same ids and headers to the
+     * same fixture. A record without one — every record stored before — is
+     * v2rayNG, what this app always sent, so no phone's list changes by itself.
+     */
+    private fun policy(): JSONObject {
+        val f = File("../../tests/fixtures/subscription/http-policy.json")
+        if (!f.isFile) fail("missing shared fixture ../../tests/fixtures/subscription/http-policy.json (looked at ${f.absolutePath}) — the JVM tests run in android/app")
+        return JSONObject(f.readText(Charsets.UTF_8))
+    }
+
+    @Test fun userAgents_theSharedFixtures_I1() {
+        val fx = policy()
+        val agents = fx.getJSONObject("userAgents")
+        assertEquals(agents.keys().asSequence().toSet(), Subscriptions.USER_AGENTS.keys)
+        for (id in agents.keys()) assertEquals(id, agents.getString(id), Subscriptions.userAgentOf(id))
+        assertEquals(fx.getString("defaultUserAgent"), Subscriptions.DEFAULT_USER_AGENT)
+        val unknown = fx.getJSONObject("unknownUserAgent")
+        assertEquals(unknown.getString("header"), Subscriptions.userAgentOf(unknown.getString("id")))
+        assertEquals(fx.getBoolean("autoUpdateMissing"), Subscription.fromJson(JSONObject().put("id", "s").put("url", "u")).autoUpdate)
+    }
+
+    @Test fun aStoredSubscriptionWithoutAnAgentIsV2rayNG_andAChosenOneRoundTrips_I1() {
+        val old = Subscription.fromJson(JSONObject().put("id", "s").put("name", "S").put("url", "https://a.example/s"))
+        assertEquals(Subscriptions.DEFAULT_USER_AGENT, old.userAgent)
+        assertEquals("v2rayNG/1.9.5", Subscriptions.userAgentOf(old.userAgent))
+        val chosen = old.copy(userAgent = "xrayclient")
+        assertEquals("xrayclient", Subscription.fromJson(chosen.toJson()).userAgent)
+        assertEquals(old, Subscription.fromJson(old.toJson()))
+    }
+
     @Test fun aRefusedRedirectNamesNoUrl_andReachesTheUserAsItIs() {
         for (to in listOf("http://portal.example/login?t=0123456789abcdef", " http://portal.example/login ")) {
             val e = assertThrows(RuntimeException::class.java) { Subscriptions.redirectTarget("https://a.example/sub/0123456789abcdef", to) }

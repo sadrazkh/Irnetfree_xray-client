@@ -240,6 +240,9 @@ data class PoolEntry(
  * attempt of any outcome, so a failing one waits out the auto-update interval
  * like a good one instead of being fetched again on every visit (SubRefresh.due);
  * `lastError` is what that attempt said when it failed ("" = it did not).
+ * `userAgent`: which of Subscriptions.USER_AGENTS it is fetched with (plan 06
+ * I1, the owner's OQ-27); a record from before has none and is v2rayNG, what
+ * this app always sent.
  */
 data class Subscription(
     val id: String,
@@ -250,20 +253,23 @@ data class Subscription(
     val autoUpdate: Boolean = true,
     val upload: Long = 0, val download: Long = 0, val total: Long = 0, val expire: Long = 0,
     val lastTried: Long = 0,
-    val lastError: String = ""
+    val lastError: String = "",
+    val userAgent: String = Subscriptions.DEFAULT_USER_AGENT
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("name", name); put("url", url)
         put("serverCount", serverCount); put("lastUpdated", lastUpdated); put("autoUpdate", autoUpdate)
         put("upload", upload); put("download", download); put("total", total); put("expire", expire)
         put("lastTried", lastTried); if (lastError.isNotEmpty()) put("lastError", lastError)
+        put("userAgent", userAgent)
     }
     companion object {
         fun fromJson(o: JSONObject) = Subscription(
             o.optString("id"), o.optString("name", "Sub"), o.optString("url"),
             o.optInt("serverCount"), o.optLong("lastUpdated"), o.optBoolean("autoUpdate", true),
             o.optLong("upload"), o.optLong("download"), o.optLong("total"), o.optLong("expire"),
-            o.optLong("lastTried"), o.optString("lastError"))
+            o.optLong("lastTried"), o.optString("lastError"),
+            o.optString("userAgent", Subscriptions.DEFAULT_USER_AGENT).ifEmpty { Subscriptions.DEFAULT_USER_AGENT })
     }
 }
 
@@ -369,7 +375,12 @@ data class AppSettings(
     val autoConnect: Boolean = false,
     val autoUpdateSubs: Boolean = true,
     val autoUpdateInterval: Int = 60,
-    val lang: String = "fa"
+    val lang: String = "fa",
+    // How often a group's health check asks each member, in seconds
+    // (ConfigBuilder.GROUP_PROBE_CHOICES: 10, 30 or 60; plan 06 O8, the
+    // owner's OQ-28). 30 here — the desktop's is 10 — so the phone's battery
+    // pays a third of the probes. Read by the next connect (SettingsApply).
+    val groupProbeSeconds: Int = ConfigBuilder.GROUP_PROBE_DEFAULT
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("socksPort", socksPort); put("httpPort", httpPort); put("apiPort", apiPort); put("portsMoved", true)
@@ -385,6 +396,7 @@ data class AppSettings(
         put("perAppMode", perAppMode); put("perApps", JSONArray(perApps))
         put("ipv6", ipv6); put("autoConnect", autoConnect); put("autoUpdateSubs", autoUpdateSubs); put("autoUpdateInterval", autoUpdateInterval)
         put("lang", lang)
+        put("groupProbeSeconds", groupProbeSeconds)
     }
     companion object {
         /** The DoH endpoint of a public resolver the old store may have listed as a plain address. */
@@ -459,7 +471,8 @@ data class AppSettings(
                 autoConnect = o.optBoolean("autoConnect", d.autoConnect),
                 autoUpdateSubs = o.optBoolean("autoUpdateSubs", d.autoUpdateSubs),
                 autoUpdateInterval = o.optInt("autoUpdateInterval", d.autoUpdateInterval),
-                lang = o.optString("lang", d.lang)
+                lang = o.optString("lang", d.lang),
+                groupProbeSeconds = o.optInt("groupProbeSeconds", d.groupProbeSeconds)
             )
         }
     }

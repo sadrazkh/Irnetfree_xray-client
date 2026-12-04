@@ -53,6 +53,8 @@ const RECONNECT_KEYS = [
   'defaultEngine',
   // mux on the servers' own outbounds (mux.js) — written into the config
   'mux',
+  // how often a group's health check asks (the observatory's probeInterval)
+  'groupProbeSeconds',
   // several internets at once (multiWan.js): which interface each outbound
   // binds is written into the config. Its data caps are not — see VIEWS.
   'multiWan',

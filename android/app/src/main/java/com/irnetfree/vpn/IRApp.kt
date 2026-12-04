@@ -37,6 +37,10 @@ import java.io.StringWriter
 class IRApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // The store's preferences file asked for first (plan 05 A8): Android reads
+        // it on a thread of its own from this call, while the lines below run, so
+        // MainActivity's Store.get waits less, or not at all, for the XML.
+        getSharedPreferences("irnetfree", MODE_PRIVATE)
         // the log on disk first, so every line from here on (and the run before's) survives a kill;
         // the run before's file is read on the log's own thread, not this one
         VpnState.attachLog(filesDir)

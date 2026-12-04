@@ -21,6 +21,29 @@ class RuleValuesTest {
             assertFalse(v, RuleValues.isPort(v))
     }
 
+    /**
+     * The table both sides read (tests/fixtures/routing/rule-values.json, which
+     * tests/ruleValues.test.js holds the desktop's ruleValues.js to): a Persian
+     * or Arabic-Indic digit is no digit to a core (KI-079), values split on ',' and '|'.
+     */
+    @Test fun theSharedTable() {
+        val f = java.io.File("../../tests/fixtures/routing/rule-values.json")
+        if (!f.isFile) org.junit.Assert.fail("missing shared fixture ../../tests/fixtures/routing/rule-values.json (looked at ${f.absolutePath}) — the JVM tests run in android/app")
+        val t = org.json.JSONObject(f.readText(Charsets.UTF_8))
+        fun list(a: org.json.JSONArray): List<String> = (0 until a.length()).map { i: Int -> a.getString(i) }
+        for (v in list(t.getJSONObject("ip").getJSONArray("ok"))) assertTrue("ip ok: $v", RuleValues.isIp(v))
+        for (v in list(t.getJSONObject("ip").getJSONArray("bad"))) assertFalse("ip bad: $v", RuleValues.isIp(v))
+        for (v in list(t.getJSONObject("port").getJSONArray("ok"))) assertTrue("port ok: $v", RuleValues.isPort(v))
+        for (v in list(t.getJSONObject("port").getJSONArray("bad"))) assertFalse("port bad: $v", RuleValues.isPort(v))
+        val cases = t.getJSONArray("usable")
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val vals = c.getString("value").split(Regex("[|,]")).map { v: String -> v.trim() }.filter { v: String -> v.isNotEmpty() }
+            assertEquals("usable ${c.getString("type")} ${c.getString("value")}", list(c.getJSONArray("usable")), RuleValues.usable(c.getString("type"), vals))
+            assertEquals("unusable ${c.getString("type")} ${c.getString("value")}", list(c.getJSONArray("unusable")), RuleValues.unusable(c.getString("type"), vals))
+        }
+    }
+
     @Test fun domainValuesAreAnotherOnesToClean() {
         assertEquals(listOf("google.com"), RuleValues.usable("domain", listOf("google.com")))
         assertEquals(emptyList<String>(), RuleValues.unusable("domain", listOf("not a domain")))

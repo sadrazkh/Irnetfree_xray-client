@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('api', {
   refreshAllSubs: () => ipcRenderer.invoke('subs:refreshAll'),
   removeSub: (id) => ipcRenderer.invoke('subs:remove', id),
   setSubAutoUpdate: (id, enabled) => ipcRenderer.invoke('subs:autoUpdate', { id, enabled }),
+  setSubUserAgent: (id, agent) => ipcRenderer.invoke('subs:userAgent', { id, agent }),
 
   // connection
   connect: (id) => ipcRenderer.invoke('connect', id),

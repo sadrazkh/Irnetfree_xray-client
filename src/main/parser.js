@@ -2397,7 +2397,7 @@ function migrateStoredServer(server) {
 }
 
 module.exports = {
-  parseLink, parseMany, unreadLinkKeys, unreadText, b64decode, isHttpProxyLink,
+  parseLink, parseMany, unreadLinkKeys, unreadText, LINK_KEYS, HARMLESS_LINK_KEYS, b64decode, isHttpProxyLink,
   buildStreamSettings, buildWireguardOutbound, makeWireguardServer, makeProxyServer, applyServerEdits, editFields, createServer,
   parseWireguardConf, isWireguardConf, splitDnsField, masqueServer,
   buildShareLink, migrateStoredServer, ssPluginOf

@@ -111,6 +111,33 @@ test('a group selected: the loopback as the exit, its members T~gm<i>, the balan
   assert.equal('observatory' in plain, false);
 });
 
+test('the health check interval (plan 06 O8, OQ-28): the default config is byte for byte the one without the setting; 30 and 60 change probeInterval alone', () => {
+  assert.deepEqual(B.GROUP_PROBE_CHOICES, [10, 30, 60]);
+  const { DEFAULT_SETTINGS, SERVER_DEFAULT_SETTINGS } = require('../src/main/host/defaultSettings');
+  assert.equal(DEFAULT_SETTINGS.groupProbeSeconds, 10);
+  assert.equal(SERVER_DEFAULT_SETTINGS.groupProbeSeconds, 10);
+  const g = groupOf([{ id: 'de' }, { id: 'nl' }]);
+  // a group selected, a group as a chain's hop, a group in the pool — every place the observatory is written
+  const plans = [
+    { mode: 'single', server: g },
+    { mode: 'chain', chain: [g, CDN] },
+    { mode: 'pool', entries: [{ id: 'p1', name: 'P', target: 'grp-g', socksPort: 41090, httpPort: 0 }], primary: 'grp-g', serversById: Object.assign({}, byId, { 'grp-g': g }), chainsById: {}, chain: [] }
+  ];
+  for (const plan of plans) {
+    const before = JSON.stringify(B.buildConfig(plan, SETTINGS));
+    assert.match(before, /"probeInterval":"10s"/, plan.mode);
+    for (const v of [10, '10', undefined, null, 0, 15, 'often']) {
+      assert.equal(JSON.stringify(B.buildConfig(plan, Object.assign({}, SETTINGS, { groupProbeSeconds: v }))), before, `${plan.mode} ${v}`);
+    }
+    for (const v of [30, 60]) {
+      const cfg = JSON.stringify(B.buildConfig(plan, Object.assign({}, SETTINGS, { groupProbeSeconds: v })));
+      assert.equal(cfg, before.replace('"probeInterval":"10s"', `"probeInterval":"${v}s"`), `${plan.mode} ${v}`);
+    }
+  }
+  // a config with no group has no observatory, whatever the interval
+  assert.equal('observatory' in B.buildConfig({ mode: 'single', server: DE }, Object.assign({}, SETTINGS, { groupProbeSeconds: 60 })), false);
+});
+
 test('a chain through a group is a group of whole chains — one variant per member in its place, hops named outside the member prefix; nothing dials a loopback', () => {
   const g = groupOf(['de', 'nl']);
   const dials = (cfg, tag) => ((find(cfg, tag).streamSettings || {}).sockopt || {}).dialerProxy;

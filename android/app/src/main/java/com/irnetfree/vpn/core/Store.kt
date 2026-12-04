@@ -166,6 +166,26 @@ class Store(private val prefs: Prefs) {
     fun serversWriteMark(): Int = serversWrites.get()
     /** Write what [serversJson] made, unless a [saveServers] since [mark] has already written the newer list. */
     fun writeServersJson(json: String?, mark: Int) { if (serversWrites.get() == mark) writeServers(json) }
+    /**
+     * A write of the list begins elsewhere (the screens' AppWork.saveServers, plan 05 A3): its mark
+     * for [writeServersJson]. It moves the count, so a write begun before this one and finished
+     * after it is skipped — the older list never lands over the newer — and any save after it wins.
+     */
+    fun beginServersWrite(): Int = serversWrites.incrementAndGet()
+
+    /**
+     * [list] added at the end of the servers and, when nothing is selected, [select] chosen —
+     * by default the first of them: the add / select-if-none sequence five screens each
+     * copied (plan 05 A14). Not written here: the caller saves the list ([saveServers], or off
+     * the main thread). True when the selection was set.
+     */
+    fun addServers(list: List<ServerConfig>, select: String? = list.firstOrNull()?.id): Boolean {
+        servers.addAll(list)
+        val pick: String = select ?: return false
+        if (selection.isNotEmpty() || pick.isEmpty()) return false
+        saveSelection(pick)
+        return true
+    }
     private fun writeServers(json: String?) {
         if (json == null) { warn("⚠ The server list could not be saved — the last saved copy is kept"); return }
         prefs.edit().putString("servers", json).apply()
@@ -203,6 +223,17 @@ class Store(private val prefs: Prefs) {
         val s = RoutingProfiles.mirrorToSettings(profiles, sNew)
         settings = s; prefs.edit().putString("settings", s.toJson().toString()).apply()
         I18n.setLang(s.lang)   // the app's language: every screen redraws in it at once
+    }
+
+    /**
+     * One change to the settings, made to the store's current value and saved (plan 05 A7):
+     * a screen's own copy, read when it opened and written back whole, undid what another
+     * screen had saved since. [change] is pure: it is handed the settings as they are now.
+     * → the settings as saved.
+     */
+    fun updateSettings(change: (AppSettings) -> AppSettings): AppSettings {
+        saveSettings(change(settings))
+        return settings
     }
 
     /** Write the routing profiles, and `rp-default` into the settings keys (an older app and an old backup read those). */

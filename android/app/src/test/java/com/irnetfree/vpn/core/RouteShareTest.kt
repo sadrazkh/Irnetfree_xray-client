@@ -233,6 +233,23 @@ class RouteShareTest {
         assertEquals(2, made.members.size)
     }
 
+    @Test fun aRuleKindThisPhoneDoesNotRouteBy_isNamedInThePreview_andKept() {
+        // a desktop's `process` rule (routeShare.js RULE_TYPES): ConfigBuilder skips it, so the preview says so (plan 06 I11)
+        val p = RouteShare.decode(link)
+        assertEquals(emptyList<String>(), RouteShare.previewImport(p, emptyList(), emptyList(), emptyList(), { l: String -> parse(l) }, identity).notRun)
+        val rules = p.getJSONObject("profile").getJSONArray("rules")
+        val target = rules.getJSONObject(0).getString("target")
+        rules.put(org.json.JSONObject().put("type", "process").put("value", "chrome.exe").put("target", target))
+        rules.put(org.json.JSONObject().put("type", "process").put("value", "steam.exe").put("target", "direct"))
+        val pv = RouteShare.previewImport(p, emptyList(), emptyList(), emptyList(), { l: String -> parse(l) }, identity)
+        assertEquals(listOf("process"), pv.notRun)
+        val r = RouteShare.applyImport(p, emptyList(), emptyList(), emptyList(), { l: String -> parse(l) }, identity, newId)
+        assertEquals(2, r.profiles.single().rules.count { x: RouteRule -> x.type == "process" })
+        assertEquals(listOf("process", "x"), RouteShare.kindsNotRun(org.json.JSONArray()
+            .put(org.json.JSONObject().put("type", "ip")).put(org.json.JSONObject().put("type", "process"))
+            .put(org.json.JSONObject()).put(org.json.JSONObject().put("type", "x")).put(org.json.JSONObject().put("type", "process"))))
+    }
+
     @Test fun hostileText_isRefusedWithAReason() {
         fun refused(text: String): String {
             val e = assertThrows(IllegalArgumentException::class.java) { RouteShare.decode(text) }
