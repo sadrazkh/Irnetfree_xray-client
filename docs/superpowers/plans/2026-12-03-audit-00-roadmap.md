@@ -26,7 +26,7 @@ The work is done in ten phases, one after the other. **Each phase starts only wh
 | 3R | beta.4 | Reconnect without leaks (owner's report of 2026-12-03): one hard reconnect per platform, block during the gap, verify, fewer Android drops | [2026-12-03-reconnect-without-leaks.md](2026-12-03-reconnect-without-leaks.md) | **done** |
 | 4 | beta.5 | Windows connect speed | 02 W1–W19 | **done** |
 | 5 | beta.6 | Renderer and router web UI speed | 03 U1–U11, U15–U17 | **done** |
-| 6 | beta.7 | Android runtime and core speed | 04 R1–R18, C1–C4, C8, C9, C12–C14 | — |
+| 6 | beta.7 | Android runtime and core speed | 04 R1–R18, C1–C4, C8, C9, C12–C14 | **done** (R5 in part, KI-091) |
 | 7 | beta.8 | Android UI, and the smaller parity items | 05 A2–A17; 06 O8, O10–O16, I1, I6, I8–I16, G1 | — |
 | 8 | beta.9 | Desktop structure | 01 Part B; 03 Part C, U13 | — |
 | 9 | beta.10 | Android structure | 04 `XrayVpnService.kt` split, C7, C10, R15; 05 `MainActivity.kt` split | — |
