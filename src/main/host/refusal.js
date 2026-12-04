@@ -106,4 +106,15 @@ function refusalOf(check, lang) {
   };
 }
 
-module.exports = { refusalOf };
+/**
+ * A connect refused before anything starts: the core's own verdict on the
+ * config (Xray-PattN needed among them), a plan that cannot be built. No
+ * quick retry changes that — a file installed, an edit or a subscription
+ * refresh does — so the router's boot loop and recovery say it as an error
+ * and try again rarely (service.js holdRefused), instead of "Waiting for
+ * internet…" every 15-60 s. A binary missing is not one: it may be back in a
+ * minute. (The service's own helper until plan 01 Part B step 1.)
+ */
+const refusal = (e) => Object.assign(e instanceof Error ? e : new Error(String(e)), { refused: true });
+
+module.exports = { refusalOf, refusal };

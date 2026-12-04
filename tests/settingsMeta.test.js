@@ -230,7 +230,7 @@ test('every key pendingKeys() can add beyond the settings has a name in both lan
   // dialog showed the raw "set.servers" in both languages.
   const i18n = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'i18n.js'), 'utf8');
   for (const file of ['src/server/service.js', 'src/main/main.js']) {
-    const body = require('./hostSource').sliceBetween(file, 'function pendingKeys() {', 'function planServerIds(plan) {', { exclusive: true });
+    const body = require('./hostSource').sourceOf('pendingKeys', { file });
     const extra = [...body.matchAll(/keys\.push\('([A-Za-z]+)'\)/g)].map(m => m[1]);
     assert.deepEqual(extra, ['servers'], `${file}: the extra keys pendingKeys() reports`);
     for (const key of extra) {

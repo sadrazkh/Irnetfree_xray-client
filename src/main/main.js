@@ -22,7 +22,7 @@ const { assetStatus: scanAssets, downloadedFileNames } = require('./assets');
 const { geoTokensOf, checkGeoTokens } = require('./geoCheck');
 const { XrayManager, getFreePort, getFreePorts, portKeeper } = require('./xrayManager');
 const { refusalOf } = require('./host/refusal');   // what a connect says when the core did not pass its config (both hosts)
-const { routedWgResolvers } = require('./host/planInfo');   // the "managed DNS off" warning's resolvers (both hosts)
+const { routedWgResolvers, planServerIds, dialChanged, wgEndpointOf } = require('./host/planInfo');   // what a plan dials, the "managed DNS off" warning's resolvers (both hosts)
 const { setSystemProxy, useProxyJournal, repairSystemProxy, restoreSystemProxySync } = require('./sysproxy');
 const { tcpPing, httpThroughProxy, uploadThroughProxy, ipInfo, pLimit } = require('./netutils');
 const { createRouteWatch, deadRouteNotice } = require('./routeWatch');
@@ -80,7 +80,7 @@ const { createRouteShareApi } = require('./routeShare');
 const { AssetUpdater, cmpVersion } = require('./assetUpdater');
 const { CORE_IDS, createCoreVersionsApi } = require('./coreVersions');
 const { warpHandler } = require('./warp');
-const { normalizeGroups, groupRecordsById, isGroupRecord, serversOf } = require('./groups');
+const { normalizeGroups, groupRecordsById, isGroupRecord } = require('./groups');
 // several internets used together: the settings' shape, the machine's internets, and each one's data cap
 const { normalizeMultiWan } = require('./multiWan');
 const netLinks = require('./netLinks');
@@ -1491,12 +1491,6 @@ function sayLanUsersNotes(config) {
   }
 }
 
-/** The peer address a WireGuard outbound dials, for the message below. */
-function wgEndpointOf(o) {
-  const peer = o.settings && o.settings.peers && o.settings.peers[0];
-  return (peer && peer.endpoint) || '';
-}
-
 /**
  * A WireGuard that has sent and never been answered, said out loud once.
  *
@@ -2269,35 +2263,6 @@ function flushMultiWan() {
   if (!mwQuota || !usageStore || !mwQuota.dirty) return;
   usageStore.setLazy('multiWanUsage', mwQuota.saved());
   mwQuota.markSaved();
-}
-
-/** Did an edit change what the core dials? Everything but the name (a label, never in the config) and `_edited` (which fields a subscription refresh keeps), key order aside. */
-function dialChanged(a, b) {
-  const canon = (v) => (Array.isArray(v) ? v.map(canon) : (v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { o[k] = canon(v[k]); return o; }, {}) : v));
-  const dialled = (s) => JSON.stringify(canon(Object.assign({}, s, { name: null, _edited: null })));
-  return dialled(a) !== dialled(b);
-}
-
-/** The ids of every saved server a plan dials: each hop of a chain, every pool and advanced-routing target, every base one goes through. */
-function planServerIds(plan) {
-  const ids = new Set();
-  // a group: its own id and every member's (the servers it dials)
-  const add = (rec) => { if (rec && rec.id) ids.add(rec.id); for (const s of serversOf(rec)) if (s && s.id) ids.add(s.id); };
-  const hops = (list) => { for (const s of list || []) add(s); };
-  const target = (tg) => {
-    if (!tg || tg === 'direct' || tg === 'block') return;
-    if (tg === 'chain') return hops(plan.chain);
-    if (String(tg).indexOf('chain:') === 0) return hops((plan.chainsById || {})[String(tg).slice('chain:'.length)]);
-    add((plan.serversById || {})[tg]);
-  };
-  switch (plan && plan.mode) {
-    case 'single': add(plan.server); break;
-    case 'chain': hops(plan.chain); break;
-    case 'pool': for (const e of plan.entries || []) if (e) target(e.target); break;
-    case 'advanced': { const t = advancedTargets(plan); for (const tg of [...t.targets, ...t.vias]) target(tg); break; }
-    default: break;
-  }
-  return ids;
 }
 
 /**

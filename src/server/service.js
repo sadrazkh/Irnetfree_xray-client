@@ -32,8 +32,8 @@ const { fetchLeafPin, pinTargets, directServers, staleCertPins, recheckDue, PinW
 const { assetStatus: scanAssets, downloadedFileNames } = require('../main/assets');
 const { geoTokensOf, checkGeoTokens } = require('../main/geoCheck');
 const { XrayManager, getFreePort, getFreePorts, versionBelow, portKeeper } = require('../main/xrayManager');
-const { refusalOf } = require('../main/host/refusal');   // what a connect says when the core did not pass its config (both hosts)
-const { routedWgResolvers } = require('../main/host/planInfo');   // the "managed DNS off" warning's resolvers (both hosts)
+const { refusalOf, refusal } = require('../main/host/refusal');   // what a connect says when the core did not pass its config (both hosts)
+const { routedWgResolvers, planServerIds, dialChanged, wgEndpointOf } = require('../main/host/planInfo');   // what a plan dials, the "managed DNS off" warning's resolvers (both hosts)
 const { setSystemProxy, useProxyJournal, repairSystemProxy, restoreSystemProxySync } = require('../main/sysproxy');
 const { tcpPing, httpThroughProxy, uploadThroughProxy, ipInfo, pLimit } = require('../main/netutils');
 const { Store } = require('../main/store');
@@ -69,7 +69,7 @@ const { createRouteShareApi } = require('../main/routeShare');
 const { AssetUpdater } = require('../main/assetUpdater');
 const { CORE_IDS, createCoreVersionsApi } = require('../main/coreVersions');
 const { warpHandler } = require('../main/warp');
-const { normalizeGroups, groupRecordsById, isGroupRecord, serversOf } = require('../main/groups');
+const { normalizeGroups, groupRecordsById, isGroupRecord } = require('../main/groups');
 // several internets used together: the settings' shape, the machine's internets, and each one's data cap
 const { normalizeMultiWan } = require('../main/multiWan');
 const netLinks = require('../main/netLinks');
@@ -931,12 +931,6 @@ function createService(opts = {}) {
       lanUsersNotesSaid.add(line);
       send('log', { line, level: 'warn' });
     }
-  }
-
-  /** The peer address a WireGuard outbound dials, for the message below. */
-  function wgEndpointOf(o) {
-    const peer = o.settings && o.settings.peers && o.settings.peers[0];
-    return (peer && peer.endpoint) || '';
   }
 
   /**
@@ -2028,16 +2022,6 @@ function createService(opts = {}) {
     return p;
   }
 
-  /**
-   * A connect refused before anything starts: the core's own verdict on the
-   * config (Xray-PattN needed among them), a plan that cannot be built. No
-   * quick retry changes that — a file installed, an edit or a subscription
-   * refresh does — so the router's boot loop and recovery say it as an error
-   * and try again rarely (holdRefused), instead of "Waiting for internet…"
-   * every 15-60 s. A binary missing is not one: it may be back in a minute.
-   */
-  const refusal = (e) => Object.assign(e instanceof Error ? e : new Error(String(e)), { refused: true });
-
   async function connectOnce(serverId, opts = {}) {
     // Shut down (shutdown()): nothing connects any more — a Connect that
     // arrives before the process is gone, a retry that slipped past its own
@@ -2827,35 +2811,6 @@ function createService(opts = {}) {
     if (appliedSettings && serverEditPending) keys.push('servers');
     if (appliedSettings) for (const k of routingPendingKeys(liveRouting, getRoutingProfiles(), getChains(), getGroups())) if (!keys.includes(k)) keys.push(k);
     return keys;
-  }
-
-  /** Did an edit change what the core dials? Everything but the name (a label, never in the config) and `_edited` (which fields a subscription refresh keeps), key order aside. */
-  function dialChanged(a, b) {
-    const canon = (v) => (Array.isArray(v) ? v.map(canon) : (v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { o[k] = canon(v[k]); return o; }, {}) : v));
-    const dialled = (s) => JSON.stringify(canon(Object.assign({}, s, { name: null, _edited: null })));
-    return dialled(a) !== dialled(b);
-  }
-
-  /** The ids of every saved server a plan dials: each hop of a chain, every pool and advanced-routing target, every base one goes through. */
-  function planServerIds(plan) {
-    const ids = new Set();
-    // a group: its own id and every member's (the servers it dials)
-    const add = (rec) => { if (rec && rec.id) ids.add(rec.id); for (const s of serversOf(rec)) if (s && s.id) ids.add(s.id); };
-    const hops = (list) => { for (const s of list || []) add(s); };
-    const target = (tg) => {
-      if (!tg || tg === 'direct' || tg === 'block') return;
-      if (tg === 'chain') return hops(plan.chain);
-      if (String(tg).indexOf('chain:') === 0) return hops((plan.chainsById || {})[String(tg).slice('chain:'.length)]);
-      add((plan.serversById || {})[tg]);
-    };
-    switch (plan && plan.mode) {
-      case 'single': add(plan.server); break;
-      case 'chain': hops(plan.chain); break;
-      case 'pool': for (const e of plan.entries || []) if (e) target(e.target); break;
-      case 'advanced': { const t = advancedTargets(plan); for (const tg of [...t.targets, ...t.vias]) target(tg); break; }
-      default: break;
-    }
-    return ids;
   }
 
   /**

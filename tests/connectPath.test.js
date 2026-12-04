@@ -210,12 +210,14 @@ test('both mirrors re-apply the DNS guard only over a core that is actually runn
 
 test('both mirrors count an edit of a server the live connection dials as a pending change (the renderer is shared)', () => {
   // driven for real on the router in routerFieldFixes.test.js; the desktop must answer servers:update the same way
-  const [[, mainIds], [, serviceIds]] = both('function planServerIds(plan) {');
+  // planServerIds and dialChanged are one copy for both since plan 01 Part B step 1 (host/planInfo.js)
+  const shared = (start) => [['main.js', sliceBetween('host/planInfo.js', start, '\n}\n')], ['service.js', sliceBetween('host/planInfo.js', start, '\n}\n')]].map(([l, s]) => [l, s.split('\n').map((x) => x.trim()).join('\n')]);
+  const [[, mainIds], [, serviceIds]] = shared('function planServerIds(plan) {');
   assert.equal(mainIds, serviceIds);
   const [[, mainKeys], [, serviceKeys]] = both('function pendingKeys() {');
   assert.equal(mainKeys, serviceKeys);
   // a rename or a Save with nothing changed is no pending edit, in either (review of v1.16.1)
-  const [[, mainDial], [, serviceDial]] = both('function dialChanged(a, b) {');
+  const [[, mainDial], [, serviceDial]] = shared('function dialChanged(a, b) {');
   assert.equal(mainDial, serviceDial);
   assert.match(mainDial, /Object\.assign\(\{\}, s, \{ name: null, _edited: null \}\)/);
   assert.match(mainKeys, /if \(appliedSettings && serverEditPending\) keys\.push\('servers'\);/);
