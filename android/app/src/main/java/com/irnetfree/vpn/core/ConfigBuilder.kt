@@ -17,6 +17,10 @@ import org.json.JSONObject
  * hands them in (`inboundAuth`, LocalAuth.kt): loopback is shared by every app.
  */
 object ConfigBuilder {
+    // Compiled once, not per call (plan 04 C3).
+    private val RX_V6_HOST_PORT = Regex("^\\[([^\\]]+)\\]:(\\d{1,5})$")
+    private val RX_HOST_PORT = Regex("^([^:]+):(\\d{1,5})$")
+
 
     /**
      * Rule values separate on either `,` or `|` (the settings page writes
@@ -728,8 +732,8 @@ object ConfigBuilder {
     /** "host:port" / "[v6]:port" → host to port; anything else → null. */
     private fun splitEndpoint(ep: String?): Pair<String, String>? {
         val e = (ep ?: "").trim()
-        Regex("^\\[([^\\]]+)\\]:(\\d{1,5})$").find(e)?.let { return it.groupValues[1] to it.groupValues[2] }
-        Regex("^([^:]+):(\\d{1,5})$").find(e)?.let { return it.groupValues[1] to it.groupValues[2] }
+        RX_V6_HOST_PORT.find(e)?.let { return it.groupValues[1] to it.groupValues[2] }
+        RX_HOST_PORT.find(e)?.let { return it.groupValues[1] to it.groupValues[2] }
         return null
     }
 

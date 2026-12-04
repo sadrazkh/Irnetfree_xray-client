@@ -378,7 +378,6 @@ class Store(private val prefs: Prefs) {
     fun poolEnabledValid() = pool.filter { it.enabled && it.socksPort > 0 && poolTargetValid(it.target) }
     /** A profile the home picker offers: advanced routing is on, and it has rules or a default. */
     fun profileReady(p: RoutingProfile) = settings.advancedRouting && (p.rules.isNotEmpty() || p.def.isNotEmpty())
-    fun advancedReady() = profiles.any { p: RoutingProfile -> profileReady(p) }
     fun profileById(id: String) = profiles.firstOrNull { p: RoutingProfile -> p.id == id }
     /** The profile the selection connects (`__advanced__` = the first one), or null when it names none. */
     fun selectedProfile(): RoutingProfile? = RoutingProfiles.profileIdOf(selection, profiles)?.let { id: String -> profileById(id) }
@@ -518,27 +517,8 @@ class Store(private val prefs: Prefs) {
         }
     }
 
-    /** Server addresses to bypass in the TUN (avoid loop). A group is entered at each of its members. */
-    fun entryAddresses(plan: ConnectionPlan): List<String> = when (plan) {
-        is ConnectionPlan.Single -> entriesOf(plan.server)
-        is ConnectionPlan.Chain -> entriesOf(plan.members.firstOrNull())
-        is ConnectionPlan.Pool -> plan.entries.flatMap { e: PoolEntry -> entryAddr(e.target, plan.serversById, plan.chainsById) }.distinct()
-        // a target through a base is not an entry; its base is (RoutingProfiles.dialTargets)
-        is ConnectionPlan.Advanced -> {
-            val ts = RoutingProfiles.dialTargets(plan).toSet()
-            ts.flatMap { t: String -> entryAddr(t, plan.serversById, plan.chainsById) }.distinct()
-        }
-    }
-    private fun entriesOf(s: ServerConfig?): List<String> = Groups.serversOf(s).map { m: ServerConfig -> m.address }.distinct()
-    private fun entryAddr(t: String, sById: Map<String, ServerConfig>, cById: Map<String, List<ServerConfig>>): List<String> = when {
-        t.startsWith("chain:") -> entriesOf(cById[t.substring(6)]?.firstOrNull())
-        t == "direct" || t == "block" || t == "proxy" -> emptyList()
-        else -> entriesOf(sById[t])
-    }
-
     companion object {
         const val POOL_ID = Selection.POOL
-        const val ADV_ID = Selection.ADVANCED
 
         /** The mux verdicts' read-modify-write: the connect thread remembers, the service forgets. */
         private val MUX_LOCK = Any()

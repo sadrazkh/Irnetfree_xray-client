@@ -126,6 +126,3 @@ fun tf(key: String, vararg pairs: Pair<String, Any?>): String = I18n.fill(t(key)
 
 /** The arrow between the hops of a flow in the app's language: → in English, ← in Persian. */
 fun flowArrow(): String = I18n.arrow(I18n.rtl)
-
-/** [s] kept left to right inside the app's sentences (an address, a key, a link). */
-fun ltr(s: String): String = I18n.ltrIn(I18n.rtl, s)
