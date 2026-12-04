@@ -75,12 +75,39 @@ async function buildNative(appPath, arch, projectDir = path.resolve(__dirname, '
   }
 }
 
+// On macOS, electron-builder applies build.electronLanguages to Contents/Resources
+// only; Chromium's locale packs are in the Electron framework's Resources, and
+// all 55 stayed (app-builder-lib 24.13.3, still so in 26.0.12:
+// out/electron/ElectronFramework.js getLocalesConfig). Plan 07 B16a: English
+// and Persian only, as on Windows and Linux. This runs before signing, and the
+// signer re-signs the framework (signingOptions does not skip it);
+// verify-mac-native.js checks the whole app with codesign --deep --strict.
+function trimLocales(appPath, wanted) {
+  const keep = new Set([].concat(wanted || []).flatMap((l) => [l, l.replace(/-/g, '_')]));
+  if (!keep.size) return [];
+  const dir = path.join(appPath, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Resources');
+  const gone = [];
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!name.endsWith('.lproj') || name === 'Base.lproj') continue;
+    const lang = name.slice(0, -'.lproj'.length);
+    if (keep.has(lang)) continue;
+    fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+    gone.push(lang);
+  }
+  return gone;
+}
+
 async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return;
   const arch = typeof context.arch === 'string' ? context.arch : ({ 1: 'x64', 3: 'arm64' })[context.arch];
-  await buildNative(path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`), arch, context.packager.projectDir);
+  const app = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
+  const wanted = context.packager.platformSpecificBuildOptions?.electronLanguages || context.packager.config.electronLanguages;
+  const gone = trimLocales(app, wanted);
+  if (gone.length) console.log(`Chromium locale packs left out of the Electron framework: ${gone.length}`);
+  await buildNative(app, arch, context.packager.projectDir);
 }
 module.exports = afterPack;
+module.exports.trimLocales = trimLocales;
 module.exports.buildNative = buildNative;
 module.exports.ARCHIVES = ARCHIVES;
 // electron-builder 24 does not ad-hoc sign when identity is null. Use its
