@@ -141,13 +141,7 @@ object Groups {
      */
     fun groupRecord(group: GroupConfig, serversById: Map<String, ServerConfig>): ServerConfig? {
         val g = normalizeGroup(group) ?: return null
-        val members = ArrayList<ServerConfig>()
-        for (m in g.members) {
-            val s = serversById[m.id] ?: continue
-            if (s.outbound.length() == 0 || s.protocol == PROTOCOL || isGroupRecord(s)) continue
-            val rec = memberRecord(s, m) ?: continue
-            members.add(rec)
-        }
+        val members = memberRecords(g, serversById)
         if (members.isEmpty()) return null
         // copies: the record shares nothing with the stored servers
         val arr = JSONArray()
@@ -157,6 +151,28 @@ object Groups {
         if (fb != null && fb.outbound.length() > 0 && fb.protocol != PROTOCOL && !isGroupRecord(fb)) mark.put("fallback", JSONObject(fb.toJson().toString()))
         val outbound = JSONObject().put("protocol", "loopback").put("settings", JSONObject()).put(MARK, mark)
         return ServerConfig(id = g.id, name = g.name, protocol = PROTOCOL, address = "", port = 0, outbound = outbound)
+    }
+
+    /** The members [g]'s record carries: each one still saved that can be dialled, as [memberRecord] gives it. */
+    private fun memberRecords(g: GroupConfig, serversById: Map<String, ServerConfig>): List<ServerConfig> {
+        val members = ArrayList<ServerConfig>()
+        for (m in g.members) {
+            val s = serversById[m.id] ?: continue
+            if (s.outbound.length() == 0 || s.protocol == PROTOCOL || isGroupRecord(s)) continue
+            val rec = memberRecord(s, m) ?: continue
+            members.add(rec)
+        }
+        return members
+    }
+
+    /**
+     * How many members [group]'s record carries — [sizeOf] of [groupRecord],
+     * 0 when it has none — without making the record and copying every
+     * member through JSON: what a card or a picker counts (plan 04 C4).
+     */
+    fun memberCount(group: GroupConfig, serversById: Map<String, ServerConfig>): Int {
+        val g = normalizeGroup(group) ?: return 0
+        return memberRecords(g, serversById).size
     }
 
     /** Every group as a record, keyed by id (one with no member left is not there) — what a plan's serversById takes beside the servers. */

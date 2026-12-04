@@ -6,6 +6,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -436,5 +437,107 @@ class StoreTest {
         assertEquals(Mux.AUTO, again.muxMode)
         assertEquals("auto", prefs.values["muxMode"])
         assertEquals(setOf("sub-1"), again.collapsedGroups)
+    }
+
+    /* plan 04 C4: the servers are looked up in an index that follows every change to the list */
+
+    @Test fun theServerIndexFollowsEveryChangeToTheList_C4() {
+        val store = Store(MapPrefs())
+        store.servers.addAll(listOf(srv("a"), srv("b"), srv("c")))
+        store.groups.add(group("grp-1", "a", "b"))
+        assertEquals("b", store.serverById("b")?.id)
+        assertEquals(2, store.groupSize("grp-1"))
+        // set
+        store.servers[1] = srv("b", name = "B2")
+        assertEquals("B2", store.serverById("b")?.name)
+        // add at an index
+        store.servers.add(0, srv("d"))
+        assertEquals(listOf("d", "a", "b", "c"), ids(store))
+        assertEquals("d", store.serverById("d")?.id)
+        // removeAll, the way deleteServer removes
+        store.deleteServer("a")
+        assertNull(store.serverById("a"))
+        assertEquals(1, store.groupSize("grp-1"))
+        // an iterator's remove
+        val iter = store.servers.iterator()
+        while (iter.hasNext()) if (iter.next().id == "b") iter.remove()
+        assertNull(store.serverById("b"))
+        assertEquals(0, store.groupSize("grp-1"))
+        assertNull(store.groupRecord("grp-1"))
+        // a sort, a clear, an addAll
+        store.servers.sortBy { x: ServerConfig -> x.id }
+        assertEquals(listOf("c", "d"), ids(store))
+        assertEquals("c", store.serverById("c")?.id)
+        store.servers.clear()
+        assertNull(store.serverById("c"))
+        store.servers.addAll(listOf(srv("a"), srv("b")))
+        assertEquals("a", store.serverById("a")?.id)
+        assertEquals(2, store.groupSize("grp-1"))
+        // no such group
+        assertEquals(0, store.groupSize("grp-none"))
+    }
+
+    @Test fun groupSizeIsTheRecordsCount_withoutMakingIt_C4() {
+        val store = Store(MapPrefs())
+        store.servers.addAll(listOf(srv("a"), srv("b"), srv("c")))
+        store.groups.addAll(listOf(group("grp-1", "a", "b", "gone"), group("grp-2", "gone"), group("grp-3", "c")))
+        for (g in store.groups) assertEquals(g.id, Groups.sizeOf(store.groupRecord(g.id)), store.groupSize(g.id))
+        assertEquals(listOf(2, 0, 1), store.groups.map { g: GroupConfig -> store.groupSize(g.id) })
+    }
+
+    @Test fun twoServersUnderOneIdAfterTheLoad_theLookupsAnswerAsBefore_C4() {
+        // the load repairs a shared id; one made later is answered as the scans did:
+        // serverById the first (firstOrNull), a group's record and a plan the last (associateBy)
+        val store = Store(MapPrefs())
+        store.servers.addAll(listOf(srv("a", name = "first"), srv("b"), srv("a", name = "second")))
+        store.groups.add(group("grp-1", "a"))
+        assertEquals("first", store.serverById("a")?.name)
+        val rec = store.groupRecord("grp-1")!!
+        assertEquals(listOf("second"), Groups.membersOf(rec.outbound.optJSONObject(Groups.MARK)).map { x: ServerConfig -> x.name })
+        store.pool.add(PoolEntry("p1", "A", "a", 40001, 0, true))
+        store.saveSelection(Store.POOL_ID)
+        val plan = store.buildPlan() as ConnectionPlan.Pool
+        assertEquals(listOf("a", "b", "grp-1"), plan.serversById.keys.toList())
+        assertEquals("second", plan.serversById.getValue("a").name)
+    }
+
+    @Test fun everyPlanCarriesTheSameMapsAsBeforeTheIndex_C4() {
+        val store = Store(MapPrefs())
+        store.servers.addAll(listOf(srv("a"), srv("b"), srv("c")))
+        store.groups.addAll(listOf(group("grp-1", "a", "b"), group("grp-2", "gone")))
+        store.chains.addAll(listOf(ChainConfig("c1", "Work", listOf("a", "grp-1")), ChainConfig("c2", "Short", listOf("c"))))
+        store.pool.addAll(listOf(PoolEntry("p1", "P", "chain:c1", 40001, 0, true), PoolEntry("p2", "Q", "grp-1", 40002, 0, true)))
+        // what buildPlan made before C4, all of it up front
+        val plain = store.servers.associateBy { x: ServerConfig -> x.id }
+        val recs = Groups.groupRecordsById(store.groups, plain)
+        val expectServers = LinkedHashMap<String, ServerConfig>(plain)
+        for ((k, v) in recs) if (!expectServers.containsKey(k)) expectServers[k] = v
+        val expectChains = store.chains.associate { c: ChainConfig -> c.id to store.chainMembers(c) }
+        fun text(m: Map<String, ServerConfig>): List<Pair<String, String>> = m.map { e: Map.Entry<String, ServerConfig> -> e.key to e.value.toJson().toString() }
+        fun hops(m: Map<String, List<ServerConfig>>): List<Pair<String, List<String>>> =
+            m.map { e: Map.Entry<String, List<ServerConfig>> -> e.key to e.value.map { x: ServerConfig -> x.toJson().toString() } }
+
+        store.saveSelection(Store.POOL_ID)
+        val pool = store.buildPlan() as ConnectionPlan.Pool
+        assertEquals(text(expectServers), text(pool.serversById))
+        assertEquals(hops(expectChains), hops(pool.chainsById))
+
+        store.profiles.add(RoutingProfile("rp-x", "X", rules = listOf(
+            RouteRule("domain", "example.com", "grp-1"), RouteRule("domain", "example.org", "chain:c1")), def = "b"))
+        store.saveSelection(Selection.forProfile("rp-x"))
+        val adv = store.buildPlan() as ConnectionPlan.Advanced
+        assertEquals(text(expectServers), text(adv.serversById))
+        assertEquals(hops(expectChains), hops(adv.chainsById))
+        assertEquals(listOf("grp-1", "chain:c1"), adv.rules.map { r: RouteRule -> r.target })
+        assertEquals("b", adv.def)
+
+        // a server's, a group's and a chain's plan: what they were
+        store.saveSelection("a")
+        assertEquals(srv("a").toJson().toString(), (store.buildPlan() as ConnectionPlan.Single).server.toJson().toString())
+        store.saveSelection("grp-1")
+        assertEquals(recs.getValue("grp-1").toJson().toString(), (store.buildPlan() as ConnectionPlan.Single).server.toJson().toString())
+        store.saveSelection("chain:c1")
+        assertEquals(expectChains.getValue("c1").map { x: ServerConfig -> x.toJson().toString() },
+            (store.buildPlan() as ConnectionPlan.Chain).members.map { x: ServerConfig -> x.toJson().toString() })
     }
 }

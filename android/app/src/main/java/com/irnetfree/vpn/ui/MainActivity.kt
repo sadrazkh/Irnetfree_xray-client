@@ -941,7 +941,7 @@ private fun HomeScreen(store: Store) {
             Text(
                 when {
                     srv != null -> badge(srv.protocol) + " · " + t("exit.tapChange")
-                    grp != null -> configsWord(Groups.sizeOf(store.groupRecord(grp.id))) + " · " + strategyWord(grp.strategy).lowercase() + " · " + t("exit.tapChange")
+                    grp != null -> configsWord(store.groupSize(grp.id)) + " · " + strategyWord(grp.strategy).lowercase() + " · " + t("exit.tapChange")
                     viaBase != null -> tf("exit.via", "name" to targetWord(store, viaBase)) + " · " + t("exit.tapChange")
                     else -> t("exit.tapChange")
                 },
@@ -1811,7 +1811,7 @@ private fun needsNotificationAsk(ctx: Context, store: Store): Boolean =
                 .forEach { c: ChainConfig -> add("chain:${c.id}" to "⛓ ${c.name}") }
             // a group (Groups.kt) is selected by its bare id, like a server
             store.groups.forEach { g: GroupConfig ->
-                val n = Groups.sizeOf(store.groupRecord(g.id))
+                val n = store.groupSize(g.id)
                 if (n > 0 && Modules.pickerShows(mods, Modules.GROUPS, g.id, selKey)) add(g.id to "⧉ ${g.name} · ${configsWord(n)}")
             }
         }
@@ -3983,7 +3983,7 @@ private fun chainHopLabel(store: Store, id: String): Pair<String, Boolean> {
     val s = store.serverById(id)
     if (s != null) return Pair(s.name, true)
     val g = store.groupById(id) ?: return Pair(if (Groups.isGroupId(id)) t("chain.missingGroup") else t("chain.missingServer"), false)
-    return if (store.groupRecord(id) != null) Pair("⧉ ${g.name}", true) else Pair("⧉ " + tf("chain.groupEmpty", "name" to g.name), false)
+    return if (store.groupSize(id) > 0) Pair("⧉ ${g.name}", true) else Pair("⧉ " + tf("chain.groupEmpty", "name" to g.name), false)
 }
 
 /** What can be added to [c]: every server and every group with a server left, not already in it (groups while their extension is installed). */
@@ -3999,7 +3999,7 @@ private fun chainHopOptions(store: Store, c: ChainConfig): List<Pair<String, Str
  */
 private fun groupOptions(store: Store, keep: String = ""): List<Pair<String, String>> {
     val mods = store.modules
-    return store.groups.filter { g: GroupConfig -> store.groupRecord(g.id) != null && Modules.pickerShows(mods, Modules.GROUPS, g.id, keep) }
+    return store.groups.filter { g: GroupConfig -> store.groupSize(g.id) > 0 && Modules.pickerShows(mods, Modules.GROUPS, g.id, keep) }
         .map { g: GroupConfig -> g.id to "⧉ ${g.name}" }
 }
 
