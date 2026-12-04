@@ -19,12 +19,14 @@ const { spawnSync } = require('node:child_process');
 const { parseSha256Sums, sha256File } = require('../src/main/appUpdate');
 
 const YML = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'release.yml'), 'utf8');
+// The desktop build: release.yml's `build` job calls this workflow (since v1.48.0, B15).
+const PACKAGE_YML = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'package.yml'), 'utf8');
 
-/** The `- name: Checksums` step of the build job: its keys and its `run: |` script. */
+/** The `- name: Checksums` step of the desktop build: its keys and its `run: |` script. */
 function checksumStep() {
-  const lines = YML.split(/\r?\n/);
+  const lines = PACKAGE_YML.split(/\r?\n/);
   const start = lines.findIndex(l => /^ {6}- name: Checksums\s*$/.test(l));
-  assert.ok(start >= 0, 'release.yml has a "Checksums" step');
+  assert.ok(start >= 0, 'package.yml has a "Checksums" step');
   const keys = {};
   const run = [];
   let inRun = false;
@@ -568,9 +570,50 @@ test('one job publishes the release, after the tests and every build, and only i
   // nothing else publishes or writes
   assert.equal((yml.match(/action-gh-release/g) || []).length, 1, 'one publishing step in the whole workflow');
   assert.equal((yml.match(/contents: write/g) || []).length, 1, 'one job with write access');
-  for (const job of ['build', 'android', 'openwrt']) {
+  for (const job of ['android', 'openwrt']) {
     assert.match(releaseJob(job), /if-no-files-found: error/, `${job}: a job that built nothing fails, instead of leaving its files out`);
   }
+  // the desktop installers: package.yml, called, and it can neither publish nor write
+  assert.match(releaseJob('build'), /^ {4}uses: \.\/\.github\/workflows\/package\.yml$/m);
+  const pkg = PACKAGE_YML.replace(/\r\n/g, '\n');
+  assert.match(pkg, /^ {2}workflow_call:/m, 'package.yml can be called by the release');
+  assert.match(pkg, /^permissions:\n {2}contents: read\n/m);
+  assert.doesNotMatch(pkg, /action-gh-release|contents: write|--publish (?!never)/, 'package.yml publishes nothing');
+  assert.match(pkg, /name: IRNetFree-\$\{\{ matrix\.os \}\}\n[\s\S]*if-no-files-found: error/, 'a leg that built nothing fails, instead of leaving its files out');
+  for (const os of ['windows-latest', 'macos-latest', 'ubuntu-latest']) {
+    assert.match(pkg, new RegExp(`- os: ${os}\\n`), `package.yml builds on ${os}, whose artifact the publish job takes by name`);
+  }
+});
+
+/*
+ * Packaging runs before a tag (v1.48.0; plan 07 B15). Until then electron-builder
+ * ran only in release.yml, on a tag: a broken package was first seen in a release
+ * run. Now package.yml builds and reads all three on a push that touches what the
+ * packaging reads, and the release builds by calling it, so the two cannot drift.
+ */
+test('the desktop packages are built and read before any tag, by the same workflow the release calls', () => {
+  const pkg = PACKAGE_YML.replace(/\r\n/g, '\n');
+  const on = pkg.slice(pkg.indexOf('\non:\n'), pkg.indexOf('\npermissions:'));
+  assert.match(on, /^ {2}push:\n {4}branches: \['\*\*'\]\n {4}paths:\n/m, 'every branch, never a tag (the release calls it on a tag)');
+  for (const p of ['package.json', 'package-lock.json', 'bin/**', 'assets/**', 'native/macos/**', 'scripts/build-mac-native.js',
+    'scripts/verify-mac-native.js', 'scripts/gen-icons.js', 'scripts/check-desktop-package.js', '.github/workflows/package.yml']) {
+    assert.ok(on.includes(`      - '${p}'\n`), `a change to ${p} builds the packages`);
+  }
+  assert.match(on, /^ {2}workflow_dispatch:/m);
+  // exactly the lock's packages, with npm's download cache
+  assert.match(pkg, /run: npm ci\n/);
+  assert.doesNotMatch(pkg, /run: npm install/);
+  assert.match(pkg, /uses: actions\/setup-node@v4\n {8}with:\n {10}node-version: '\d+'\n(?: {10}#[^\n]*\n)* {10}cache: npm\n/);
+  // the contents are read before anything is uploaded
+  const check = pkg.indexOf('run: node scripts/check-desktop-package.js dist ${{ matrix.platform }}');
+  const build = pkg.indexOf('run: ${{ matrix.build }}');
+  const upload = pkg.indexOf('- name: Upload build artifacts');
+  assert.ok(build > 0 && check > build && upload > check, 'built, then read, then uploaded');
+  for (const [os, platform, flag] of [['windows-latest', 'win', 'win'], ['macos-latest', 'mac', 'mac'], ['ubuntu-latest', 'linux', 'linux']]) {
+    assert.match(pkg, new RegExp(`- os: ${os}\\n {12}platform: ${platform}\\n {12}build: npx electron-builder --${flag} --publish never\\n`));
+  }
+  // and the release has no electron-builder of its own any more
+  assert.doesNotMatch(YML, /electron-builder/);
 });
 
 test('the build logs stay with the run, and the APK has a checksum file', () => {
@@ -582,9 +625,13 @@ test('the build logs stay with the run, and the APK has a checksum file', () => 
 
 test('no checkout leaves the token behind, and the signing job runs third-party actions by commit', () => {
   const yml = YML.replace(/\r\n/g, '\n');
-  const checkouts = yml.split('uses: actions/checkout@').length - 1;
-  const kept = (yml.match(/uses: actions\/checkout@v4\n {8}with:\n(?: {10}#[^\n]*\n)* {10}persist-credentials: false/g) || []).length;
-  assert.equal(kept, checkouts, 'every checkout says persist-credentials: false');
+  // release.yml and the desktop build it calls (package.yml)
+  for (const [name, text] of [['release.yml', yml], ['package.yml', PACKAGE_YML.replace(/\r\n/g, '\n')]]) {
+    const checkouts = text.split('uses: actions/checkout@').length - 1;
+    const kept = (text.match(/uses: actions\/checkout@v4\n {8}with:\n(?: {10}#[^\n]*\n)* {10}persist-credentials: false/g) || []).length;
+    assert.ok(checkouts > 0, `${name} checks out`);
+    assert.equal(kept, checkouts, `${name}: every checkout says persist-credentials: false`);
+  }
   const android = releaseJob('android');
   for (const action of ['android-actions/setup-android', 'gradle/actions/setup-gradle', 'nttld/setup-ndk']) {
     assert.match(android, new RegExp(`uses: ${action.replace(/\//g, '\\/')}@[0-9a-f]{40} # v\\d`), `${action} is pinned to a commit in the job that holds the release key`);
@@ -593,7 +640,7 @@ test('no checkout leaves the token behind, and the signing job runs third-party 
 });
 
 test('every job has a time limit (a hang once ran for an hour)', () => {
-  for (const name of ['release.yml', 'test.yml', 'native-macos.yml']) {
+  for (const name of ['release.yml', 'test.yml', 'native-macos.yml', 'package.yml']) {
     const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', name), 'utf8').replace(/\r\n/g, '\n');
     const jobs = yml.slice(yml.indexOf('\njobs:\n') + 7).split(/\n(?= {2}[\w-]+:\n)/);
     for (const job of jobs) {
