@@ -259,7 +259,7 @@ Status values follow the rules: **Verified in code** means the current code does
 - **Alternatives considered:** only the smaller size; only the skip (OQ-24 offered either).
 - **Consequences / limitations:** a 200 KB upload is a coarser figure on a fast link than 800 KB was [A]. An upload that runs and fails is still ×.
 - **Do not change without reconsidering:** an upload that was not run is never shown as a number or a failure.
-- **Status:** Verified in code and in tests (`net/DiagnosticsTest`, passed in CI run 47310790151). Not run on a phone.
+- **Status:** Verified in code and in tests (`net/DiagnosticsTest`, passed in CI runs 47310790151 and 47317392936). Not run on a phone.
 
 ## D-038: Each subscription's auto-update switch is real; the interval stays 60 minutes  (2026-12-04)
 - **Context:** Android stored `Subscription.autoUpdate` and read it nowhere, and `AppSettings.autoUpdateInterval` had no control (plan 04 C12, OQ-23). The desktop's timer refreshes only subscriptions whose `autoUpdate` is on (`subscription.js` `startAuto`), and each card has its switch.
@@ -267,7 +267,7 @@ Status values follow the rules: **Verified in code** means the current code does
 - **Alternatives considered:** drop the field (rejected by the owner); add an interval control (not wanted).
 - **Consequences / limitations:** the refresh buttons fetch a subscription whose switch is off. The desktop's `startAuto` filter treats a record without the field as off; the desktop half, plan 06 I9, is phase 7's.
 - **Do not change without reconsidering:** a subscription whose switch is off is never fetched by auto-update.
-- **Status:** Verified in code and in tests (`SubRefreshTest …_C12`, passed in CI run 47310790151). Not run on a phone.
+- **Status:** Verified in code and in tests (`SubRefreshTest …_C12`, passed in CI runs 47310790151 and 47317392936). Not run on a phone.
 
 ## D-037: A Reconnect is a hard reconnect that never leaks  (2026-12-03)
 - **Context:** the owner reported that when the network or the app gets into a bad state, Reconnect does not fix it, and the Disconnect + Connect that does leaks; Android users reported frequent drops. A read-only investigation found the state a Reconnect left broken (stale server addresses, a recovery lock without a timeout, a network watcher blind to some changes), no stall rebuild on the desktop, traffic direct during every rebuild with the kill switch off, and an Android stall watch that rebuilt some routing plans in a loop.
