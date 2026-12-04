@@ -24,9 +24,11 @@ const SERVICE = text('service');
  */
 function both(start, end) {
   const level = (s) => s.split('\n').map((l) => l.trim()).join('\n');
+  // a piece plan 01 Part B moved into a src/main/host/*.js factory closes two spaces in, as in service.js
+  const close = (file, own) => end || (text(file).includes(start) ? own : '\n  }\n');
   return [
-    ['main.js', level(sliceBetween('main', start, end || '\n}\n'))],
-    ['service.js', level(sliceBetween('service', start, end || '\n  }\n'))]
+    ['main.js', level(sliceBetween('main', start, close('main', '\n}\n')))],
+    ['service.js', level(sliceBetween('service', start, close('service', '\n  }\n')))]
   ];
 }
 // The service answers names through a test seam; main.js through trustedDns itself.

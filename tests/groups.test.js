@@ -261,7 +261,9 @@ test('the backup carries groups; a restore merges them by id, without the member
 });
 
 test('wired: main.js and the router keep groups beside the servers in a plan, answer groups:list / groups:set, give app:init its groups; the bridges call them', () => {
-  for (const [label, src] of [['main.js', R('src', 'main', 'main.js')], ['service.js', R('src', 'server', 'service.js')]]) {
+  // each host with the code it shares since plan 01 Part B (buildPlan: host/connectPrep.js)
+  const { withShared } = require('./hostSource');
+  for (const [label, src] of [['main.js', withShared('main')], ['service.js', withShared('service')]]) {
     assert.match(src, /Object\.assign\(serversById, groupRecordsById\(getGroups\(\), Object\.assign\(\{\}, serversById\)\)\);/, label);
     assert.match(src, /groups: getGroups\(\),\n\s*pool: getPool\(\),/, `${label}: app:init`);
     assert.match(src, /isGroupRecord\(server\)\) return \{ ok: false, na: true/, `${label}: ping:tcp`);

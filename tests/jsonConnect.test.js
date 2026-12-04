@@ -18,7 +18,7 @@ const path = require('node:path');
 const H = require('./serviceHarness');
 const { importJson } = require('../src/main/jsonImport');
 const { muxCandidates } = require('../src/main/mux');
-const { text, sliceBetween } = require('./hostSource');
+const { text, sliceBetween, withShared } = require('./hostSource');
 
 process.setMaxListeners(40);   // every service registers its own exit hook
 test.after(H.cleanupDirs);
@@ -128,7 +128,8 @@ test('the router enters a JSON server where it really dials: the chain fixture a
 });
 
 test('both mirrors take a server’s entry addresses from entryAddressesOf — a link server’s address as always, a JSON server’s entries, a raw one’s whole config', () => {
-  for (const [label, end] of [['main.js', '\n}\n'], ['service.js', '\n  }\n']]) {
+  // buildPlan is both hosts' since plan 01 Part B step 4 (host/connectPrep.js, closing two spaces in)
+  for (const [label, end] of [['main.js', '\n  }\n'], ['service.js', '\n  }\n']]) {
     const body = level(sliceBetween(label, 'function buildPlan(serverId, settings) {', end));
     assert.equal(/\.address\)/.test(body), false, `${label}: no entry read off a record's address any more`);
     assert.match(body, /if \(tg === 'chain'\) \{ if \(legacyChain\[0\]\) entryAddrs\.push\(\.\.\.entryAddressesOf\(legacyChain\[0\]\)\); return; \}/, label);
@@ -138,7 +139,7 @@ test('both mirrors take a server’s entry addresses from entryAddressesOf — a
     assert.match(body, /entryAddrs = entryAddressesOf\(legacyChain\[0\]\);/, label);
   }
   // a raw connect's entries are its whole config's — only where raw runs (rawApplies)
-  for (const src of [MAIN, SERVICE]) assert.match(src, /entryAddrs = entryAddressesOf\(server, rawApplies\(server, settings, RAW_OPTS\)\);/);
+  for (const src of [withShared('main'), withShared('service')]) assert.match(src, /entryAddrs = entryAddressesOf\(server, rawApplies\(server, settings, RAW_OPTS\)\);/);
   assert.match(MAIN, /^const RAW_OPTS = \{ openwrt: false \};$/m);
   assert.match(SERVICE, /^ {2}const RAW_OPTS = \{ openwrt: OPENWRT \};$/m);
 });
