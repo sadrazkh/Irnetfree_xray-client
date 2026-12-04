@@ -18,12 +18,17 @@ const { spawnSync } = require('node:child_process');
 
 const GUEST = fs.readFileSync(path.join(__dirname, '..', 'openwrt', 'ci', 'guest-smoke.sh'), 'utf8').replace(/\r\n/g, '\n');
 
+// Not on macOS: its /bin/sh is bash 3.2 over BSD tools, further from the guest's busybox than GNU's or Git's,
+// and these failed there twice (runs 47315253544 and 47318979022, a bare `sed -i` shimmed in between) while
+// passing on Linux and Windows; the job's log, which would say why, needs a sign-in. Linux CI runs them.
 function findSh() {
+  if (process.platform === 'darwin') return null;
   if (process.platform !== 'win32') return '/bin/sh';
   for (const p of ['C:/Program Files/Git/usr/bin/sh.exe', 'C:/Program Files/Git/bin/sh.exe']) if (fs.existsSync(p)) return p;
   return null;
 }
 const SH = findSh();
+const NO_SH = process.platform === 'darwin' ? 'not on macOS: its sh and tools are not the guest\'s (see findSh)' : 'no POSIX sh here';
 
 function slice(from, to) {
   const a = GUEST.indexOf(from);
@@ -46,18 +51,12 @@ function tmpdir(t) {
   return d;
 }
 const shPath = (p) => p.replace(/\\/g, '/');
-// The guest's busybox sed, like GNU sed, takes a bare `-i`; macOS's BSD sed reads the next word as a backup
-// suffix (`-i ''` for none), so the script's line fails there as written. The shim gives it the guest's meaning.
-const SED_SHIM = process.platform === 'darwin'
-  ? `sed() { if [ "$1" = "-i" ]; then shift; command sed -i '' "$@"; else command sed "$@"; fi; }`
-  : '';
 
 function run(t, body, feeds = DOWNLOADS) {
   const d = tmpdir(t);
   fs.writeFileSync(path.join(d, 'distfeeds.conf'), feeds);
   const script = [
     'set -eu',
-    SED_SHIM,
     `opkg() { echo "opkg $*" >> '${shPath(path.join(d, 'opkg.calls'))}'; }`,
     fnText().replace('feeds_to_archive() {', `FEEDS='${shPath(path.join(d, 'distfeeds.conf'))}'\nfeeds_to_archive() {`),
     body(shPath(d)),
@@ -70,7 +69,7 @@ function run(t, body, feeds = DOWNLOADS) {
 }
 
 test('a feed failure moves every feed to the archive host once, and says so', (t) => {
-  if (!SH) return t.skip('no POSIX sh here');
+  if (!SH) return t.skip(NO_SH);
   const r = run(t, () => 'feeds_to_archive; echo "first ok"; if feeds_to_archive; then echo "second moved"; else echo "second: already there"; fi');
   assert.match(r.stdout, /downloads\.openwrt\.org failed: the feeds use archive\.openwrt\.org for the rest of this run \(KI-088\)/, r.stderr);
   assert.match(r.stdout, /^first ok$/m);
@@ -93,7 +92,7 @@ function installer(answers) {
 const FEED_FAIL = { out: ' * opkg_download: Failed to download https://downloads.openwrt.org/releases/23.05.5/x.ipk, wget returned 8.', rc: 6 };
 
 test('an installer that failed on a feed download runs once more, from the archive host', (t) => {
-  if (!SH) return t.skip('no POSIX sh here');
+  if (!SH) return t.skip(NO_SH);
   const r = run(t, installer([FEED_FAIL, { out: 'IRNetFree is installed and running.', rc: 0 }]));
   assert.match(r.stdout, /wget returned 8/, 'the first run\'s output is shown');
   assert.match(r.stdout, /the installer again, from the archive host/);
@@ -103,7 +102,7 @@ test('an installer that failed on a feed download runs once more, from the archi
 });
 
 test('any other installer failure stays a failure, with its own exit code and no second run', (t) => {
-  if (!SH) return t.skip('no POSIX sh here');
+  if (!SH) return t.skip(NO_SH);
   const r = run(t, installer([{ out: 'postinst did not finish', rc: 3 }]));
   assert.match(r.stdout, /the installer failed \(exit 3\)/);
   assert.equal(r.status, 3);
@@ -113,7 +112,7 @@ test('any other installer failure stays a failure, with its own exit code and no
 });
 
 test('a feed failure when the feeds are already on the archive host fails the run', (t) => {
-  if (!SH) return t.skip('no POSIX sh here');
+  if (!SH) return t.skip(NO_SH);
   const archive = DOWNLOADS.replace(/downloads\.openwrt\.org/g, 'archive.openwrt.org');
   const r = run(t, installer([FEED_FAIL]), archive);
   assert.match(r.stdout, /the installer failed \(exit 6\)/);
