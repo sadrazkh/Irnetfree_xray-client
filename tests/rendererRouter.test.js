@@ -18,7 +18,7 @@ const vm = require('node:vm');
 
 const R = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', f), 'utf8');
 const HTML = R('index.html');
-const APP = R('app.js');
+const APP = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
 const I18N = R('i18n.js');
 const CSS = ['styles.css', 'home.css', 'lists.css', 'routing.css', 'settings.css', 'skins.css'].map(R).join('\n');
 

@@ -14,8 +14,8 @@
  * `cost`, the last read's figures, for deciding whether to turn the option off.
  */
 (() => {
-  const t = (key) => window.i18n.t(key);
-  const fill = (s, map) => String(s).replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : m));
+  // the renderer's shared helpers (ui.js, loaded before this file: UI-13) — one copy, not this file's own
+  const { t, fill, el, bytesText } = window.IRNF_UI;
   const REFRESH_MS = 5000;
   /** The rows drawn until "show more"; the page stays readable, the rest stay a click away. */
   const FIRST_ROWS = 15;
@@ -29,21 +29,8 @@
   const ui = { host: null, hooks: {}, parts: null, range: '7', device: '', devicesDrawn: '', data: null, timer: null, seq: 0, showAll: false, armed: 0 };
   const hook = (name, ...a) => (typeof ui.hooks[name] === 'function' ? ui.hooks[name](...a) : undefined);
 
-  function el(tag, cls, text) {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  }
+  // el, bytesText: ui.js's (bytesText is fmtBytes: binary units up to PB, one decimal)
 
-  /** Bytes as the app writes them everywhere (app.js fmtBytes): binary units, one decimal. */
-  function bytesText(n) {
-    let v = Number(n) || 0;
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let i = 0;
-    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-    return (i === 0 ? Math.round(v) : v.toFixed(1)) + ' ' + units[i];
-  }
   /** A share as a person reads it: one decimal under 10 %, none above; '<0.1' for a sliver. */
   function shareText(part, total) {
     if (!(total > 0)) return '0%';

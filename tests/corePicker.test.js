@@ -739,7 +739,7 @@ test('every class the picker builds with is styled, in both themes’ tokens onl
 
 /* ------------------------------ the page around it (app.js, index.html) ------------------------------ */
 
-const APP = R('src', 'renderer', 'app.js');
+const APP = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
 const HTML = R('src', 'renderer', 'index.html');
 const rendererSource = require('./rendererSource');
 /** A top-level (async) function of the renderer scripts, as source, by counting braces (tests/rendererSource.js). */

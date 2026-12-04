@@ -18,8 +18,11 @@ const { parseMany, parseLink, unreadLinkKeys, unreadText, makeWireguardServer, m
 const { createRouteWatch, deadRouteNotice } = require('../main/routeWatch');
 const { createRebuildPolicy, STALLED } = require('../main/host/rebuildPolicy');   // how often a connection is rebuilt by itself (both hosts)
 const { verifyTunnel } = require('../main/host/reconnect');                       // the check after a rebuild (both hosts)
+const { createStoreView } = require('../main/host/storeView');                    // the store's settings, groups, chains, pool, profiles and migrations (both hosts)
+const { createConnectPrep } = require('../main/host/connectPrep');                // the plan, pins, names and LAN address a connect works out first (both hosts)
+const { createConnState } = require('../main/host/connState');                    // the connection as one fact: status, snapshot, core-change guard (both hosts)
 const { pathReadsHello, wouldCut } = require('../main/helloCut');
-const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, wgEndpointHosts, pinnedEntryIps, entryHosts, buildRawConfig, rawServerOf, rawModeNotes, entryAddressesOf, rawApplies, dialerTagsOf, unreadableRuleNote } = require('../main/configBuilder');
+const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, pinnedEntryIps, buildRawConfig, rawServerOf, rawModeNotes, rawApplies, dialerTagsOf, unreadableRuleNote } = require('../main/configBuilder');
 const { latencyTest, testsAlone, udpOnly } = require('../main/latencyTest');
 const { adapterDnsServers, guardPeers, resolverIp, routerDnsTuning } = require('../main/dnsBuilder');
 const { buildSingboxConfig } = require('../main/singboxBuilder');
@@ -28,12 +31,12 @@ const { chooseEngine, testEngineFor, isSingboxOnly, singboxOnlyError } = require
 const { spoofsSni, singboxSpoofs, spoofElevated, sniSpoofError } = require('../main/sniSpoof');
 const { muxMode, muxCandidates, decideMux, probeMux, rememberVerdicts, markRecheck, muxFingerprint, PROBE_PARALLEL } = require('../main/mux');
 const { resolveHost } = require('../main/trustedDns');
-const { fetchLeafPin, pinTargets, directServers, staleCertPins, recheckDue, PinWatch } = require('../main/certPin');
+const { directServers, PinWatch } = require('../main/certPin');
 const { assetStatus: scanAssets, downloadedFileNames } = require('../main/assets');
 const { geoTokensOf, checkGeoTokens } = require('../main/geoCheck');
 const { XrayManager, getFreePort, getFreePorts, versionBelow, portKeeper } = require('../main/xrayManager');
-const { refusalOf } = require('../main/host/refusal');   // what a connect says when the core did not pass its config (both hosts)
-const { routedWgResolvers } = require('../main/host/planInfo');   // the "managed DNS off" warning's resolvers (both hosts)
+const { refusalOf, refusal } = require('../main/host/refusal');   // what a connect says when the core did not pass its config (both hosts)
+const { routedWgResolvers, planServerIds, dialChanged, wgEndpointOf } = require('../main/host/planInfo');   // what a plan dials, the "managed DNS off" warning's resolvers (both hosts)
 const { setSystemProxy, useProxyJournal, repairSystemProxy, restoreSystemProxySync } = require('../main/sysproxy');
 const { tcpPing, httpThroughProxy, uploadThroughProxy, ipInfo, pLimit } = require('../main/netutils');
 const { Store } = require('../main/store');
@@ -56,12 +59,11 @@ const { GroupEvictor } = require('../main/groupEvict');
 const { applyLive } = require('../main/groupLive');
 const { UsageMeter, grandTotal, usageKeepIds } = require('../main/usage');
 const { Downloader } = require('../main/downloader');
-const { listProcesses, collectProcessIps, pruneProcCache, ProcWatcher } = require('../main/procRouter');
+const { listProcesses, ProcWatcher } = require('../main/procRouter');
 const { pendingReconnectKeys, snapshotApplied } = require('../main/settingsMeta');
-const { migrateSettings } = require('../main/settingsMigrate');
 // the extensions (installed or not, in use or not) — the renderer's own registry
 const MODS = require('../renderer/modules');
-const { migrateProfiles, mirrorToSettings, mirrorFromSettings, isAdvancedSelection, profileIdOf, selectionIdOf, resolveBaseTargets, advancedTargets, resolveProcessRules, liveRoutingOf, routingPendingKeys } = require('../main/routingProfiles');
+const { mirrorFromSettings, isAdvancedSelection, profileIdOf, selectionIdOf, liveRoutingOf, routingPendingKeys } = require('../main/routingProfiles');
 const { NetWatcher, fingerprint } = require('../main/netWatcher');
 const { createWanWatcher, decide: decideWanChange } = require('../main/wanWatch');
 const { exportBundle, importBundle } = require('../main/backup');
@@ -69,7 +71,7 @@ const { createRouteShareApi } = require('../main/routeShare');
 const { AssetUpdater } = require('../main/assetUpdater');
 const { CORE_IDS, createCoreVersionsApi } = require('../main/coreVersions');
 const { warpHandler } = require('../main/warp');
-const { normalizeGroups, groupRecordsById, isGroupRecord, serversOf } = require('../main/groups');
+const { normalizeGroups, groupRecordsById, isGroupRecord } = require('../main/groups');
 // several internets used together: the settings' shape, the machine's internets, and each one's data cap
 const { normalizeMultiWan } = require('../main/multiWan');
 const netLinks = require('../main/netLinks');
@@ -113,120 +115,8 @@ function waitForLocalPort(port, ms, opts = {}) {
   })();
 }
 
-const DEFAULT_SETTINGS = {
-  // the 30000s, away from the 10808/10809/10085 every other Xray client takes
-  // (v2rayN, v2rayNG, Nekoray…): two clients on one machine fought over them.
-  // A store from before keeps its own choices — settingsMigrate.js moves only
-  // the old defaults, once (`portsMoved`).
-  socksPort: 30808,
-  httpPort: 30809,
-  allowLan: false,           // loopback only, like the desktop. `ssh -L` reaches a loopback
-                             // bind fine; 0.0.0.0 would make the auth-less SOCKS port an
-                             // open relay on a VPS. The user opts in under Settings → LAN.
-  routingMode: 'global',
-  blockAds: true,
-  enableSniffing: true,
-  // name resolution (see dnsBuilder.js): remote over DoH through the tunnel,
-  // an in-country resolver for bypass modes, every port-53 packet answered by
-  // the core. `dnsManaged:false` restores the old "use these servers" behaviour.
-  dnsManaged: true,
-  dnsRemote: ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
-  dnsDirect: ['178.22.122.100', '185.51.200.2'],
-  ipv6: false,
-  logLevel: 'warning',
-  apiPort: 30085,
-  directPorts: [],           // local ports that leave outside the VPN (directPorts.js)
-  siteUsage: false,          // traffic by site (siteUsage.js): the API and the sniff, only when asked
-  portsMoved: true,
-  systemProxy: false,        // headless: no desktop session to set a system proxy for
-  // Whole-system tunnelling is the point of the app, so it is the default.
-  // It needs a backend (sing-box, or the legacy tun2socks) and admin rights;
-  // when either is missing the connect refuses with a message that says what
-  // to install rather than silently falling back to proxy-only, which looked
-  // like it had worked while half the machine was still outside the tunnel.
-  tunMode: true,
-  // TUN backend: sing-box (auto_route, v4+v6) when installed, else tun2socks.
-  // 'native-macos' is opt-in only, on every platform and every build: its root
-  // LaunchDaemon is registered from Settings, never by a default that would
-  // change under a Mac user who never opened this page.
-  tunBackend: 'sing-box',
-  // leak guard under TUN: 'off' | 'standard' (adapter DNS override) | 'strict'
-  // (+ strict_route and a firewall for everything off the tunnel)
-  leakGuard: 'standard',
-  // who answers DNS inside the sing-box TUN (tunSingbox.tunDnsModeFor): 'app' —
-  // sing-box 1.14+ gets dns_mode "disabled" and every query reaches Xray — or
-  // 'core', sing-box's own default (1.14+: it answers them itself). Never 'core'
-  // under the strict guard; the router's is always the app's.
-  singboxDns: 'app',
-  // proxy mode only: block outbound UDP except :53 on physical adapters (WebRTC)
-  blockUdpInProxyMode: false,
-  // per-app split under the sing-box TUN (see tunApps.js): 'off' | 'exclude'
-  // (these apps go around the tunnel) | 'only' (only these apps use it), over
-  // process names as the OS shows them. Refused without sing-box, and refused
-  // at the strict guard level, which promises nothing leaves outside the tunnel.
-  tunAppMode: 'off',
-  tunApps: [],
-  // …and the config each listed app rides (see main.js; never on a router — no process behind a forwarded packet)
-  tunAppTargets: {},
-  autoUpdateSubs: true,
-  autoUpdateInterval: 60,
-  customRules: [],
-  advancedRouting: false,
-  // apply routingMode (bypass Iran/China…) UNDER the advanced rules as well —
-  // off keeps the old behaviour, where advanced routing ignored the mode
-  advancedUseMode: false,
-  routeRules: [],
-  routeDefault: '',
-  procRouteWatch: false,
-  killSwitch: false,
-  // recover automatically when the machine's network changes (read live, so it
-  // needs no reconnect to take effect)
-  autoReconnectOnNetworkChange: true,
-  // desktop notifications for drops, recoveries and the kill switch (read live)
-  notifications: true,
-  // start with the OS (desktop-only) and connect to the last server on launch
-  launchAtLogin: false,
-  autoConnect: false,
-  // OpenWrt gateway: the devices (by MAC) that go around the tunnel. Applied
-  // live to the running gateway — deliberately NOT a reconnect key.
-  lanBypassMacs: [],
-  // OpenWrt gateway: refuse QUIC (UDP 443) from the LAN so browsers use TCP,
-  // which every proxy carries. Applied live. The router turns it on by default.
-  lanBlockQuic: false,
-  // weekly refresh of the downloaded files, never under a live tunnel — but a
-  // router, connected day and night, takes it in its quiet hours (03:00-05:00)
-  // and reloads its core on the new files (see assetUpdater below):
-  // 'off' | 'geo' (the data files only — the default) | 'all' (the cores too)
-  autoUpdateAssets: 'geo',
-  // which surfaces the window shows: 'simple' hides chains, the pool, the log
-  // page and the custom-rule editor. A view preference only — renderer-owned,
-  // never baked into a config, so it needs no reconnect.
-  uiMode: '',
-  // which of the three looks the window wears (renderer-only, like theme)
-  skin: 'console',
-  theme: 'dark',
-  defaultEngine: 'xray',
-  // several internets used together (multiWan.js): off, no links, until the
-  // user turns it on in Settings. Written into the config: a reconnect key
-  // (its data caps excepted — settingsMeta.js). The desktop's is the same.
-  multiWan: {
-    enabled: false,
-    mode: 'balance',
-    links: [],
-    split: { up: '', down: '' }
-  },
-  // the extensions installed (src/renderer/modules.js): id → true. A new
-  // store has none and is migrated already; a store from before gets what it
-  // uses, once (migrateModulesStore). The desktop's is the same.
-  modules: {},
-  modulesMigrated: true,
-  // mux on the servers' own outbounds (mux.js): 'auto' tests each ws /
-  // httpupgrade server once and muxes it where it works, 'on' every such
-  // server untested, 'off' never — the default: nothing changes unless the
-  // user turns it on. Written into the config: a reconnect key.
-  mux: 'off',
-  lang: 'fa'
-};
+// The settings a new store starts with: the desktop's, but no system proxy and Persian (host/defaultSettings.js).
+const { SERVER_DEFAULT_SETTINGS: DEFAULT_SETTINGS } = require('../main/host/defaultSettings');
 
 /** The official core the LAN's DNS plan was verified on (dnsBuilder.js: the hijack's `rules` form). */
 const CORE_DNS_VERIFIED = '26.3.27';
@@ -376,6 +266,26 @@ function createService(opts = {}) {
   const ring = createLogRing(500);   // the last 500 log lines and state changes, for LuCI (S7)
   const conn = { state: 'disconnected', reason: null, cause: null, attempt: 0, retryAt: null, since: null, serverId: null, label: null, engine: null, tun: false };
   const stamp = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+  // noteStatus, connSnapshot and coreChangeBlocked over `conn`, as on the desktop (host/connState.js).
+  // The router's own, after each transition: its cause, one ring line, and the kill switch's state.
+  const { noteStatus, connSnapshot, coreChangeBlocked } = createConnState({
+    conn,
+    live: {
+      get recovering() { return recovering; }, get recoverTimer() { return recoverTimer; },
+      get connectsInFlight() { return connectsInFlight; }, get xray() { return xray; }, get tun() { return tun; },
+      get store() { return store; }, get routeWatch() { return routeWatch; }
+    },
+    killSwitchState: () => killSwitchState(),
+    onTransition: (p) => {
+      conn.cause = p.cause || null;
+      const detail = [`cause=${conn.cause}`, `gen=${connGen}`];
+      if (conn.attempt) detail.push(`attempt=${conn.attempt}`);
+      if (p.reason) detail.push(`reason=${oneLine(p.reason)}`);
+      if (conn.state === 'error') detail.push(`error=${conn.reason}`);
+      ring.push(`${stamp()} status: ${conn.state} (${detail.join(', ')})${conn.state === 'connected' || conn.state === 'reconnecting' ? memLine() : ''}`);
+      publishKillSwitch();   // the gateway's up/down is what `blocking` follows
+    }
+  });
   // the service's own files under /proc (Linux); a test hands in fakes
   const readProc = deps.readProc || ((p) => fs.readFileSync(p, 'utf8'));
   /** node, the core and the gateway's sing-box, by pid (a process not running is absent). */
@@ -466,52 +376,6 @@ function createService(opts = {}) {
     outOfFilesAt = now;
     const text = openFilesText();
     send('log', { line: `Out of open files ("too many open files")${text ? ': ' + text : ''} — new connections from the LAN fail until some close`, level: 'error' });
-  }
-  /** The status event just told to the clients, folded into `conn`; one ring line per transition, with its cause. */
-  function noteStatus(p) {
-    if (!p || !p.state) return;
-    switch (p.state) {
-      case 'connecting':
-        // the rebuild inside a recovery is still the recovery, and a boot retry still "waiting"
-        Object.assign(conn, { state: recovering ? 'reconnecting' : 'connecting', reason: null, attempt: recovering ? conn.attempt : 0, retryAt: null, since: null, serverId: p.serverId || conn.serverId, tun: false });
-        break;
-      case 'waiting':
-        Object.assign(conn, { state: 'waiting', reason: p.reason == null ? conn.reason : oneLine(p.reason), attempt: p.attempt || 0, retryAt: p.retryInMs == null ? null : Date.now() + p.retryInMs, since: null, serverId: p.serverId || conn.serverId, tun: false });
-        break;
-      case 'connected':
-        Object.assign(conn, { state: 'connected', reason: null, attempt: 0, retryAt: null, since: Date.now(), serverId: p.serverId || null, label: p.label || null, engine: p.engine || null, tun: !!p.tun });
-        break;
-      case 'reconnecting':
-        Object.assign(conn, { state: 'reconnecting', reason: p.reason == null ? null : oneLine(p.reason), attempt: p.attempt || 0, retryAt: p.retryInMs ? Date.now() + p.retryInMs : null, since: null, tun: false });
-        break;
-      case 'reconnect-failed':
-        Object.assign(conn, { state: p.proxyUp ? 'connected' : 'error', reason: p.reason == null ? null : oneLine(p.reason), attempt: 0, retryAt: null, since: p.proxyUp ? conn.since : null, tun: false });
-        break;
-      case 'error':
-        Object.assign(conn, { state: 'error', reason: oneLine(p.message || p.error || 'error'), attempt: 0, retryAt: null, since: null, tun: false });
-        break;
-      case 'disconnected':
-        Object.assign(conn, { state: 'disconnected', reason: null, attempt: 0, retryAt: null, since: null, serverId: null, label: null, engine: null, tun: false });
-        break;
-      default: return;   // cleanup-failed: the state before it stands
-    }
-    conn.cause = p.cause || null;
-    const detail = [`cause=${conn.cause}`, `gen=${connGen}`];
-    if (conn.attempt) detail.push(`attempt=${conn.attempt}`);
-    if (p.reason) detail.push(`reason=${oneLine(p.reason)}`);
-    if (conn.state === 'error') detail.push(`error=${conn.reason}`);
-    ring.push(`${stamp()} status: ${conn.state} (${detail.join(', ')})${conn.state === 'connected' || conn.state === 'reconnecting' ? memLine() : ''}`);
-    publishKillSwitch();   // the gateway's up/down is what `blocking` follows
-  }
-  /** The connection, as one fact (see above): app:init.conn, the first event of every /events stream, LuCI's status. */
-  function connSnapshot() {
-    return {
-      state: conn.state, reason: conn.reason, cause: conn.cause, attempt: conn.attempt,
-      retryInMs: conn.retryAt == null ? null : Math.max(0, conn.retryAt - Date.now()),
-      since: conn.since, serverId: conn.serverId, label: conn.label, engine: conn.engine, tun: conn.tun,
-      routeNotice: routeWatch.notice(),
-      killSwitch: killSwitchState()
-    };
   }
 
   // to the clients only — for an event whose reason syslog already has
@@ -668,6 +532,22 @@ function createService(opts = {}) {
     }
   });
 
+  // What the store holds, read and migrated as on the desktop (host/storeView.js): the
+  // router's forced keys over every read of the settings, and the relay's own file among
+  // what the extensions count as in use.
+  const {
+    getSettings, getPool, getGroups, getChains, getRoutingProfiles, setRoutingProfiles,
+    migrateServers, migrateSettingsStore, migrateModulesStore, installModulesInUse, modulesData,
+    setSelection, activeProcNames, procRules, loadProcCache, saveProcCache, effectiveSettings
+  } = createStoreView({
+    store: () => store, defaults: DEFAULT_SETTINGS, forced: ROUTER_FORCED, send, pendingKeys,
+    modulesExtra: () => {
+      let remote = null;
+      try { remote = JSON.parse(fs.readFileSync(path.join(dataDir, 'remote.json'), 'utf8')); } catch { /* none, or not JSON */ }
+      return { remote };
+    }
+  });
+
   // A write only when the value really changes: an endless recovery on a
   // router must not rewrite store.json (flash) on every attempt.
   function setIfChanged(key, value) { if (store.get(key, undefined) !== value) store.set(key, value); }
@@ -676,19 +556,6 @@ function createService(opts = {}) {
     const moved = {};
     for (const [key, value] of Object.entries(values)) if (store.get(key, undefined) !== value) moved[key] = value;
     if (Object.keys(moved).length) store.assign(moved);
-  }
-
-  /**
-   * The config the picker points at, remembered on its own (see main.js):
-   * `activeServerId` is cleared at every start and `lastServerId` only moves
-   * on a connect, so every restart used to land on the first server. Written
-   * only when it moved, and coalesced — clicking down a list is a write per
-   * click, and on a router every write is flash.
-   */
-  function setSelection(id) {
-    const v = typeof id === 'string' && id ? id : null;
-    if (store.get('selectedServerId', null) !== v) store.setLazy('selectedServerId', v);
-    return v;
   }
 
   migrateServers();
@@ -933,12 +800,6 @@ function createService(opts = {}) {
     }
   }
 
-  /** The peer address a WireGuard outbound dials, for the message below. */
-  function wgEndpointOf(o) {
-    const peer = o.settings && o.settings.peers && o.settings.peers[0];
-    return (peer && peer.endpoint) || '';
-  }
-
   /**
    * A WireGuard that has sent and never been answered, said out loud once.
    * The core reports the failed handshake at [Debug], which nobody runs, so
@@ -1014,19 +875,6 @@ function createService(opts = {}) {
   function afterCoreChanged(component) {
     if (component === 'xray') xray.binPath = null;
     xray.forgetVersions();
-  }
-
-  /**
-   * A core is never replaced under a connection (the version picker's
-   * 'cores:install'): a core or the gateway up, a connect in flight, a recovery
-   * between its attempts, or a boot connect waiting for the WAN — anything the
-   * clients are shown as other than disconnected or an error.
-   */
-  function coreChangeBlocked() {
-    return connectsInFlight.size > 0 || recovering || !!recoverTimer
-      || !!store.get('activeServerId', null)
-      || !!(xray && xray.running) || !!(tun && tun.active)
-      || ['connecting', 'waiting', 'reconnecting', 'connected'].includes(conn.state);
   }
 
   // the version picker (Settings → Required files → Choose version): the handlers main.js has too
@@ -1199,9 +1047,6 @@ function createService(opts = {}) {
     ? sweepOrphans().catch(e => send('log', { line: 'Cleaning up after the previous run failed: ' + ((e && e.message) || e), level: 'warn' }))
     : Promise.resolve();
 
-  /* ----------------------------- settings / data ----------------------------- */
-  function getSettings() { return Object.assign({}, DEFAULT_SETTINGS, store.get('settings', {}), ROUTER_FORCED); }
-
   /* ----------------------------- the kill switch (K1–K6) ----------------------------- */
   // Armed ⇔ settings.killSwitch && connectIntent: the VPN is meant to be on —
   // by the user, or restored at boot. Armed, LAN devices' forwarded traffic to
@@ -1330,65 +1175,6 @@ function createService(opts = {}) {
   }
 
   /**
-   * One-time upgrade of the saved servers to the shape the current parser and
-   * config builder expect (see migrateStoredServer). Runs at startup and writes
-   * back, so it costs one pass over the list per launch at most — every later read
-   * of `servers` sees the migrated records without repeating the work.
-   *
-   * Silent on purpose: it has to run before anything reads `servers`, and at that
-   * point createService() has not returned, so no onEvent listener exists yet.
-   */
-  function migrateServers() {
-    const servers = store.get('servers', []);
-    if (!Array.isArray(servers) || !servers.length) return;
-    const migrated = servers.map(migrateStoredServer);
-    // migrateStoredServer returns the very same object when there is nothing to
-    // do, so this is false on every launch after the first.
-    if (!migrated.some((s, i) => s !== servers[i])) return;
-    store.set('servers', migrated);
-  }
-
-  /**
-   * Convert a pre-phase-2 `dns` setting into `dnsRemote` / `dnsDirect`. Runs
-   * before anything reads settings, writes only when something changed.
-   */
-  function migrateSettingsStore() {
-    const raw = store.get('settings', null);
-    const { settings, changed } = migrateSettings(raw);
-    if (changed) store.set('settings', settings);
-  }
-
-  /**
-   * What the extensions count as in use (modules.inUseOf): the store as it is
-   * now, and the relay's own file (remote/api.js keeps it apart, read-only here).
-   */
-  function modulesData(settings) {
-    let remote = null;
-    try { remote = JSON.parse(fs.readFileSync(path.join(dataDir, 'remote.json'), 'utf8')); } catch { /* none, or not JSON */ }
-    return { servers: store.get('servers', []), groups: getGroups(), chains: getChains(), pool: getPool(),
-      routingProfiles: store.get('routingProfiles', []), settings: settings || getSettings(), lanUsers: store.get('lanUsers', null), remote };
-  }
-
-  /** The extensions (modules.js), once — as main.js migrateModulesStore. */
-  function migrateModulesStore() {
-    const raw = store.get('settings', null);
-    const fresh = !raw || raw === DEFAULT_SETTINGS;
-    if (!fresh && raw.modulesMigrated === true) return;
-    const from = fresh ? {} : raw;
-    const modules = MODS.migrateModules(from, modulesData(Object.assign({}, DEFAULT_SETTINGS, from)));
-    if (fresh && !Object.keys(modules).length) return;
-    store.set('settings', Object.assign({}, fresh ? DEFAULT_SETTINGS : raw, { modules, modulesMigrated: true }));
-  }
-
-  /** After a backup restore: what it brought that this store now uses gets its extension too. */
-  function installModulesInUse() {
-    const s = getSettings();
-    const modules = MODS.installInUse(s.modules, MODS.inUseOf(modulesData(s)));
-    // installInUse only ever adds: a longer list is a change
-    if (Object.keys(modules).length > Object.keys(MODS.normalizeModules(s.modules)).length) store.set('settings', Object.assign({}, store.get('settings', {}), { modules }));
-  }
-
-  /**
    * v1.16.2, once per router (`routerRepair`): what a desktop backup restored
    * before v1.16.1 overwrote — the restore kept nothing of the router's then
    * (fix 9 came later). The owner's AC-1304 connected with bypass-ir's
@@ -1423,216 +1209,9 @@ function createService(opts = {}) {
     if (did.length) send('log', { line: `Router settings repaired once (a desktop backup restored before v1.16.1 had overwritten them): ${did.join('; ')} — each can be set back under Settings`, level: 'warn' });
   }
 
-  /** Groups (groups.js), as on the desktop. */
-  function getGroups() {
-    const groups = store.get('groups', []);
-    return Array.isArray(groups) ? groups : [];
-  }
-
-  function getChains() {
-    const chains = store.get('chains', null);
-    if (Array.isArray(chains)) return chains;
-    const legacy = store.get('chain', []) || [];
-    const seed = legacy.length >= 2 ? [{ id: 'chain-' + Date.now().toString(36), name: 'زنجیره ۱', members: legacy.slice() }] : [];
-    store.set('chains', seed);
-    return seed;
-  }
-
-  /** The routing profiles, migrated (see main.js): none stored yet → today's advanced-routing settings as `rp-default`, written once. */
-  function getRoutingProfiles() {
-    const { profiles, changed } = migrateProfiles({ stored: store.get('routingProfiles', null), settings: getSettings() });
-    if (changed) store.set('routingProfiles', profiles);
-    return profiles;
-  }
-
-  /** routing:setProfiles (see main.js): each normalized, rp-default mirrored into the settings. */
-  function setRoutingProfiles(list) {
-    if (!Array.isArray(list)) return { ok: false, error: 'not a list of profiles', profiles: getRoutingProfiles(), pendingReconnect: pendingKeys() };
-    const { profiles } = migrateProfiles({ stored: list, settings: getSettings() });
-    store.set('routingProfiles', profiles);
-    const stored = store.get('settings', {});
-    const mirrored = mirrorToSettings(profiles, stored);
-    if (mirrored !== stored) store.set('settings', mirrored);
-    return { ok: true, profiles, pendingReconnect: pendingKeys() };
-  }
-
-  function getPool() {
-    const raw = store.get('pool', []);
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(e => e && e.id).map(e => ({
-      id: String(e.id),
-      name: String(e.name || 'Proxy').trim() || 'Proxy',
-      target: String(e.target || ''),
-      socksPort: parseInt(e.socksPort, 10) || 0,
-      httpPort: parseInt(e.httpPort, 10) || 0,
-      enabled: e.enabled !== false
-    }));
-  }
-
-  /* ----------------------------- process routing ----------------------------- */
-  /**
-   * Process names referenced by advanced routing 'process' rules — the rules of
-   * the routing profile `serverId` connects (the live connection's when not
-   * given), else the settings' own (rp-default's mirror), as before.
-   */
-  function activeProcNames(settings, serverId) {
-    if (!settings || !settings.advancedRouting) return [];
-    return [...new Set(procRules(settings, serverId)
-      .filter(r => r && r.type === 'process' && r.value)
-      .map(r => String(r.value)))];
-  }
-
-  function procRules(settings, serverId) {
-    const id = serverId === undefined ? store.get('activeServerId', null) : serverId;
-    if (isAdvancedSelection(id)) {
-      const profiles = getRoutingProfiles();
-      const pid = profileIdOf(id, profiles);
-      const profile = pid && profiles.find(p => p.id === pid);
-      if (profile) return profile.rules || [];
-    }
-    return settings.routeRules || [];
-  }
-  const loadProcCache = () => store.get('procIpCache', {}) || {};
-  // Coalesced: the watcher rewrites this every 20 s for the life of a tunnel,
-  // and a save() rewrites the whole store (every server, fsync, rename) for it.
-  const saveProcCache = (c) => store.setLazy('procIpCache', c);
-
-  /** See main.js: the settings with `procIps` — what each process the connect's rules name uses now. */
-  async function effectiveSettings(serverId, base) {
-    const s = base || getSettings();
-    const names = activeProcNames(s, serverId);
-    if (!names.length) return s;
-    const cache = loadProcCache();
-    pruneProcCache(cache);
-    let ipsByName = {};
-    try { const r = await collectProcessIps(names, cache); ipsByName = r.ips; saveProcCache(cache); }
-    catch (e) { send('log', { line: 'Process routing resolve failed: ' + e.message, level: 'warn' }); }
-    const procIps = {};
-    for (const n of names) procIps[n] = ipsByName[n] || (cache[n] && cache[n].ips) || [];
-    return Object.assign({}, s, { procIps });
-  }
-
   /* ----------------------------- plan / config ----------------------------- */
-  // Mirrors main.js buildPlan() / buildActive(). Kept in sync deliberately
-  // (duplicated so the desktop app stays untouched).
-  function buildPlan(serverId, settings) {
-    const servers = store.get('servers', []);
-    const serversById = {};
-    for (const s of servers) serversById[s.id] = s;
-    // groups beside the servers, as main.js has them
-    Object.assign(serversById, groupRecordsById(getGroups(), Object.assign({}, serversById)));
-    const byId = (id) => servers.find(s => s.id === id) || (isGroupRecord(serversById[id]) ? serversById[id] : null);
-
-    const chains = getChains();
-    const chainById = {};
-    for (const c of chains) chainById[c.id] = c;
-    const membersOf = (c) => (c && Array.isArray(c.members) ? c.members.map(id => serversById[id]).filter(Boolean) : []);
-    const chainsById = {};
-    for (const c of chains) chainsById[c.id] = membersOf(c);
-    const legacyIds = store.get('chain', []) || [];
-    const legacyChain = legacyIds.map(byId).filter(Boolean);
-    // A chain is its members in order, or nothing: one that lost a member —
-    // deleted, or replaced by a subscription update — is not a shorter chain.
-    // [xhttp → corporate WireGuard] without its first hop is the WireGuard
-    // dialled from the ISP, the very thing the chain was built to avoid.
-    // Refused, by name, wherever this plan uses it (like the advanced default
-    // that no longer exists, in configBuilder).
-    const lostMember = (ids) => Array.isArray(ids) && ids.some(id => !serversById[id]);
-    const brokenChain = (name) => new Error(settings.lang === 'en'
-      ? `The chain “${name}” lost a server (it was removed, or replaced by a subscription update) — connecting would skip that hop. Put the server back into the chain under Chain.`
-      : `زنجیرهٔ «${name}» یکی از سرورهایش را از دست داده (حذف شده، یا با به‌روزرسانیِ اشتراک عوض شده) — اتصال آن هاپ را دور می‌زد. در بخشِ زنجیره سرور را دوباره در زنجیره بگذار.`);
-    const refuseBroken = (tg) => {
-      if (tg === 'chain' && lostMember(legacyIds)) throw brokenChain(legacyChain.map(s => s.name).join(' → '));
-      if (String(tg).indexOf('chain:') === 0) {
-        const c = chainById[String(tg).slice('chain:'.length)];
-        if (c && lostMember(c.members)) throw brokenChain(c.name || c.id);
-      }
-    };
-
-    let plan, label;
-    let entryAddrs = [];
-    const addEntryForTarget = (tg) => {
-      if (!tg || tg === 'direct' || tg === 'block') return;
-      if (tg === 'chain') { if (legacyChain[0]) entryAddrs.push(...entryAddressesOf(legacyChain[0])); return; }
-      if (String(tg).indexOf('chain:') === 0) {
-        const m = chainsById[String(tg).slice('chain:'.length)];
-        if (m && m[0]) entryAddrs.push(...entryAddressesOf(m[0]));
-        return;
-      }
-      if (serversById[tg]) entryAddrs.push(...entryAddressesOf(serversById[tg]));
-    };
-
-    if (serverId === '__pool__') {
-      const targetExists = (tg) => {
-        if (String(tg).indexOf('chain:') === 0) { const m = chainsById[String(tg).slice('chain:'.length)]; return !!(m && m.length >= 2); }
-        return !!serversById[tg];
-      };
-      const enabled = getPool().filter(e => e.enabled && e.socksPort);
-      for (const e of enabled) refuseBroken(e.target);
-      const entries = enabled.filter(e => targetExists(e.target))
-        .map(e => ({ id: e.id, name: e.name, target: e.target, socksPort: e.socksPort, httpPort: e.httpPort }));
-      if (!entries.length) throw new Error(settings.lang === 'en'
-        ? 'Enable at least one valid proxy in the pool (with a port and an existing target).'
-        : 'حداقل یک پروکسیِ معتبر در استخر را فعال کن (با پورت و یک مقصدِ موجود).');
-      plan = { mode: 'pool', entries, primary: entries[0].target, serversById, chainsById, chain: legacyChain };
-      label = (settings.lang === 'en' ? '🧩 Proxy Pool' : '🧩 استخر پروکسی') + ` (${entries.length})`;
-      for (const e of entries) addEntryForTarget(e.target);
-    } else if (isAdvancedSelection(serverId)) {
-      // A routing profile (routingProfiles.js): `__advanced__:<id>`, or plain
-      // `__advanced__` — the first one (LuCI, old stores, old selections).
-      const profiles = getRoutingProfiles();
-      const pid = profileIdOf(serverId, profiles);
-      const profile = pid && profiles.find(p => p.id === pid);
-      if (!profile) throw new Error(settings.lang === 'en'
-        ? 'This routing profile no longer exists — choose another one under Routing.'
-        : 'این پروفایلِ روتینگ دیگر وجود ندارد — در بخشِ روتینگ یکی دیگر انتخاب کن.');
-      // its process rules as the addresses those processes use now (effectiveSettings)
-      const rules = resolveProcessRules(Array.isArray(profile.rules) ? profile.rules : [], settings.procIps);
-      const def0 = profile.def || (servers[0] && servers[0].id) || 'direct';
-      if (def0 === 'base' && !profile.base) throw new Error(settings.lang === 'en'
-        ? 'This routing sends everything else out through its base, but it has no base — choose one under Routing.'
-        : 'این روتینگ بقیهٔ ترافیک را از پایه خارج می‌کند ولی پایه‌ای ندارد — در بخشِ روتینگ یک پایه انتخاب کن.');
-      // "exit at the base" is the base itself from here on (routingProfiles.resolveBaseTargets)
-      const { rules: atBase, def, defVia } = resolveBaseTargets({ rules, def: def0, defVia: profile.defVia, base: profile.base });
-      // leaving from a base that is gone is refused, as riding on one is (configBuilder's baseGone):
-      // left out, a rule's traffic would follow the default — perhaps direct
-      const baseHere = (b) => String(b).indexOf('chain:') === 0
-        ? ((chainsById[String(b).slice('chain:'.length)] || []).some(x => x && x.outbound))
-        : !!(serversById[b] && serversById[b].outbound);
-      if (profile.base && (def0 === 'base' || rules.some(r => r && r.target === 'base')) && !baseHere(profile.base)) throw new Error(settings.lang === 'en'
-        ? 'Advanced routing: the base this routing leaves from no longer exists (it was removed, or replaced by a subscription update) — choose another base under Routing.'
-        : 'روتینگ ویژه: پایه‌ای که این روتینگ از آن خارج می‌شود دیگر وجود ندارد (حذف شده، یا با به‌روزرسانیِ اشتراک عوض شده) — در بخش روتینگ پایهٔ دیگری انتخاب کن.');
-      plan = { mode: 'advanced', profileId: profile.id, serversById, chainsById, chain: legacyChain, rules: atBase, def, defVia, base: profile.base, useMode: profile.useMode };
-      label = '🧭 ' + (profile.name || (settings.lang === 'en' ? 'Advanced routing' : 'روتینگ ویژه'));
-      // every target and every base one goes through is refused when broken; the
-      // bypass is cut for what is dialled directly — a base, never a target behind it
-      const { targets, vias, entries } = advancedTargets(plan);
-      for (const tg of [...targets, ...vias]) refuseBroken(tg);
-      for (const tg of entries) addEntryForTarget(tg);
-    } else if (chainById[serverId]) {
-      refuseBroken('chain:' + serverId);
-      const members = membersOf(chainById[serverId]);
-      if (members.length < 2) throw new Error(settings.lang === 'en' ? 'This chain needs at least 2 servers' : 'این زنجیره حداقل به ۲ سرور نیاز دارد');
-      plan = { mode: 'chain', chain: members, name: chainById[serverId].name };
-      label = chainById[serverId].name;
-      entryAddrs = entryAddressesOf(members[0]);
-    } else if (serverId === '__chain__') {
-      refuseBroken('chain');
-      if (legacyChain.length < 2) throw new Error(settings.lang === 'en' ? 'The chain needs at least 2 servers' : 'زنجیره حداقل به ۲ سرور نیاز دارد');
-      plan = { mode: 'chain', chain: legacyChain };
-      label = legacyChain.map(s => s.name).join(' → ');
-      entryAddrs = entryAddressesOf(legacyChain[0]);
-    } else {
-      const server = byId(serverId);
-      if (!server) throw new Error(settings.lang === 'en' ? 'Server not found' : 'سرور پیدا نشد');
-      plan = { mode: 'single', server };
-      label = server.name;
-      entryAddrs = entryAddressesOf(server, rawApplies(server, settings, RAW_OPTS));
-    }
-    entryAddrs = [...new Set(entryAddrs.filter(Boolean))];
-    return { plan, label, entryAddrs };
-  }
-
+  // Mirrors main.js buildActive(), kept in sync by hand until plan 01 Part B step 8;
+  // buildPlan is both hosts' (host/connectPrep.js).
   function buildActive(serverId, settings) {
     const { plan, label, entryAddrs } = buildPlan(serverId, settings);
     // A JSON server set to run raw: its own config, as written — a single-server
@@ -1737,208 +1316,29 @@ function createService(opts = {}) {
     return { plan, label, entryAddrs, config, geoWarn, engine };
   }
 
-  /**
-   * allowInsecure is gone from the core (see certPin.js): before the plan is
-   * built, read and store the certificate of every server the plan dials
-   * directly that asked for it and has no pin yet — one dial each, in parallel,
-   * 5 s at most. A failed probe is logged and the core then verifies the
-   * certificate itself; its own error is the user's signal. A server behind
-   * another hop cannot be probed from here.
-   */
-  async function ensureCertPins(serverId, settings) {
-    // on a path that reads names a certificate is the real site's, not the server's: nothing learned or dropped from it
-    if (pathCut) return;
-    let plan;
-    try { plan = buildPlan(serverId, settings).plan; } catch { return; }   // buildActive reports it
-    const { probe, behind } = pinTargets(plan);
-    for (const s of behind) {
-      send('log', { line: `${s.name} sits behind a proxy; its certificate cannot be pinned automatically — connect to it directly once to pin it`, level: 'warn' });
-    }
-    // A certificate that rotated since it was pinned makes the core refuse every
-    // dial to that server, and it says so only at log level `info` — which the
-    // app does not run at, so healCertPin() below never hears it and the server
-    // is dead for good. Asking the servers ourselves works at any log level: a
-    // pin that no longer matches is dropped here, and the probe below (which
-    // picks up every directly-dialled server without a pin) learns the new one
-    // on this same connect.
-    //
-    // Only the pins that are DUE (certPin.recheckDue): a rotation is a rare
-    // event and the check is a TLS dial per server on every connect and every
-    // network-change recovery. Whatever was asked is stamped, stale or not.
-    const now = Date.now();
-    const due = directServers(plan).filter(x => recheckDue(x, now));
-    const stale = due.length ? await staleCertPins(due, fetchLeafPin).catch(() => []) : [];
-    if (due.length) {
-      const dueIds = new Set(due.map(x => x.id));
-      const staleIds = new Set(stale.map(x => x.id));
-      store.set('servers', store.get('servers', []).map(x => {
-        if (!dueIds.has(x.id)) return x;
-        const out = Object.assign({}, x, { certPinCheckedAt: now });
-        if (staleIds.has(x.id)) { delete out.certPin; delete out.certPinAt; }
-        return out;
-      }));
-      for (const x of stale) {
-        send('log', { line: `Certificate changed for ${x.name} — the old pin is gone; the one it presents now will be pinned instead`, level: 'warn' });
-        delete x.certPin; delete x.certPinAt;   // the plan holds the same objects
-      }
-    }
-    for (const x of stale) if (!probe.includes(x)) probe.push(x);
-    if (!probe.length) return;
-    const learned = {};
-    await Promise.all(probe.map(async (s) => {
-      const tlsSettings = s.outbound.streamSettings.tlsSettings;
-      try {
-        const pin = await fetchLeafPin({ host: s.address, port: s.port, servername: tlsSettings.serverName || s.address });
-        learned[s.id] = pin;
-        send('log', { line: `Certificate pinned on first use for ${s.name}: ${pin}`, level: 'info' });
-      } catch (e) {
-        send('log', { line: `Could not read the certificate of ${s.name} to pin it (${e.message}) — the core will verify it itself`, level: 'warn' });
-      }
-    }));
-    if (!Object.keys(learned).length) return;
-    const certPinAt = new Date().toISOString();
-    // A pin learned now was, by definition, checked now.
-    store.set('servers', store.get('servers', []).map(s => learned[s.id] ? Object.assign({}, s, { certPin: learned[s.id], certPinAt, certPinCheckedAt: Date.now() }) : s));
-  }
-
-  /**
-   * The core reports a pinned certificate that no longer matches at log level
-   * info only, once the dial's retries are spent (certPin.js). Clear the stale
-   * pin so the next connect pins the new one — and only that: a changed
-   * certificate deserves a look before it is trusted again, so no reconnect.
-   */
-  function healCertPin(line) {
-    if (pathCut) return;   // the mismatch is the real site's certificate, not a rotated one
-    const hit = pinWatch.onLine(line);
-    if (!hit) return;
-    const ids = new Set(hit.map(s => s.id));
-    store.set('servers', store.get('servers', []).map(s => {
-      if (!ids.has(s.id)) return s;
-      const out = Object.assign({}, s);
-      delete out.certPin; delete out.certPinAt;
-      return out;
-    }));
-    for (const s of hit) send('log', { line: `Certificate changed for ${s.name} — pin cleared, reconnect to pin the new one`, level: 'warn' });
-  }
-
   /* ----------------------------- connect / disconnect ----------------------------- */
   // The resolver behind the two lookups below (trustedDns); the gateway tests
   // answer names themselves — no test may ask a real resolver.
   const resolveName = deps.resolveHost || resolveHost;
   const lastWgEndpointIps = new Map();   // endpoint name → the address the last connect resolved
   const lastEntryHostIps = new Map();    // entry server name → the addresses the last connect resolved
+  // the plan for a target id, the certificate pins, the names the connect dials and the LAN
+  // address, as on the desktop (host/connectPrep.js); names through the test seam
+  const { buildPlan, ensureCertPins, healCertPin, withWgEndpointIps, withEntryHostIps, lanCandidates, lanIp } = createConnectPrep({
+    store: () => store,
+    view: { getGroups, getChains, getPool, getRoutingProfiles },
+    send, resolveHost: (host, opts) => resolveName(host, opts), RAW_OPTS,
+    live: {
+      get pathCut() { return pathCut; }, get pinWatch() { return pinWatch; },
+      get lastWgEndpointIps() { return lastWgEndpointIps; }, get lastEntryHostIps() { return lastEntryHostIps; }
+    }
+  });
   // the per-app configs' step of every connect and reload (see main.js) — a desktop's alone: never on a router
   const perAppStep = createPerApp({
     storeLists: () => ({ servers: store.get('servers', []), groups: getGroups(), chains: getChains() }),
     resolveHost: (h, o) => resolveName(h, o), lastWg: lastWgEndpointIps, getFreePorts,
     log: (l) => send('log', l)
   });
-
-  /**
-   * @returns {Promise<{ ok: boolean, tunError?: string|null, stale?: boolean }>}
-   *   `stale: true` means a disconnect (or a newer connect) overtook this call
-   *   before it finished: nothing was emitted and nothing was started, and the
-   *   caller must not treat it as either a success or a failure worth retrying.
-   */
-  /**
-   * The settings for this connect, with every WireGuard peer endpoint that is a
-   * NAME resolved to an address (see configBuilder.wgEndpointHosts for why).
-   * A name nobody can resolve is left as it is — the core's own error is clearer
-   * than anything invented here.
-   *
-   * For EVERY core, not just the fork any more: a core that has to resolve the
-   * endpoint itself and fails takes the whole process down with it (see
-   * engineChoice.js). The lookup goes through trustedDns, so a network that
-   * answers every name with a fake-IP address does not get to place the peer.
-   */
-  async function withWgEndpointIps(serverId, settings) {
-    let hosts = [];
-    try {
-      hosts = wgEndpointHosts(buildPlan(serverId, settings).plan);
-    } catch { return settings; }
-    if (!hosts.length) return settings;
-    const map = {};
-    const notes = [];
-    await Promise.all(hosts.map(async (h) => {
-      const r = await resolveName(h, { ipv6: !!settings.ipv6, doh: settings.dnsRemote }).catch(() => null);
-      if (!r || !r.ips.length) {
-        // A recovery rebuilds with the kill switch armed and the guard held, so
-        // nothing resolves at that moment — and a name left to the core can take
-        // the official core down with it (see above). The address the tunnel was
-        // using a moment ago is the best answer there is.
-        const last = lastWgEndpointIps.get(h);
-        if (last) {
-          map[h] = last;
-          notes.push(`${h} does not resolve right now — using ${last}, the address of the last connect`);
-          return;
-        }
-        send('log', { line: `Could not resolve the WireGuard endpoint ${h} — leaving it to the core`, level: 'warn' });
-        return;
-      }
-      map[h] = r.ips[0];
-      lastWgEndpointIps.set(h, r.ips[0]);
-      if (r.source === 'doh') {
-        notes.push(`this network answered ${h} with ${r.suspect.join(', ')}; using ${r.ips[0]} from DoH instead`);
-      } else if (r.source === 'os-suspect') {
-        notes.push(`${h} resolves to ${r.ips[0]}, which no public server can be — if the endpoint is not on this LAN, the network is answering for it`);
-      }
-    }));
-    for (const n of notes) send('log', { line: 'WireGuard endpoint: ' + n, level: 'warn' });
-    const named = Object.keys(map);
-    if (!named.length) return settings;
-    send('log', { line: 'WireGuard endpoint: ' + named.map(h => `${h} → ${map[h]}`).join(', '), level: 'info' });
-    return Object.assign({}, settings, { wgEndpointIps: map });
-  }
-
-  /**
-   * The settings for this connect, with the addresses of every entry server
-   * the core dials by NAME (configBuilder.entryHosts) — answered from the
-   * config, so the core never asks the OS for its own server (see
-   * configBuilder.pinEntryHosts: under TUN the OS resolver is the tunnel, and
-   * the question waited on the very server it was about). Only under TUN:
-   * without a tunnel the OS resolver is the network's and nothing loops.
-   *
-   * Resolved here, before the tunnel and the guard, through trustedDns like
-   * the WireGuard endpoints. A recovery rebuilds under the armed kill switch
-   * and the held guard, where nothing resolves: the addresses of the last
-   * connect are the best answer there is. A name with neither is left to the
-   * core, as before.
-   */
-  async function withEntryHostIps(serverId, settings) {
-    if (!settings.tunMode) return settings;
-    let hosts = [];
-    try {
-      hosts = entryHosts(buildPlan(serverId, settings).plan);
-    } catch { return settings; }
-    if (!hosts.length) return settings;
-    const map = {};
-    const notes = [];
-    await Promise.all(hosts.map(async (h) => {
-      const r = await resolveName(h, { ipv6: !!settings.ipv6, doh: settings.dnsRemote }).catch(() => null);
-      if (!r || !r.ips.length) {
-        const last = lastEntryHostIps.get(h);
-        if (last) {
-          map[h] = last;
-          notes.push(`${h} does not resolve right now — using ${last.join(', ')}, the address of the last connect`);
-          return;
-        }
-        send('log', { line: `Could not resolve the server ${h} — leaving it to the core, which asks the system resolver`, level: 'warn' });
-        return;
-      }
-      map[h] = r.ips.slice();
-      lastEntryHostIps.set(h, r.ips.slice());
-      if (r.source === 'doh') {
-        notes.push(`this network answered ${h} with ${r.suspect.join(', ')}; using ${r.ips.join(', ')} from DoH instead`);
-      } else if (r.source === 'os-suspect') {
-        notes.push(`${h} resolves to ${r.ips.join(', ')}, which no public server can be — if the server is not on this LAN, the network is answering for it`);
-      }
-    }));
-    for (const n of notes) send('log', { line: 'Server address: ' + n, level: 'warn' });
-    const named = Object.keys(map);
-    if (!named.length) return settings;
-    send('log', { line: 'Server address: ' + named.map(h => `${h} → ${map[h].join(', ')}`).join('; '), level: 'info' });
-    return Object.assign({}, settings, { entryHostIps: map });
-  }
 
   // The probe behind muxFor; the mux tests hand in their own verdicts — no test may start a core
   const muxProbe = deps.probeMux || probeMux;
@@ -2027,16 +1427,6 @@ function createService(opts = {}) {
     });
     return p;
   }
-
-  /**
-   * A connect refused before anything starts: the core's own verdict on the
-   * config (Xray-PattN needed among them), a plan that cannot be built. No
-   * quick retry changes that — a file installed, an edit or a subscription
-   * refresh does — so the router's boot loop and recovery say it as an error
-   * and try again rarely (holdRefused), instead of "Waiting for internet…"
-   * every 15-60 s. A binary missing is not one: it may be back in a minute.
-   */
-  const refusal = (e) => Object.assign(e instanceof Error ? e : new Error(String(e)), { refused: true });
 
   async function connectOnce(serverId, opts = {}) {
     // Shut down (shutdown()): nothing connects any more — a Connect that
@@ -2827,35 +2217,6 @@ function createService(opts = {}) {
     if (appliedSettings && serverEditPending) keys.push('servers');
     if (appliedSettings) for (const k of routingPendingKeys(liveRouting, getRoutingProfiles(), getChains(), getGroups())) if (!keys.includes(k)) keys.push(k);
     return keys;
-  }
-
-  /** Did an edit change what the core dials? Everything but the name (a label, never in the config) and `_edited` (which fields a subscription refresh keeps), key order aside. */
-  function dialChanged(a, b) {
-    const canon = (v) => (Array.isArray(v) ? v.map(canon) : (v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { o[k] = canon(v[k]); return o; }, {}) : v));
-    const dialled = (s) => JSON.stringify(canon(Object.assign({}, s, { name: null, _edited: null })));
-    return dialled(a) !== dialled(b);
-  }
-
-  /** The ids of every saved server a plan dials: each hop of a chain, every pool and advanced-routing target, every base one goes through. */
-  function planServerIds(plan) {
-    const ids = new Set();
-    // a group: its own id and every member's (the servers it dials)
-    const add = (rec) => { if (rec && rec.id) ids.add(rec.id); for (const s of serversOf(rec)) if (s && s.id) ids.add(s.id); };
-    const hops = (list) => { for (const s of list || []) add(s); };
-    const target = (tg) => {
-      if (!tg || tg === 'direct' || tg === 'block') return;
-      if (tg === 'chain') return hops(plan.chain);
-      if (String(tg).indexOf('chain:') === 0) return hops((plan.chainsById || {})[String(tg).slice('chain:'.length)]);
-      add((plan.serversById || {})[tg]);
-    };
-    switch (plan && plan.mode) {
-      case 'single': add(plan.server); break;
-      case 'chain': hops(plan.chain); break;
-      case 'pool': for (const e of plan.entries || []) if (e) target(e.target); break;
-      case 'advanced': { const t = advancedTargets(plan); for (const tg of [...t.targets, ...t.vias]) target(tg); break; }
-      default: break;
-    }
-    return ids;
   }
 
   /**
@@ -3977,26 +3338,6 @@ function createService(opts = {}) {
   }
 
   /* ----------------------------- LAN address ----------------------------- */
-  function lanCandidates() {
-    const ifs = os.networkInterfaces();
-    const out = [];
-    for (const name of Object.keys(ifs)) {
-      if (isOwnTunInterface(name)) continue;   // our TUN adapters (sing-box's 172.19.0.1 too): no device reaches them
-      for (const ni of ifs[name] || []) {
-        if (ni.family !== 'IPv4' || ni.internal) continue;
-        if (ni.address === '10.255.0.2') continue;
-        if (ni.address.startsWith('169.254.')) continue;
-        out.push(ni.address);
-      }
-    }
-    return out;
-  }
-  function lanIp() {
-    const c = lanCandidates();
-    const score = (a) => a.startsWith('192.168.') ? 3 : /^172\.(1[6-9]|2\d|3[01])\./.test(a) ? 2 : a.startsWith('10.') ? 1 : 0;
-    c.sort((x, y) => score(y) - score(x));
-    return c[0] || null;
-  }
 
   /**
    * Whether a test (a ping, a group member's check) cuts TLS hellos: the path

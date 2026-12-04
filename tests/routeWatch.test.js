@@ -162,7 +162,8 @@ test('the router\'s service tells the window, in its snapshot too, and a disconn
 });
 
 test('the desktop: the same watch, started when a connection stands, not for a raw JSON server, stopped with it', () => {
-  const MAIN = R('src', 'main', 'main.js');
+  // main.js with the host code it shares since plan 01 Part B (the snapshot: host/connState.js)
+  const MAIN = require('./hostSource').withShared('main');
   assert.match(MAIN, /routeWatch\.start\(rawServerOf\(plan, settings, RAW_OPTS\) \? null : deadRouteNotice\(plan, settings, getChains\(\)\), settings\.socksPort\);\n  updateOverlay\('on'\);/);
   assert.match(MAIN, /stopNetWatcher\(\); +\/\/ nothing live to recover any more\n    routeWatch\.stop\(\);/);
   assert.match(MAIN, /routeNotice: routeWatch\.notice\(\)/);

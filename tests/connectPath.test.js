@@ -13,7 +13,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 // Read and cut through tests/hostSource.js (LF text: the patterns below are written with \n).
-const { text, sliceBetween } = require('./hostSource');
+const { text, sliceBetween, withShared } = require('./hostSource');
 const MAIN = text('main');
 const SERVICE = text('service');
 
@@ -24,9 +24,11 @@ const SERVICE = text('service');
  */
 function both(start, end) {
   const level = (s) => s.split('\n').map((l) => l.trim()).join('\n');
+  // a piece plan 01 Part B moved into a src/main/host/*.js factory closes two spaces in, as in service.js
+  const close = (file, own) => end || (text(file).includes(start) ? own : '\n  }\n');
   return [
-    ['main.js', level(sliceBetween('main', start, end || '\n}\n'))],
-    ['service.js', level(sliceBetween('service', start, end || '\n  }\n'))]
+    ['main.js', level(sliceBetween('main', start, close('main', '\n}\n')))],
+    ['service.js', level(sliceBetween('service', start, close('service', '\n  }\n')))]
   ];
 }
 // The service answers names through a test seam; main.js through trustedDns itself.
@@ -210,12 +212,14 @@ test('both mirrors re-apply the DNS guard only over a core that is actually runn
 
 test('both mirrors count an edit of a server the live connection dials as a pending change (the renderer is shared)', () => {
   // driven for real on the router in routerFieldFixes.test.js; the desktop must answer servers:update the same way
-  const [[, mainIds], [, serviceIds]] = both('function planServerIds(plan) {');
+  // planServerIds and dialChanged are one copy for both since plan 01 Part B step 1 (host/planInfo.js)
+  const shared = (start) => [['main.js', sliceBetween('host/planInfo.js', start, '\n}\n')], ['service.js', sliceBetween('host/planInfo.js', start, '\n}\n')]].map(([l, s]) => [l, s.split('\n').map((x) => x.trim()).join('\n')]);
+  const [[, mainIds], [, serviceIds]] = shared('function planServerIds(plan) {');
   assert.equal(mainIds, serviceIds);
   const [[, mainKeys], [, serviceKeys]] = both('function pendingKeys() {');
   assert.equal(mainKeys, serviceKeys);
   // a rename or a Save with nothing changed is no pending edit, in either (review of v1.16.1)
-  const [[, mainDial], [, serviceDial]] = both('function dialChanged(a, b) {');
+  const [[, mainDial], [, serviceDial]] = shared('function dialChanged(a, b) {');
   assert.equal(mainDial, serviceDial);
   assert.match(mainDial, /Object\.assign\(\{\}, s, \{ name: null, _edited: null \}\)/);
   assert.match(mainKeys, /if \(appliedSettings && serverEditPending\) keys\.push\('servers'\);/);
@@ -383,11 +387,12 @@ test('both mirrors plan a routing profile the same way, line for line: either se
   assert.match(main, /const \{ rules: atBase, def, defVia \} = resolveBaseTargets\(\{ rules, def: def0, defVia: profile\.defVia, base: profile\.base \}\);/);
   assert.match(main, /if \(def0 === 'base' && !profile\.base\) throw new Error\(/);
   assert.match(main, /plan = \{ mode: 'advanced', profileId: profile\.id, serversById, chainsById, chain: legacyChain, rules: atBase, def, defVia, base: profile\.base, useMode: profile\.useMode \};/);
+  // one copy for both since plan 01 Part B step 2 (host/storeView.js)
   for (const name of ['getRoutingProfiles() {', 'setRoutingProfiles(list) {', 'procRules(settings, serverId) {', 'activeProcNames(settings, serverId) {']) {
-    const [[, m], [, s]] = both('function ' + name);
+    const [m, s] = ['main', 'service'].map(() => sliceBetween('host/storeView.js', 'function ' + name, '\n  }\n'));
     assert.equal(m, s, name);
   }
-  for (const [label, source] of [['main.js', MAIN], ['service.js', SERVICE]]) {
+  for (const [label, source] of [['main.js', withShared('main')], ['service.js', withShared('service')]]) {
     // the migration at start, beside the other store migrations
     assert.match(source, /migrateSettingsStore\(\);\n[\s\S]{0,1200}getRoutingProfiles\(\);   \/\/ today's advanced routing becomes profile rp-default, once/, label);
     // process rules: the connect's own profile's, resolved per connect and per reload

@@ -357,7 +357,7 @@ test('L1: two IPC calls and two bridge methods, nothing else', () => {
 
 /* ------------------------------ the window: what it shows ------------------------------ */
 
-const APP = R('src', 'renderer', 'app.js');
+const APP = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
 const HTML = R('src', 'renderer', 'index.html');
 const I18N_SRC = R('src', 'renderer', 'i18n.js');
 const CSS = ['styles.css', 'home.css'].map((f) => R('src', 'renderer', f)).join('\n');

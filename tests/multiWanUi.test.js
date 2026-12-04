@@ -128,6 +128,8 @@ function harness({ connected = false, lang = 'fa', api = {}, saveFails = false }
   };
   const ctx = vm.createContext({ window, document, console, setTimeout, clearTimeout });
   vm.runInContext(I18N, ctx, { filename: 'i18n.js' });
+  // the shared helpers it takes from window.IRNF_UI, loaded before it as on the page (plan 03 U13)
+  vm.runInContext(R('src', 'renderer', 'ui.js'), ctx, { filename: 'ui.js' });
   vm.runInContext(CARD, ctx, { filename: 'multiWan.js' });
   window.i18n.applyI18n(lang);
   const host = document.createElement('div');
@@ -560,7 +562,7 @@ test('the markup hosts the card in Settings, loads it before app.js, and the set
   assert.match(exp, /const multiWan = document\.getElementById\('multiWanCard'\);/);
   assert.match(exp, /filter\(card => card !== multiWan\)/, 'the positional names keep naming the cards they did');
   assert.match(exp, /\[multiWan,'network'\]/);
-  const app = R('src', 'renderer', 'app.js');
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   assert.match(app, /window\.multiWanCard\.mount\(\$\('#multiWanCard'\), \{/);
   assert.match(app, /if \(view === 'settings' && window\.multiWanCard && !window\.multiWanCard\.loaded\(\)\) window\.multiWanCard\.refresh\(\);/, 'the internets are read when Settings first opens');
   assert.match(app, /window\.multiWanCard\.live\(state\.connected \? s\.multiWan : null\);/);

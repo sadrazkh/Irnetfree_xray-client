@@ -78,7 +78,9 @@ test('S1: a connect by hand that fails leaves the snapshot on error with the rea
 function desktopConn(connect) {
   const { sliceBetween } = require('./hostSource');
   const slice = (a, b) => sliceBetween('main', a, b);
-  const make = new Function('env', `
+  // noteStatus and connSnapshot are host/connState.js's since plan 01 Part B step 3: main.js's own
+  // wiring of them is cut and run over the same fakes
+  const make = new Function('env', 'createConnState', `
     let recovering = false, connGen = 0, disconnectGen = 0, killEngaged = false, lastStatus = 'disconnected';
     const mainWindow = null;
     const refreshTray = () => {};
@@ -88,8 +90,7 @@ function desktopConn(connect) {
     const releaseGuardAfterFailedConnect = async () => null;
     const connectOnce = (id, opts) => { connGen++; return env.connect(id, opts, { send }); };
     ${slice('const conn = {', '\n')}
-    ${slice('function noteStatus(p) {', '\n}')}
-    ${slice('function connSnapshot() {', '\n}')}
+    ${slice('const { noteStatus, connSnapshot, coreChangeBlocked } = createConnState({', '\n});')}
     ${slice('function send(channel, payload) {', '\n}')}
     ${slice('function doConnect(serverId, opts) {', '\n}')}
     return {
@@ -98,7 +99,7 @@ function desktopConn(connect) {
       disconnect: () => { connGen++; disconnectGen = connGen; }
     };
   `);
-  return make({ connect });
+  return make({ connect }, require('../src/main/host/connState').createConnState);
 }
 
 test('S1 (desktop, plan 01 A4): a Connect that throws leaves the snapshot and the tray on error with the reason — never on connecting', async () => {
@@ -156,7 +157,8 @@ test('S1: the web bridge exposes the snapshot channel and the renderer applies i
   // main.js (the desktop) answers app:init with the same fact, so a renderer reload there shows the real state too
   const MAIN = R('main', 'main.js');
   assert.match(MAIN, /ipcMain\.handle\('app:init', \(\) => \(\{[\s\S]*?conn: connSnapshot\(\)\n/);
-  assert.match(MAIN, /^function connSnapshot\(\) \{/m);
+  // (its function is host/connState.js's since plan 01 Part B step 3, found through main.js's search order)
+  assert.ok(require('./hostSource').sourceOf('connSnapshot', { file: 'main' }));
 });
 
 test('the router\'s web UI says why it is in error, as LuCI\'s badge does — a refusal the router hit on its own has no click waiting for a toast', () => {

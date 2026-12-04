@@ -294,7 +294,7 @@ test('every TUIC / AnyTLS string of the editor, in Persian and English', () => {
   const html = R('src', 'renderer', 'index.html');
   assert.match(html, /id="edEngineHintTuic" data-i18n="sf\.engine\.hint\.tuic" hidden/);
   assert.match(html, /id="edEngineHintAnytls" data-i18n="sf\.engine\.hint\.anytls" hidden/);
-  const app = R('src', 'renderer', 'app.js');
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   assert.match(app, /tuic: 'TUIC', anytls: 'AnyTLS'/);
   assert.match(app, /tuic: \['uuid', 'tuicCongestion', 'tuicUdpRelay', 'tuicZeroRtt'\], anytls: \['fp'\]/, 'the Simple view draws what its form lacks');
   assert.match(app, /tuic: \['uuid', 'password'\], anytls: \['password'\]/, 'a new one is refused without its credentials');

@@ -101,8 +101,9 @@ const SERVICE = text('service');
 const level = (s) => s.split('\n').map((l) => l.trim()).join('\n');
 
 test('main.js keeps the selection exactly as the service does, and hands it back at launch', () => {
-  const main = level(sliceBetween('main', 'function setSelection(id) {', '\n}\n'));
-  const service = level(sliceBetween('service', 'function setSelection(id) {', '\n  }\n'));
+  // one copy for both since plan 01 Part B step 2 (host/storeView.js)
+  const main = level(sliceBetween('host/storeView.js', 'function setSelection(id) {', '\n  }\n'));
+  const service = level(sliceBetween('host/storeView.js', 'function setSelection(id) {', '\n  }\n'));
   assert.equal(main, service);
   assert.match(main, /store\.setLazy\('selectedServerId', v\)/, 'coalesced');
   assert.match(MAIN, /ipcMain\.handle\('selection:set', \(e, id\) => setSelection\(id\)\);/);

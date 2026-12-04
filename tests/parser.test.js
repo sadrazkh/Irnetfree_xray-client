@@ -294,15 +294,16 @@ test('HTTP_PROXY_LINK is identical in src/main/parser.js and src/renderer/app.js
   const fs = require('node:fs');
   const path = require('node:path');
 
-  const extract = (rel) => {
+  // the renderer's copy is read from app.js with the scripts split out of it (plan 03 Part C)
+  const extract = (rel, text) => {
     const file = path.join(__dirname, '..', rel);
-    const m = fs.readFileSync(file, 'utf8').match(/^const HTTP_PROXY_LINK = (\/.+\/[a-z]*);$/m);
+    const m = (text != null ? text : fs.readFileSync(file, 'utf8')).match(/^const HTTP_PROXY_LINK = (\/.+\/[a-z]*);$/m);
     assert.ok(m, `no "const HTTP_PROXY_LINK = /…/;" literal found in ${rel}`);
     return m[1];
   };
 
   const mainCopy = extract('src/main/parser.js');
-  const rendererCopy = extract('src/renderer/app.js');
+  const rendererCopy = extract('src/renderer/app.js', require('./rendererSource').app());
   assert.equal(
     rendererCopy, mainCopy,
     'HTTP_PROXY_LINK drifted between src/main/parser.js and src/renderer/app.js — ' +

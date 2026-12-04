@@ -128,7 +128,7 @@ test('the app takes the scheme: registered at start, in the package, the three w
 });
 
 test('the window asks before anything is written, and nothing connects', () => {
-  const app = read('src/renderer/app.js');
+  const app = require('./rendererSource').app();   // app.js with the scripts split out of it (plan 03 Part C)
   const start = app.indexOf('async function offerDeepLink(link)');
   const body = app.slice(start, app.indexOf('async function takeDeepLinks', start));
   assert.ok(start > 0);

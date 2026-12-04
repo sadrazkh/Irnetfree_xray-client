@@ -15,7 +15,8 @@ Project-specific rules. Evidence is in brackets; rules marked **[R]** are recomm
 
 | If you touch | Also check |
 |---|---|
-| `main.js` connect or settings logic | The matching code in `service.js` (D-005, KI-001); what both hosts already share lives in `src/main/host/` (since v1.48.0: `refusal.js`, `planInfo.js`) — change it there, once |
+| `main.js` connect or settings logic | The matching code in `service.js` (D-005, KI-001); what both hosts already share lives in `src/main/host/` — change it there, once (D-040). Since v1.48.0-beta.8: `refusal.js`, `planInfo.js`, `rebuildPolicy.js`, `reconnect.js`, `defaultSettings.js` (both hosts' defaults), `storeView.js` (settings, pool, groups, chains, profiles, migrations, selection, process rules), `connState.js` (`noteStatus`, `connSnapshot`, `coreChangeBlocked`), `connectPrep.js` (`buildPlan`, cert pins, WireGuard and entry-host addresses). Still in each host: handlers, `buildActive`, `connectOnce`, reload, teardown, recovery, `muxFor`, `recheckLiveMux` |
+| Renderer code | Since v1.48.0-beta.8 `app.js` is split into classic scripts loaded before it (D-041): `ui.js` (`$`, `t`, toast, formatters, `window.IRNF_UI`), `serverEditor.js`, `addDialogs.js`, `routingPage.js`, `chainsGroups.js`, `homeFlow.js`, `settingsPage.js`, `serversPage.js`. A top-level statement of one of them may use only what an earlier script declares; never declare `$` or `t` again outside an IIFE. A new script goes in `index.html` and in `APP_PARTS` of `tests/rendererSource.js`; the router page and the OpenWrt package take it from there (`tests/serverRequest.test.js`, `tests/openwrtPackage.test.js`) |
 | `preload.js` | `src/server/web-api.js`, `service.js` `handlers`; `tests/bridgeParity.test.js` holds the one allowed difference between the two bridges |
 | `parser.js`, `configBuilder.js`, `dnsBuilder.js`, `engineChoice.js`, `groups.js`, `sniffRules.js`, `helloCut.js`, `mux.js` | The Kotlin twin in `android/.../core` and its test |
 | `serverFields.js` or editor strings | Run `node scripts/gen-android-server-fields.js` (`tests/serverFieldsAndroid.test.js` fails when stale) |
@@ -39,7 +40,7 @@ Project-specific rules. Evidence is in brackets; rules marked **[R]** are recomm
 
 - `npm test` must stay offline and must not touch the machine; `tests/noNetwork.preload.js` enforces it.
 - `tests/syntax.test.js` parses every shipped JS file. It came from a release that shipped a dead UI (D-027).
-- A test that needs a function's source text takes it from `tests/hostSource.js` (`main.js`, `service.js`, `src/main/host/*.js`) or `tests/rendererSource.js` (the renderer's scripts in `index.html` order), never from a private extractor: moving a function between files then touches one reader, not forty tests.
+- A test that needs a function's source text takes it from `tests/hostSource.js` (`main.js`, `service.js`, `src/main/host/*.js`; `withShared(host)` is a host file with the shared modules) or `tests/rendererSource.js` (the renderer's scripts in `index.html` order; `app()` is `app.js` with the scripts split out of it), never from a private extractor: moving a function between files then touches one reader, not forty tests.
 - A CI failure can be read without a GitHub login: the Android unit-test and OpenWrt jobs write what failed as annotations (`docs/ENVIRONMENT_AND_SETUP.md`, CI).
 - Android cannot be compiled locally here: push and read CI (`test.yml` job `android`). Do not claim Kotlin works from reading it.
 - Do not run real TUN, firewall or route changes on a developer's own machine. Real-TUN probes are for CI namespaces [`scripts/tun-dns-probe.js`, `IRNF_TUN_PROBE` guard; `docs/releases/v1.37.0.md`].
