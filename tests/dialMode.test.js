@@ -351,3 +351,27 @@ test('sing-box never carries a Decoy222 (it has no dialMode): a record set to si
   const t = latencyTest(a, 41091, { platform: 'linux', hasSingbox: true, defaultEngine: 'xray' });
   assert.equal(t.engine, 'xray-pattn');
 });
+
+test('review fix: a malformed dialMode (a Decoy222 the parse cannot read, a typo) is tested alone and refused by name, never in a batch', () => {
+  const noDrop = server('nd', 'Decoy222.chatgpt.com'), lower = server('lc', 'decoy222.auto.chatgpt.com'), typo = server('ty', 'oob.0,300'), fine = server('ok', '');
+  // alone: Xray-PattN refuses such a config at load, which would take every other row of a batch down
+  assert.deepEqual([testsAlone(noDrop), testsAlone(lower), testsAlone(typo), testsAlone([fine, noDrop]), testsAlone(fine)], [true, true, true, true, false]);
+  assert.equal(G.aloneIn(server('d', DECOY)), true);
+  // and the row says why, by name, as the connect does
+  for (const s of [noDrop, typo]) assert.throws(() => latencyTest(s, 41090, { platform: 'linux', lang: 'en' }), new RegExp(`^Error: "${s.name}": its dialMode`));
+});
+
+test('review fix: the multi-internet link test and the Mux probe run a dialMode server on Xray-PattN', () => {
+  const fs = require('node:fs');
+  for (const f of ['src/main/main.js', 'src/server/service.js']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert.match(src, /const engine = testEngineOf\(target, s\.defaultEngine\);/, `${f}: the link test asks testEngineOf`);
+    assert.match(src, /startTest: \(config\) => xray\.startTest\(config, dialModeIn\(server\) \? 'xray-pattn' : testEngineFor\(engine\)\)/, `${f}: the Mux probe`);
+  }
+});
+
+test('review fix: a Decoy222 refusal that names no version does not offer to download Xray-PattN', () => {
+  const src = require('node:fs').readFileSync(path.join(__dirname, '..', 'src/renderer/app.js'), 'utf8');
+  const line = src.split('\n').find((l) => l.includes("openFilesModal(['xray-pattn'])"));
+  assert.ok(line && line.includes('!(/Decoy222/.test(e.message) && !pattnVer)'), line);
+});

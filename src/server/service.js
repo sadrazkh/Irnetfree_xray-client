@@ -29,7 +29,7 @@ const { buildSingboxConfig } = require('../main/singboxBuilder');
 const { engineFormat } = require('../main/engines');
 const { chooseEngine, testEngineFor, isSingboxOnly, singboxOnlyError, planServers } = require('../main/engineChoice');
 const { spoofsSni, singboxSpoofs, spoofElevated, sniSpoofError } = require('../main/sniSpoof');
-const { decoyPlanRefusal, decoyConfigRefusal } = require('../main/dialModeGate');
+const { decoyPlanRefusal, decoyConfigRefusal, dialModeIn } = require('../main/dialModeGate');
 const { muxMode, muxCandidates, decideMux, probeMux, rememberVerdicts, markRecheck, muxFingerprint, PROBE_PARALLEL } = require('../main/mux');
 const { resolveHost } = require('../main/trustedDns');
 const { directServers, PinWatch } = require('../main/certPin');
@@ -1385,7 +1385,7 @@ function createService(opts = {}) {
       parallel: MUX_PARALLEL,
       probe: (server) => muxProbe(server, {
         buildTestConfig: (target, port) => buildTestConfig(target, port, { entryHostIps: settings.entryHostIps, ipv6: settings.ipv6, cutHello: pathCut }),
-        startTest: (config) => xray.startTest(config, testEngineFor(engine)),
+        startTest: (config) => xray.startTest(config, dialModeIn(server) ? 'xray-pattn' : testEngineFor(engine)),
         getFreePort,
         httpThroughProxy
       }),
@@ -3803,7 +3803,8 @@ function createService(opts = {}) {
         else runnable.push(link);
       }
       if (runnable.length) {
-        const engine = testEngineFor(chooseEngine(Array.isArray(target) ? { mode: 'chain', chain: target } : { mode: 'single', server: target }, s.defaultEngine));
+        // a dialMode runs on Xray-PattN, as every other test does (latencyTest.testEngineOf)
+        const engine = testEngineOf(target, s.defaultEngine);
         let res;
         try {
           // the throwaway core the pings use: its version adaptation, and on a router the orphan sweep knows it

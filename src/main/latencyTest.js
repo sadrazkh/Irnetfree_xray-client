@@ -28,7 +28,7 @@ const { engineFormat } = require('./engines');
 const { buildTestConfig } = require('./configBuilder');
 const { buildSingboxConfig } = require('./singboxBuilder');
 const { masqueHttpOf } = require('../renderer/serverFields');
-const { dialModeIn, decoyIn, decoyPlanRefusal, decoyConfigRefusal } = require('./dialModeGate');
+const { dialModeIn, aloneIn, decoyPlanRefusal, decoyConfigRefusal } = require('./dialModeGate');
 
 /** The Xray-format core a test of `target` (a server, a group, a chain) runs on: Xray-PattN for a dialMode. */
 function testEngineOf(target, defaultEngine) {
@@ -56,10 +56,11 @@ function latencyTest(target, port, opts = {}) {
       return { engine: 'sing-box', config: buildSingboxConfig(target, sb), single: true };
     } catch { throw new Error(singboxOnlyError(target, 'pin', opts.lang)); }
   }
-  // Decoy222 where it cannot run: the row says why, as the connect would (dialModeGate.js)
-  const decoy = decoyIn(target);
+  // a dialMode Xray-PattN would refuse, or Decoy222 where it cannot run: the row says why, as the connect would
+  // (dialModeGate.js) — a malformed one too, which names no Decoy222 the parse could read
+  const decoy = aloneIn(target);
   const platform = opts.platform || process.platform;
-  if (decoy) {
+  if (dialModeIn(target)) {
     const why = decoyPlanRefusal(plan, { lang: opts.lang }, { platform });
     if (why) throw new Error(why);
   }
@@ -70,7 +71,7 @@ function latencyTest(target, port, opts = {}) {
     } catch { /* a server sing-box cannot carry is measured on Xray */ }
   }
   const config = buildTestConfig(target, port, opts.cutHello ? { cutHello: true } : undefined);
-  if (decoy) {
+  if (dialModeIn(target)) {
     const why = decoyConfigRefusal(config, { platform, lang: opts.lang, servers: planServers(plan) });
     if (why) throw new Error(why);
   }
@@ -86,7 +87,7 @@ function latencyTest(target, port, opts = {}) {
  * config refused by Xray-PattN where it has none).
  */
 function testsAlone(target, opts = {}) {
-  if (decoyIn(target)) return true;
+  if (aloneIn(target)) return true;
   if (Array.isArray(target)) return false;
   if (planServers({ mode: 'single', server: target }).some(isSingboxOnly)) return true;
   if (!opts.hasSingbox) return false;

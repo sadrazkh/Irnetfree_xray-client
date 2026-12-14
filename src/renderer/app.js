@@ -684,7 +684,9 @@ async function connect(id) {
     // the official core refused a plaintext config and the fork is not installed — or the installed one is too old
     // for what the server asks of it ("Xray-PattN 26.11.30 does not know dialMode Decoy222 …", host/refusal.js):
     // the dialog downloads the suggested one
-    if (/Xray-PattN/.test(e.message) && (!(state.assets && state.assets['xray-pattn']) || /Xray-PattN \d+\.\d+\.\d+ /.test(e.message))) openFilesModal(['xray-pattn']);
+    // A Decoy222 refusal that names no version (the platform, a combination, a typo) is not one PattN fixes.
+    const pattnVer = /Xray-PattN \d+\.\d+\.\d+ /.test(e.message);
+    if (/Xray-PattN/.test(e.message) && (!(state.assets && state.assets['xray-pattn']) || pattnVer) && !(/Decoy222/.test(e.message) && !pattnVer)) openFilesModal(['xray-pattn']);
     // a spoofing config (or a TUIC / AnyTLS one) and sing-box is not installed: the dialog that downloads it
     else if (/sing-box/.test(e.message) && !(state.assets && state.assets['sing-box'])) openFilesModal(['sing-box']);
   }

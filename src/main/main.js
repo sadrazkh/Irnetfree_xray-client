@@ -15,7 +15,7 @@ const { buildSingboxConfig } = require('./singboxBuilder');
 const { engineFormat } = require('./engines');
 const { chooseEngine, testEngineFor, isSingboxOnly, singboxOnlyError, planServers } = require('./engineChoice');
 const { spoofsSni, singboxSpoofs, spoofElevated, sniSpoofError } = require('./sniSpoof');
-const { decoyPlanRefusal, decoyConfigRefusal } = require('./dialModeGate');
+const { decoyPlanRefusal, decoyConfigRefusal, dialModeIn } = require('./dialModeGate');
 const { muxMode, muxCandidates, decideMux, probeMux, rememberVerdicts, markRecheck, muxFingerprint } = require('./mux');
 const { resolveHost } = require('./trustedDns');
 const { directServers, PinWatch } = require('./certPin');
@@ -908,7 +908,7 @@ async function muxFor(serverId, settings, recovery) {
     mode, servers, cache: store.get('muxProbes', {}), now: Date.now(), recovery: !!recovery,
     probe: (server) => probeMux(server, {
       buildTestConfig: (target, port) => buildTestConfig(target, port, { entryHostIps: settings.entryHostIps, ipv6: settings.ipv6, cutHello: pathCut }),
-      startTest: (config) => xray.startTest(config, testEngineFor(engine)),
+      startTest: (config) => xray.startTest(config, dialModeIn(server) ? 'xray-pattn' : testEngineFor(engine)),
       getFreePort,
       httpThroughProxy
     }),
@@ -3391,7 +3391,8 @@ function registerIpc() {
       else runnable.push(link);
     }
     if (runnable.length) {
-      const engine = testEngineFor(chooseEngine(Array.isArray(target) ? { mode: 'chain', chain: target } : { mode: 'single', server: target }, s.defaultEngine));
+      // a dialMode runs on Xray-PattN, as every other test does (latencyTest.testEngineOf)
+      const engine = testEngineOf(target, s.defaultEngine);
       let res;
       try {
         res = await netLinks.testAll({ links: runnable, server: target, buildTestConfig, startTest: (cfg) => xray.startTest(cfg, engine), dataDir: dataDir() });

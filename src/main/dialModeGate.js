@@ -86,6 +86,22 @@ function decoyIn(target) {
   return planServers(plan).some((s) => !!decoyOf(s));
 }
 
+/**
+ * Must a test of this target run on a core of its own? Yes when one of its
+ * dialModes names Decoy222 or does not parse: Xray-PattN refuses such a config
+ * at load (CheckDialMode), and in a batch that refusal would take every other
+ * target down with it.
+ */
+function aloneIn(target) {
+  const plan = Array.isArray(target) ? { mode: 'chain', chain: target } : { mode: 'single', server: target };
+  return planServers(plan).some((s) => outboundsOf(s).some((o) => {
+    const dm = dialModeOf(o);
+    if (!dm) return false;
+    const p = DM.parse(dm);
+    return !p || !!p.bad || DM.namesDecoy(dm);
+  }));
+}
+
 /** tcpFastOpen as the core reads it: true, or a number above 0, turns it on. */
 const tfoOn = (v) => v === true || (typeof v === 'number' && v > 0);
 
@@ -255,5 +271,5 @@ function decoyError(server, why, lang, detail, bad) {
 }
 
 module.exports = {
-  DECOY_NETWORKS, dialModeOf, decoyOf, dialModeIn, decoyIn, outboundProblem, decoyPlanRefusal, decoyConfigRefusal, decoyError
+  DECOY_NETWORKS, dialModeOf, decoyOf, dialModeIn, decoyIn, aloneIn, outboundProblem, decoyPlanRefusal, decoyConfigRefusal, decoyError
 };
