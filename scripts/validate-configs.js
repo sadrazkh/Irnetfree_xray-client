@@ -228,7 +228,8 @@ for (const [name, [plan, over]] of Object.entries(shapes)) check(`shape-${name}`
 // but the outbound's own shape, so a core from before the flat form loads them.
 {
   const ID = '11111111-2222-4333-8444-555555555555';
-  const at = { address: 'a.example.com', port: 443 };
+  // a private address: the official core refuses plaintext VLESS and Trojan to any other (26.10.31 on; Xray-PattN does not)
+  const at = { address: '10.0.0.1', port: 443 };
   const FORMS = {
     vless: [{ vnext: [Object.assign({ users: [{ id: ID, encryption: 'none', level: 0 }] }, at)] }, Object.assign({ id: ID, encryption: 'none', level: 0 }, at)],
     vmess: [{ vnext: [Object.assign({ users: [{ id: ID, security: 'auto', level: 0 }] }, at)] }, Object.assign({ id: ID, security: 'auto', level: 0 }, at)],
