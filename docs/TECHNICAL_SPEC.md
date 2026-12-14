@@ -206,8 +206,8 @@ Gaps are in [KNOWN_ISSUES_AND_TECH_DEBT.md](KNOWN_ISSUES_AND_TECH_DEBT.md).
 | Unit, Node core modules only | `npm test`, guarded by `tests/noNetwork.preload.js` against touching the machine's network | `tests/*.test.js` |
 | Every JS file must parse | `tests/syntax.test.js` | |
 | Real cores accept every config | `scripts/validate-configs.js` in CI job `cores` | |
-| Behaviour on real cores | 18 of the 20 probe scripts (`probe-*`, `tun-dns-probe`) run in CI; `probe-dns-leak.js` and `probe-wg-chain.js` do not | `test.yml` |
-| Network namespaces, some with a real TUN (`tun-dns-probe.js`, `probe-router-site-usage.js`, `probe-lan-portal.js`) | Also `probe-sni-spoof.js`, `probe-multiwan.js`, `probe-lan-shape.js` | `test.yml` jobs |
+| Behaviour on real cores | 19 of the 21 probe scripts (`probe-*`, `tun-dns-probe`) run in CI; `probe-dns-leak.js` and `probe-wg-chain.js` do not | `test.yml` |
+| Network namespaces, some with a real TUN (`tun-dns-probe.js`, `probe-router-site-usage.js`, `probe-lan-portal.js`) | Also `probe-sni-spoof.js`, `probe-decoy222.js` (Xray-PattN's Decoy222 on the wire, five namespaces; skips below PattN 26.12.14), `probe-multiwan.js`, `probe-lan-shape.js` | `test.yml` jobs |
 | OpenWrt in QEMU | `openwrt/ci/qemu-smoke.js`, `guest-smoke.sh`; releases 24.10.2 and 23.05.5 | `test.yml` job `openwrt` |
 | Android JVM tests | Pure core, compiled in CI only | `android/app/src/test`, job `android` |
 | Native macOS | Swift validation and packaging | `native-macos.yml` |
