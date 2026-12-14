@@ -282,6 +282,9 @@ object CoreCompat {
     private val MULTIPLEX = VNEXT
     /** What the core takes for an enabled mux that names no concurrency (its own default). */
     private const val MUX_DEFAULT = 8
+
+    /** The reuse limits of the newest multiplex (26.12.14): carried both ways, so a round trip through `mux` keeps them. */
+    private val REUSE = listOf("maxReuseTimes", "xudpMaxReuseTimes")
     /** A flat SOCKS / HTTP server's account. */
     private val ACCOUNT = arrayOf("user", "pass", "level", "email")
 
@@ -409,31 +412,38 @@ object CoreCompat {
         val x = num(if (!mp.isNull("xudpMaxInnerConns")) mp.opt("xudpMaxInnerConns") else mp.opt("xudpConcurrency"))
         val tcpOn = c != null && c > 0
         if (!tcpOn && !(x != null && x > 0)) return null
+        // the old `mux`: a negative concurrency keeps TCP out of the mux (and a negative xudpConcurrency, UDP)
         val mux = JSONObject().put("enabled", true).put("concurrency", if (c != null && c > 0) c else -1)
-        if (x != null) mux.put("xudpConcurrency", x)
+        if (x != null) mux.put("xudpConcurrency", if (x > 0) x else -1)
         val udp443 = mp.optString("xudpProxyUDP443", "")
         if (udp443.isNotEmpty()) mux.put("xudpProxyUDP443", udp443)
+        for (k in REUSE) { val r = num(mp.opt(k)); if (r != null) mux.put(k, r) }
         return mux
     }
 
     /**
      * An outbound `mux` → `settings.multiplex` under both generations of names;
-     * null for one that is off. A negative xudpConcurrency (old: "UDP not through
-     * mux") is 0, the new form's "no XUDP pool": the new core refuses a negative.
+     * null for one that is off. The new core takes 0 for "this kind of traffic
+     * outside the mux" and REFUSES a negative, which the old `mux` used for the
+     * same: a negative becomes 0, and an enabled mux with no concurrency is the
+     * old core's default, 8. A mux with only UDP in it stays one.
      */
     internal fun multiplexOf(mux: JSONObject?): JSONObject? {
         if (mux == null || !truthy(mux.opt("enabled"))) return null
         val c = num(mux.opt("concurrency"))
-        if (c != null && c < 0) return null
-        val conns = if (c != null && c > 0) c else MUX_DEFAULT
-        val mp = JSONObject().put("concurrency", conns).put("maxInnerConns", conns)
-        val x = num(mux.opt("xudpConcurrency"))
-        if (x != null) {
-            val xudp = if (x < 0) 0 else x
-            mp.put("xudpConcurrency", xudp).put("xudpMaxInnerConns", xudp)
+        val conns = when {
+            c == null || c == 0 -> MUX_DEFAULT
+            c < 0 -> 0
+            else -> c
         }
+        val x = num(mux.opt("xudpConcurrency"))
+        val xudp: Int? = if (x == null) null else if (x < 0) 0 else x
+        if (conns <= 0 && !(xudp != null && xudp > 0)) return null
+        val mp = JSONObject().put("concurrency", conns).put("maxInnerConns", conns)
+        if (xudp != null) mp.put("xudpConcurrency", xudp).put("xudpMaxInnerConns", xudp)
         val udp443 = mux.optString("xudpProxyUDP443", "")
         if (udp443.isNotEmpty()) mp.put("xudpProxyUDP443", udp443)
+        for (k in REUSE) { val r = num(mux.opt(k)); if (r != null && r >= 0) mp.put(k, r) }
         return mp
     }
 
@@ -448,10 +458,12 @@ object CoreCompat {
     }
 
     /** An outbound whose mux is on (enabled, TCP not turned off). */
+    /** A mux that puts something through it: TCP (concurrency not negative) or UDP (a positive xudpConcurrency). */
     private fun muxOn(o: JSONObject): Boolean {
         val m = o.optJSONObject("mux") ?: return false
         val c = num(m.opt("concurrency"))
-        return truthy(m.opt("enabled")) && !(c != null && c < 0)
+        val x = num(m.opt("xudpConcurrency"))
+        return truthy(m.opt("enabled")) && (!(c != null && c < 0) || (x != null && x > 0))
     }
 
     /** Where the server sits, and where the Mux is said, for this core. Mutates [o]; true when it changed. */

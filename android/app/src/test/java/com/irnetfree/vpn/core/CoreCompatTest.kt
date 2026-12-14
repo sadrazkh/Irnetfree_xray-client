@@ -193,6 +193,19 @@ class CoreCompatTest {
             val o = first(CoreCompat.adaptForCore(outs(VLESS_NESTED, m), "26.12.15"))
             assertFalse(m, o.has("mux")); assertFalse(m, o.getJSONObject("settings").has("multiplex"))
         }
+        // UDP alone through the mux stays a mux: TCP 0, the new core's "outside the mux" (it refuses a negative)
+        assertTrue(Canon.same("""{"concurrency":0,"maxInnerConns":0,"xudpConcurrency":16,"xudpMaxInnerConns":16}""",
+            first(CoreCompat.adaptForCore(outs(VLESS_NESTED, """{"enabled":true,"concurrency":-1,"xudpConcurrency":16}"""), "26.12.15")).getJSONObject("settings").getJSONObject("multiplex")))
+    }
+
+    @Test fun multiplexSurvivesARoundTripThroughAnOldCore_reuseLimitsIncluded() {
+        val flat = JSONObject("""{"outbounds":[{"tag":"proxy","protocol":"vless","settings":{"address":"a.example","port":443,
+            "id":"00000000-0000-0000-0000-000000000000","multiplex":{"maxInnerConns":0,"xudpMaxInnerConns":12,"maxReuseTimes":64}}}]}""")
+        val old = first(CoreCompat.adaptForCore(flat, "26.11.9"))
+        assertTrue(Canon.same("""{"enabled":true,"concurrency":-1,"xudpConcurrency":12,"maxReuseTimes":64}""", old.getJSONObject("mux")))
+        val back = first(CoreCompat.adaptForCore(JSONObject().put("outbounds", org.json.JSONArray().put(old)), "26.12.15"))
+        assertTrue(Canon.same("""{"concurrency":0,"maxInnerConns":0,"xudpConcurrency":12,"xudpMaxInnerConns":12,"maxReuseTimes":64}""",
+            back.getJSONObject("settings").getJSONObject("multiplex")))
     }
 
     @Test fun trojanAndShadowsocksLoseMux_andTheLogSaysSo() {

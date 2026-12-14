@@ -363,3 +363,32 @@ test('a JSON server stored flat by v1.48.0 or older is brought to the nested for
   assert.equal(migrateStoredServer(F.VLESS_WS_TLS), F.VLESS_WS_TLS);
   assert.equal(migrateStoredServer(F.WG_CORP), F.WG_CORP);
 });
+
+test('review fixes: a negative xudp becomes 0, UDP alone stays a mux, the reuse limits survive a round trip, the protocol is any case', () => {
+  const vless = (mux, protocol = 'vless') => ({ outbounds: [{ tag: 'p', protocol, settings: { vnext: [{ address: 'a.example', port: 443, users: [{ id: '00000000-0000-0000-0000-000000000000', encryption: 'none' }] }] }, mux }] });
+  const mp = (c, v) => adaptForCore(c, v).outbounds[0].settings.multiplex;
+  // the new core refuses a negative: 0 is its "outside the mux"
+  assert.deepEqual(mp(vless({ enabled: true, concurrency: 8, xudpConcurrency: -1 }), '26.12.15'), { concurrency: 8, maxInnerConns: 8, xudpConcurrency: 0, xudpMaxInnerConns: 0 });
+  assert.deepEqual(mp(vless({ enabled: true, concurrency: -1, xudpConcurrency: 16 }), '26.12.15'), { concurrency: 0, maxInnerConns: 0, xudpConcurrency: 16, xudpMaxInnerConns: 16 });
+  assert.equal(mp(vless({ enabled: true, concurrency: -1, xudpConcurrency: -1 }), '26.12.15'), undefined);
+  // flat with reuse limits → an old core's mux → a new core's multiplex, nothing lost
+  const flat = { outbounds: [{ tag: 'p', protocol: 'vless', settings: { address: 'a.example', port: 443, id: '00000000-0000-0000-0000-000000000000', multiplex: { maxInnerConns: 0, xudpMaxInnerConns: 12, maxReuseTimes: 64 } } }] };
+  const old = adaptForCore(flat, '26.11.9');
+  assert.deepEqual(old.outbounds[0].mux, { enabled: true, concurrency: -1, xudpConcurrency: 12, maxReuseTimes: 64 });
+  assert.deepEqual(adaptForCore(old, '26.12.15').outbounds[0].settings.multiplex, { concurrency: 0, maxInnerConns: 0, xudpConcurrency: 12, xudpMaxInnerConns: 12, maxReuseTimes: 64 });
+  // a hand-written "VLESS" is the same outbound
+  const upper = adaptForCore(vless(undefined, 'VLESS'), '26.12.15').outbounds[0].settings;
+  assert.equal(upper.address, 'a.example');
+  assert.equal(upper.vnext, undefined);
+  // a Trojan mux with UDP only is a mux the new core drops: the log says so
+  const trojan = { outbounds: [{ tag: 't', protocol: 'trojan', settings: { servers: [{ address: 't.example', port: 443, password: 'pw' }] }, mux: { enabled: true, concurrency: -1, xudpConcurrency: 8 } }] };
+  assert.equal(compatNotes(trojan, '26.12.15').length, 1);
+});
+
+test('choosing another xray binary forgets the cached core versions (their number decides the config form)', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src/main/main.js'), 'utf8');
+  const at = src.indexOf("ipcMain.handle('xray:locate'");
+  assert.ok(at > 0);
+  const body = src.slice(at, src.indexOf('});', at));
+  assert.match(body, /xray\.forgetVersions\(\)/);
+});

@@ -297,6 +297,8 @@ const MULTIPLEX = VNEXT;
 /** What the core takes for an enabled mux that names no concurrency (its own default, app/proxyman). */
 const MUX_DEFAULT = 8;
 
+/** A protocol name as the core compares it (lower case: a hand-written "VLESS" is the same outbound). */
+const proto = (o) => String((o && o.protocol) || '').toLowerCase();
 const only = (l) => (Array.isArray(l) && l.length === 1 && isObj(l[0]) ? l[0] : null);
 const without = (o, ...keys) => { const c = Object.assign({}, o); for (const k of keys) delete c[k]; return c; };
 
@@ -309,18 +311,18 @@ const without = (o, ...keys) => { const c = Object.assign({}, o); for (const k o
 function flatSettings(o) {
   const st = isObj(o && o.settings) ? o.settings : null;
   if (!st) return null;
-  if (VNEXT.has(o.protocol)) {
+  if (VNEXT.has(proto(o))) {
     if (!('vnext' in st)) return null;
     const peer = only(st.vnext);
     if (!peer || (peer.users != null && !(Array.isArray(peer.users) && peer.users.length <= 1))) return null;
     const user = Array.isArray(peer.users) && isObj(peer.users[0]) ? peer.users[0] : {};
     return Object.assign(without(st, 'vnext'), without(peer, 'users'), user);
   }
-  if (SERVERS.has(o.protocol)) {
+  if (SERVERS.has(proto(o))) {
     if (!('servers' in st)) return null;
     const peer = only(st.servers);
     if (!peer) return null;
-    if (!SERVER_USERS.has(o.protocol)) return Object.assign(without(st, 'servers'), peer);
+    if (!SERVER_USERS.has(proto(o))) return Object.assign(without(st, 'servers'), peer);
     if (peer.users != null && !(Array.isArray(peer.users) && peer.users.length <= 1)) return null;
     const user = Array.isArray(peer.users) && isObj(peer.users[0]) ? peer.users[0] : {};
     return Object.assign(without(st, 'servers'), without(peer, 'users'), user);
@@ -333,15 +335,15 @@ function nestedSettings(o) {
   const st = isObj(o && o.settings) ? o.settings : null;
   if (!st || st.address == null || 'vnext' in st || 'servers' in st) return null;
   const peer = { address: st.address, port: st.port };
-  if (VNEXT.has(o.protocol)) {
+  if (VNEXT.has(proto(o))) {
     // everything else is the user's (id, flow, encryption, security, level, email, …) — but the Mux, which stays the outbound's
     const user = without(st, 'address', 'port', 'multiplex');
     const out = { vnext: [Object.assign(peer, { users: [user] })] };
     if ('multiplex' in st) out.multiplex = st.multiplex;
     return out;
   }
-  if (!SERVERS.has(o.protocol)) return null;
-  if (!SERVER_USERS.has(o.protocol)) return { servers: [Object.assign({}, st)] };
+  if (!SERVERS.has(proto(o))) return null;
+  if (!SERVER_USERS.has(proto(o))) return { servers: [Object.assign({}, st)] };
   // socks, http: the account is user / pass (+ level, email); what else the settings hold (http's headers) stays theirs
   const ACCOUNT = ['user', 'pass', 'level', 'email'];
   const rest = without(st, 'address', 'port', ...ACCOUNT);
@@ -363,7 +365,7 @@ function nestedSettings(o) {
 function nestOutbound(o) {
   if (!isObj(o)) return o;
   const st = nestedSettings(o);
-  const mp = isObj(o.settings) && isObj(o.settings.multiplex) && MULTIPLEX.has(o.protocol) ? o.settings.multiplex : null;
+  const mp = isObj(o.settings) && isObj(o.settings.multiplex) && MULTIPLEX.has(proto(o)) ? o.settings.multiplex : null;
   if (!st && !mp) return o;
   const out = Object.assign({}, o, { settings: without(st || o.settings, 'multiplex') });
   const mux = mp && !('mux' in o) ? muxOf(mp) : null;
@@ -373,27 +375,40 @@ function nestOutbound(o) {
 
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
+/** The reuse limits of the newest multiplex (26.12.14): carried both ways, so a round trip through `mux` keeps them (older cores ignore them). */
+const REUSE = ['maxReuseTimes', 'xudpMaxReuseTimes'];
+
 /** `settings.multiplex` (either generation of names) → the outbound-level `mux` of the cores before it; null when it muxes nothing. */
 function muxOf(mp) {
   const c = num(mp.maxInnerConns != null ? mp.maxInnerConns : mp.concurrency);
   const x = num(mp.xudpMaxInnerConns != null ? mp.xudpMaxInnerConns : mp.xudpConcurrency);
   if (!(c > 0) && !(x > 0)) return null;
+  // the old `mux`: a negative concurrency keeps TCP out of the mux (and a negative xudpConcurrency, UDP)
   const mux = { enabled: true, concurrency: c > 0 ? c : -1 };
-  if (x != null) mux.xudpConcurrency = x;
+  if (x != null) mux.xudpConcurrency = x > 0 ? x : -1;
   if (mp.xudpProxyUDP443) mux.xudpProxyUDP443 = String(mp.xudpProxyUDP443);
+  for (const k of REUSE) if (num(mp[k]) != null) mux[k] = num(mp[k]);
   return mux;
 }
 
-/** An outbound-level `mux` → `settings.multiplex` under both generations of names; null for one that is off. */
+/**
+ * An outbound-level `mux` → `settings.multiplex` under both generations of
+ * names; null for one that is off. The new core takes 0 for "this kind of
+ * traffic outside the mux" and REFUSES a negative, which the old `mux` used for
+ * the same: so a negative becomes 0, and an enabled mux with no concurrency is
+ * the old core's default, 8. A mux with only UDP in it stays one.
+ */
 function multiplexOf(mux) {
   if (!isObj(mux) || !mux.enabled) return null;
   const c = num(mux.concurrency);
-  if (c != null && c < 0) return null;
-  const conns = c > 0 ? c : MUX_DEFAULT;
-  const mp = { concurrency: conns, maxInnerConns: conns };
+  const conns = c == null || c === 0 ? MUX_DEFAULT : (c < 0 ? 0 : c);
   const x = num(mux.xudpConcurrency);
-  if (x != null) { mp.xudpConcurrency = x; mp.xudpMaxInnerConns = x; }
+  const xudp = x == null ? null : (x < 0 ? 0 : x);
+  if (!(conns > 0) && !(xudp > 0)) return null;
+  const mp = { concurrency: conns, maxInnerConns: conns };
+  if (xudp != null) { mp.xudpConcurrency = xudp; mp.xudpMaxInnerConns = xudp; }
   if (mux.xudpProxyUDP443) mp.xudpProxyUDP443 = String(mux.xudpProxyUDP443);
+  for (const k of REUSE) if (num(mux[k]) != null && num(mux[k]) >= 0) mp[k] = num(mux[k]);
   return mp;
 }
 
@@ -407,7 +422,8 @@ function bothNames(mp) {
   return Object.keys(out).length === Object.keys(mp).length ? mp : out;
 }
 
-const muxOn = (o) => isObj(o) && isObj(o.mux) && !!o.mux.enabled && !(num(o.mux.concurrency) < 0);
+/** A mux that puts something through it: TCP (concurrency not negative) or UDP (a positive xudpConcurrency). */
+const muxOn = (o) => isObj(o) && isObj(o.mux) && !!o.mux.enabled && (!(num(o.mux.concurrency) < 0) || num(o.mux.xudpConcurrency) > 0);
 
 /** Where the server sits, and where the Mux is said, for this core. Mutates `o`; true when it changed. */
 function adaptShape(o, version) {
@@ -418,17 +434,17 @@ function adaptShape(o, version) {
 
   if (!below(version, MULTIPLEX_SINCE)) {
     if ('mux' in o) {
-      const mp = MULTIPLEX.has(o.protocol) ? multiplexOf(o.mux) : null;
+      const mp = MULTIPLEX.has(proto(o)) ? multiplexOf(o.mux) : null;
       delete o.mux;
       // a multiplex the config itself says wins over the mux beside it
       if (mp && !(isObj(o.settings) && isObj(o.settings.multiplex))) o.settings = Object.assign({}, o.settings, { multiplex: mp });
       changed = true;
     }
-    if (MULTIPLEX.has(o.protocol) && isObj(o.settings) && isObj(o.settings.multiplex)) {
+    if (MULTIPLEX.has(proto(o)) && isObj(o.settings) && isObj(o.settings.multiplex)) {
       const mp = bothNames(o.settings.multiplex);
       if (mp !== o.settings.multiplex) { o.settings.multiplex = mp; changed = true; }
     }
-  } else if (MULTIPLEX.has(o.protocol) && isObj(o.settings) && isObj(o.settings.multiplex)) {
+  } else if (MULTIPLEX.has(proto(o)) && isObj(o.settings) && isObj(o.settings.multiplex)) {
     const mux = 'mux' in o ? null : muxOf(o.settings.multiplex);
     o.settings = without(o.settings, 'multiplex');
     if (mux) o.mux = mux;
@@ -442,7 +458,7 @@ function shaped(o) {
   if (!isObj(o)) return false;
   if ('mux' in o) return true;
   const st = o.settings;
-  if (!isObj(st) || !(VNEXT.has(o.protocol) || SERVERS.has(o.protocol))) return false;
+  if (!isObj(st) || !(VNEXT.has(proto(o)) || SERVERS.has(proto(o)))) return false;
   return 'vnext' in st || 'servers' in st || st.address != null || 'multiplex' in st;
 }
 
@@ -485,7 +501,7 @@ function adaptForCore(config, version) {
  */
 function compatNotes(config, version) {
   if (below(version, MULTIPLEX_SINCE) || !config || !Array.isArray(config.outbounds)) return [];
-  const lost = config.outbounds.filter((o) => muxOn(o) && !MULTIPLEX.has(o.protocol));
+  const lost = config.outbounds.filter((o) => muxOn(o) && !MULTIPLEX.has(proto(o)));
   if (!lost.length) return [];
   const names = [...new Set(lost.map((o) => `${o.tag || '?'} (${o.protocol})`))];
   const v = /\d+\.\d+\.\d+/.test(String(version || '')) ? ' ' + version : '';

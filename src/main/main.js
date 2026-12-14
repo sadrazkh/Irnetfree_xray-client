@@ -3653,6 +3653,8 @@ function registerIpc() {
     if (res.canceled || !res.filePaths[0]) return { ok: false };
     xray.binPath = res.filePaths[0];
     store.set('xrayPath', res.filePaths[0]);
+    // another binary: its version decides the config's form (coreCompat), so the cached one goes, as on the router
+    xray.forgetVersions();
     return { ok: true, path: res.filePaths[0], ready: xray.binExists() };
   });
 
