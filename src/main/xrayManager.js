@@ -14,6 +14,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { DEFAULT_ENGINE, engineExe, engineRunArgs, engineTestArgs, engineLabel, xrayEngines, engineFormat } = require('./engines');
 const { adaptForCore, needsCoreVersion, compatNotes } = require('./coreCompat');
+const DialMode = require('../renderer/dialMode');
 const net = require('net');
 
 /** Upstream's plaintext-outbound refusal (infra/conf/xray.go); the patterniha fork lifts it. */
@@ -65,22 +66,49 @@ function usesFinalmask(config) {
 const PATTN_OOB_SINCE = '26.10.27';
 
 /**
- * What of PATTN_OOB_SINCE a config uses, any outbound — 'dialMode' (a
- * non-empty sockopt.dialMode), 'merge' (a finalmask TCP mask of that type) —
- * in that order; [] for none.
+ * The first Xray-PattN that runs each of pattnOobNeeds' answers: dialMode's
+ * OOB bytes and the merge mask PATTN_OOB_SINCE; dialMode's TTLs 26.11.30 and
+ * its Decoy222 SNI spoof 26.12.14 (src/renderer/dialMode.js SINCE). An older
+ * PattN passes a config with either — Decoy222 is checked at load only from
+ * 26.12.14 — and fails every dial of it ("unsupported dialMode").
+ */
+const PATTN_NEED_SINCE = { dialMode: PATTN_OOB_SINCE, ttl: DialMode.SINCE.ttl, Decoy222: DialMode.SINCE.decoy, merge: PATTN_OOB_SINCE };
+
+/**
+ * What of Xray-PattN's own a config uses, any outbound, in this order:
+ * 'dialMode' (a sockopt.dialMode with OOB bytes — or one it cannot read,
+ * asked of PattN as before; dialModeGate.js refuses that by name at the
+ * connect), 'ttl' (one with TTLs), 'Decoy222' (one with the SNI spoof),
+ * 'merge' (a finalmask TCP mask of that type); [] for none.
  */
 function pattnOobNeeds(config) {
   const streams = ((config && config.outbounds) || []).map((o) => o && o.streamSettings).filter((ss) => !!ss && typeof ss === 'object');
+  const fams = new Set();
+  for (const ss of streams) {
+    const dm = ss.sockopt && typeof ss.sockopt.dialMode === 'string' ? ss.sockopt.dialMode : '';
+    if (!dm.trim()) continue;
+    const f = DialMode.families(DialMode.parse(dm));
+    if (!f.length) fams.add('oob');
+    for (const x of f) fams.add(x);
+  }
   const out = [];
-  if (streams.some((ss) => !!ss.sockopt && typeof ss.sockopt.dialMode === 'string' && ss.sockopt.dialMode.trim() !== '')) out.push('dialMode');
+  if (fams.has('oob')) out.push('dialMode');
+  if (fams.has('ttl')) out.push('ttl');
+  if (fams.has('decoy')) out.push('Decoy222');
   if (streams.some((ss) => !!ss.finalmask && Array.isArray(ss.finalmask.tcp) && ss.finalmask.tcp.some((m) => !!m && m.type === 'merge'))) out.push('merge');
   return out;
 }
 
-/** pattnOobNeeds in words, English or Persian: "dialMode oob", "the merge mask", or both. */
+/** The Xray-PattN that runs all of `needs` (pattnOobNeeds' answers): the newest of their PATTN_NEED_SINCE. */
+function pattnNeedOf(needs) {
+  return [].concat(needs || []).map((n) => PATTN_NEED_SINCE[n] || PATTN_OOB_SINCE)
+    .reduce((a, b) => (versionBelow(a, b) ? b : a), PATTN_OOB_SINCE);
+}
+
+/** pattnOobNeeds in words, English or Persian: "dialMode oob", "dialMode ttl", "dialMode Decoy222", "the merge mask". */
 function pattnOobWhat(needs, lang = 'en') {
   const fa = lang === 'fa';
-  const words = [].concat(needs || []).map((n) => (n === 'dialMode' ? 'dialMode oob' : (fa ? 'ماسک merge' : 'the merge mask')));
+  const words = [].concat(needs || []).map((n) => (n === 'merge' ? (fa ? 'ماسک merge' : 'the merge mask') : 'dialMode ' + (n === 'dialMode' ? 'oob' : n)));
   return words.join(fa ? ' و ' : ' and ');
 }
 
@@ -586,18 +614,23 @@ class XrayManager {
     // PattN (install it) or one too old for them (update it): a retry teaches
     // neither. A PattN version that cannot be read takes the fork's -test, as
     // the other checks do.
+    // A dialMode's TTLs (26.11.30) and Decoy222 (26.12.14) ask for a newer PattN than its OOB bytes:
+    // the version said is what this config needs, and an old one is told only what it lacks.
     const oob = engineFormat(first.id) === 'xray' ? pattnOobNeeds(config) : [];
     if (oob.length) {
       const what = pattnOobWhat(oob);
+      const need = pattnNeedOf(oob);
       if (!this.resolveBin('xray-pattn')) {
-        const why = oob.includes('dialMode') ? 'ignores dialMode and would dial without it' : 'does not know it';
-        return { ok: false, engine: first.id, pattnNeeded: true, pattnOob: oob, need: PATTN_OOB_SINCE, plaintextRejected: false,
-          error: `this server's ${what} is Xray-PattN's (${PATTN_OOB_SINCE} and newer) — the official core ${why}; install Xray-PattN under Required files` };
+        const why = oob.some((n) => n !== 'merge') ? 'ignores dialMode and would dial without it' : 'does not know it';
+        return { ok: false, engine: first.id, pattnNeeded: true, pattnOob: oob, need, plaintextRejected: false,
+          error: `this server's ${what} is Xray-PattN's (${need} and newer) — the official core ${why}; install Xray-PattN under Required files` };
       }
       const v = await this.version('xray-pattn');
-      if (versionBelow(v, PATTN_OOB_SINCE)) {
-        return { ok: false, engine: 'xray-pattn', pattnOutdated: true, pattnOob: oob, coreVersion: v, need: PATTN_OOB_SINCE, plaintextRejected: false,
-          error: `Xray-PattN ${v} does not know ${what} (${PATTN_OOB_SINCE} and newer do) — update it under Required files` };
+      const missing = oob.filter((n) => versionBelow(v, PATTN_NEED_SINCE[n] || PATTN_OOB_SINCE));
+      if (missing.length) {
+        const lacks = pattnNeedOf(missing);
+        return { ok: false, engine: 'xray-pattn', pattnOutdated: true, pattnOob: missing, coreVersion: v, need: lacks, plaintextRejected: false,
+          error: `Xray-PattN ${v} does not know ${pattnOobWhat(missing)} (${lacks} and newer do) — update it under Required files` };
       }
       const onFork = await this.validate(config, 'xray-pattn');
       if (!onFork.ok) return { ok: false, engine: 'xray-pattn', error: onFork.error, plaintextRejected: false, ...killedOf(onFork) };
@@ -1038,6 +1071,6 @@ module.exports = {
   portIsFree, portKeeper,
   XrayManager, getFreePort, getFreePorts, PLAINTEXT_REJECT, FINALMASK_SINCE, ECH_SINCE, usesEch,
   MASQUE_SINCE, MASQUE_WARP_SINCE, usesMasque, usesMasqueWarp, ECH_OUTBOUND_SINCE, usesEchOutbound,
-  GROUP_LOOPBACK_SINCE, runsGroup, versionBelow, floodGate, floodKey, PATTN_OOB_SINCE, pattnOobNeeds, pattnOobWhat,
+  GROUP_LOOPBACK_SINCE, runsGroup, versionBelow, floodGate, floodKey, PATTN_OOB_SINCE, PATTN_NEED_SINCE, pattnOobNeeds, pattnNeedOf, pattnOobWhat,
   START_GRACE_MS, TEST_GRACE_MS, STARTED_LINE, socksInboundOf, untilListening
 };

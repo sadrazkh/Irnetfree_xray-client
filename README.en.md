@@ -136,7 +136,7 @@ The same interface comes up on a web port, and you reach it over SSH. [Details](
 
 - Fragment and noise, plus `finalMask` and `cipherSuites` with ready-made presets
 - **ECH** and the ECH outbound
-- `dialMode` oob and uTLS fingerprints
+- patterniha's `dialMode` (`oob`, `ttl`, and the `Decoy222` SNI spoof on Linux and the router) and uTLS fingerprints
 - Certificate pinning on first use, in place of `allowInsecure`
 - Swap a server's address for a clean IP, and keep it through subscription refreshes
 

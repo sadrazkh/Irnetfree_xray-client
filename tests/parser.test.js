@@ -657,14 +657,15 @@ test('fp=hellochrome_120 (an official-core fingerprint PattNG offers) is kept as
   }
 });
 
-test('Xray-PattN’s dialMode: written into sockopt by an edit, kept by the next one, cleared by an empty one — never in a share link', () => {
+test('Xray-PattN’s dialMode: written into sockopt by an edit, kept by the next one, cleared by an empty one — in the share link as PattNG writes it (v1.49.0)', () => {
   const s = parseLink('vless://u@a.example.com:443?type=ws&security=tls&sni=a.example.com&path=%2F#D');
   const on = applyServerEdits(s, { dialMode: ' oob.0,32,65 ' });
   assert.equal(on.outbound.streamSettings.sockopt.dialMode, 'oob.0,32,65');
   assert.ok(on._edited.includes('dialMode'), 'the user’s edit, kept by a subscription refresh');
   const renamed = applyServerEdits(on, { name: 'renamed' });
   assert.equal(renamed.outbound.streamSettings.sockopt.dialMode, 'oob.0,32,65');
-  assert.doesNotMatch(buildShareLink(on), /dialMode|oob/);
+  assert.match(buildShareLink(on), /[?&]dialMode=oob\.0%2C32%2C65(&|#)/);
+  assert.equal(parseLink(buildShareLink(on)).outbound.streamSettings.sockopt.dialMode, 'oob.0,32,65');
   assert.equal(applyServerEdits(on, { dialMode: '' }).outbound.streamSettings.sockopt.dialMode, undefined);
 });
 

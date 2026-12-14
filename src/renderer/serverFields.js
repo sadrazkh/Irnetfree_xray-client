@@ -39,14 +39,16 @@
  * Labels are `sf.<id>`, hints `sf.<id>.hint` (when `hint: true`), both
  * languages in i18n.js.
  *
- * Loaded as a plain script by the renderer (window.ServerFields) and required
- * by Node; it touches neither the DOM nor the file system.
+ * Loaded as a plain script by the renderer (window.ServerFields, after
+ * dialMode.js: window.DialMode) and required by Node; it touches neither the
+ * DOM nor the file system.
  */
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === 'object' && module.exports) module.exports = api;
+  const node = typeof module === 'object' && module.exports;
+  const api = factory(node ? require('./dialMode') : root.DialMode);
+  if (node) module.exports = api;
   else root.ServerFields = api;
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof self !== 'undefined' ? self : this, function (DialMode) {
 
   const STREAM = ['vless', 'vmess', 'trojan', 'shadowsocks'];
   const PROTOCOLS = ['vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria2', 'tuic', 'anytls', 'masque', 'wireguard', 'socks', 'http'];
@@ -124,7 +126,10 @@
    * — 24 noise packets before a UDP handshake, and
    * the fork's `merge` TCP mask (Xray-PattN 26.10.27 and newer only:
    * xrayManager.pattnOobNeeds). The cipherSuites ones are the names joined by
-   * ':' (an official-core TLS field too); dialMode's is PattNG's "oob".
+   * ':' (an official-core TLS field too); dialMode's are PattNG's: "oob" (its
+   * first, oob.0), and since PattNG's 26.12 builds oob.0,0, ttl.10 (Xray-PattN
+   * 26.11.30+) and Decoy222.auto.chatgpt.com (26.12.14+, Linux and the router
+   * only — src/renderer/dialMode.js), named by their values.
    */
   const frag = (packets, lengths, delays, maxSplit) => ({ type: 'fragment', settings: { packets, lengths, delays, maxSplit } });
   const tlshello = (a, b, c) => ({ tcp: [frag('tlshello', [a, b, c], ['0'], '0'), frag('1-1', ['114', '1'], ['1'], '11')] });
@@ -143,7 +148,9 @@
       'TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA', 'TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA', 'TLS_RSA_WITH_AES_128_GCM_SHA256', 'TLS_RSA_WITH_AES_256_GCM_SHA384',
       'TLS_RSA_WITH_AES_128_CBC_SHA', 'TLS_RSA_WITH_AES_256_CBC_SHA'].join(':') }
   ];
-  const DIAL_MODE_PRESETS = [{ name: 'oob', value: 'oob.0' }];
+  const DIAL_MODE_PRESETS = [{ name: 'oob', value: 'oob.0' }].concat(['oob.0,0', 'ttl.10', 'Decoy222.auto.chatgpt.com'].map((v) => ({ name: v, value: v })));
+  /** The transports a Decoy222 hello rides: a TLS ClientHello over TCP (not mKCP, not QUIC). */
+  const DECOY_NETWORKS = ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'];
 
   const FIELDS = [
     /* -------------------------------- basics -------------------------------- */
@@ -275,8 +282,10 @@
       options: ['', '1.0', '1.1', '1.2', '1.3'], optionLabels: true },
     { id: 'maxVersion', tab: 'security', group: 'ech', kind: 'select', path: TL + 'maxVersion', key: 'maxVersion', when: on(TLS_ANY, null, ['tls']), local: true,
       options: ['', '1.0', '1.1', '1.2', '1.3'], optionLabels: true },
-    { id: 'curvePreferences', tab: 'security', group: 'ech', kind: 'list', path: TL + 'curvePreferences', key: 'curvePreferences', when: on(TLS_ANY, null, ['tls']), local: true, span: 2,
+    // PattNG's links carry both (`cp`, `esr=1`: parser.js linkSocketKeys); the official core has both too
+    { id: 'curvePreferences', tab: 'security', group: 'ech', kind: 'list', path: TL + 'curvePreferences', key: 'curvePreferences · cp', when: on(TLS_ANY, null, ['tls']), span: 2,
       placeholder: 'X25519MLKEM768, X25519' },
+    { id: 'enableSessionResumption', tab: 'security', group: 'ech', kind: 'switch', path: TL + 'enableSessionResumption', key: 'enableSessionResumption · esr', when: on(TLS_ANY, null, ['tls']), span: 2, hint: true },
     { id: 'pbk', tab: 'security', kind: 'text', special: true, key: 'publicKey · pbk', when: on(STREAM, null, ['reality']), simple: true, span: 2 },
     { id: 'sid', tab: 'security', kind: 'text', special: true, key: 'shortId · sid', when: on(STREAM, null, ['reality']), simple: true },
     { id: 'spx', tab: 'security', kind: 'text', special: true, key: 'spiderX · spx', when: on(STREAM, null, ['reality']), placeholder: '/' },
@@ -311,6 +320,8 @@
     { id: 'tcpKeepAliveIdle', tab: 'advanced', group: 'sockopt', kind: 'number', path: SO + 'tcpKeepAliveIdle', key: 'tcpKeepAliveIdle', when: on(STREAM), local: true, placeholder: '0' },
     { id: 'tcpCongestion', tab: 'advanced', group: 'sockopt', kind: 'select', path: SO + 'tcpCongestion', key: 'tcpCongestion', when: on(STREAM), local: true,
       options: ['', 'bbr', 'cubic', 'reno'], optionLabels: true },
+    // PattNG's `tut`: how long sent data may stay unacknowledged before the kernel drops the connection (ms; TCP only)
+    { id: 'tcpUserTimeout', tab: 'advanced', group: 'sockopt', kind: 'number', path: SO + 'tcpUserTimeout', key: 'tcpUserTimeout · tut', when: on(STREAM, DECOY_NETWORKS), hint: true, placeholder: '0' },
     // MASQUE: a fragment only over HTTP/2 (TCP), noise only over HTTP/3 (UDP) —
     // the `when` cannot say an HTTP version, so the parser drops the other one
     // and configBuilder.applyFragments never dials it
@@ -321,10 +332,11 @@
     // MASQUE's is the official core's own: UDP masks and quicParams over HTTP/3, TCP masks over HTTP/2
     { id: 'finalMask', tab: 'advanced', group: 'pattn', kind: 'json', special: true, key: 'finalmask · fm', module: 'antiDpi', when: on(STREAM.concat('masque')), simple: true, span: 2, hint: true,
       placeholder: '{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","lengths":["3-5"],"delays":["10-20"]}}]}', presets: FINALMASK_PRESETS },
-    // Xray-PattN's (26.10.27+, transport/internet/dialmode_oob.go): each byte sent as urgent (OOB) data
-    // with one of the first TCP writes; the official core has no such key and ignores it, an older
-    // PattN refuses it at dial time — a server with one runs on PattN (xrayManager, EngineChoice.kt)
-    { id: 'dialMode', tab: 'advanced', group: 'pattn', kind: 'text', path: SO + 'dialMode', key: 'dialMode', module: 'antiDpi', when: on(STREAM), local: true, hint: true,
+    // Xray-PattN's (transport/internet/dialmode.go; src/renderer/dialMode.js): OOB bytes (26.10.27+), a TTL
+    // per write (26.11.30+) or the Decoy222 SNI spoof (26.12.14+, Linux and the router only); the official
+    // core has no such key and ignores it, an older PattN refuses it at dial time — a server with one runs
+    // on PattN (xrayManager, EngineChoice.kt). PattNG's links carry it (`dialMode`), so it is no longer local
+    { id: 'dialMode', tab: 'advanced', group: 'pattn', kind: 'text', path: SO + 'dialMode', key: 'dialMode', module: 'antiDpi', when: on(STREAM), hint: true,
       placeholder: 'oob.0', presets: DIAL_MODE_PRESETS }
   ];
 
@@ -448,6 +460,8 @@
     }
     if (field.kind === 'encryption') { const r = readEncryption(s); if (r && r.bad) return r.bad; }
     if (field.id === 'dialMode') { const r = readDialMode(s); if (r && r.bad) return r.bad; }
+    // the core's int32: a larger one fails the JSON, and the whole config with it
+    if (field.id === 'tcpUserTimeout' && Number(s) > 2147483647) return 'edit.err.number';
     if (field.id === 'sniSpoofNames' && s.split(/[,\s]+/).filter(Boolean).some((n) => !spoofNameOk(n))) return 'edit.err.sniSpoofName';
     return null;
   }
@@ -484,18 +498,53 @@
   }
 
   /**
-   * Xray-PattN's dialMode read back: `oob.<byte>[,<byte>…]`, each byte 0–255
-   * sent as urgent (out-of-band) data with one of the first TCP writes ("oob.0"
-   * one 0x00 with the first, "oob.0,32,65" the first three). The core takes
-   * nothing else — any other value fails every dial ("unsupported dialMode") —
-   * so the editor refuses it. { bytes } or { bad }; null when empty.
+   * Xray-PattN's dialMode read back, as the core reads it (src/renderer/dialMode.js):
+   * `oob.<byte>[,<byte>…]` (each byte 0–255 sent as urgent data with one of the
+   * first TCP writes), `ttl.<ttl>[,<ttl>…]` (each of the first writes with that
+   * IP TTL), their `4`/`6` forms, `;` between options, or
+   * `Decoy222.[strict.][<method>.]<drop>.<name>` alone. Anything else fails
+   * every dial ("unsupported dialMode") or, for Decoy222, PattN's load — so
+   * the editor refuses it. { oob, ttl, decoy } or { bad } (an i18n key, and
+   * `why`: dialMode.js's reason); null when empty.
    */
   function readDialMode(v) {
     const s = String(v == null ? '' : v).trim();
-    if (!s) return null;
-    if (!/^oob\.\d{1,3}(,\d{1,3})*$/.test(s)) return { bad: 'edit.err.dialMode' };
-    const bytes = s.slice(4).split(',').map(Number);
-    return bytes.every((b) => b <= 255) ? { bytes } : { bad: 'edit.err.dialMode' };
+    const r = DialMode.parse(s);
+    if (!r) return null;
+    return r.bad ? { bad: DialMode.reasonKey(r.bad), why: r.bad } : r;
+  }
+
+  /**
+   * Why a draft with a Decoy222 dialMode cannot be saved as it is (an i18n key),
+   * or null — what the core (transport_sockopt.go) or the decoy itself cannot
+   * work with, said here as the connect would refuse it (src/main/dialModeGate.js):
+   * the decoy replaces a TLS ClientHello sent over TCP (TLS or REALITY; not
+   * mKCP, not XHTTP over HTTP/3); not with TCP Fast Open or Multipath TCP; not
+   * with a fragment that cuts the hello (the Fragment field, a finalmask
+   * fragment) or the Noise field (both dial through another outbound, where
+   * the decoy is ignored); not beside the sing-box SNI spoof on the same
+   * config. `ctx` as contextOf; `d` the form's values (dialMode, tcpFastOpen,
+   * tcpMptcp, fragment, noise, finalMask, alpn, sniSpoof, sniSpoofNames —
+   * the caller leaves out what its page does not show).
+   */
+  function dialModeRefusal(ctx, d) {
+    const r = readDialMode(d && d.dialMode);
+    if (!r || r.bad || !r.decoy) return null;
+    const c = ctx || {};
+    const sec = String(c.security || 'none');
+    const net = String(c.network || 'tcp');
+    const alpn = String(d.alpn == null ? '' : d.alpn).split(/[,\s]+/).filter(Boolean);
+    const quic = net === 'xhttp' && alpn.length > 0 && alpn.every((a) => a === 'h3');
+    if (!hasTransport(c.protocol) || (sec !== 'tls' && sec !== 'reality') || !DECOY_NETWORKS.includes(net) || quic) return { id: 'dialMode', why: 'edit.err.decoyTls' };
+    const on = (v) => v === true || v === 'true';
+    if (on(d.tcpFastOpen) || on(d.tcpMptcp)) return { id: 'dialMode', why: 'edit.err.decoyTfo' };
+    const filled = (v) => String(v == null ? '' : v).trim() !== '';
+    let fm = null;
+    try { fm = filled(d.finalMask) ? (typeof d.finalMask === 'string' ? JSON.parse(d.finalMask) : d.finalMask) : null; } catch { fm = null; }
+    const cuts = !!fm && Array.isArray(fm.tcp) && fm.tcp.some((m) => !!m && String(m.type || '').toLowerCase() === 'fragment');
+    if (filled(d.fragment) || filled(d.noise) || cuts) return { id: 'dialMode', why: 'edit.err.decoyFragment' };
+    if (on(d.sniSpoof) && String(d.sniSpoofNames == null ? '' : d.sniSpoofNames).split(/[,\s]+/).some(Boolean)) return { id: 'dialMode', why: 'edit.err.decoySniSpoof' };
+    return null;
   }
 
   /** A JSON value with every object's keys in order: the same mask written in another key order is the same mask. */
@@ -675,7 +724,7 @@
     FIELDS, TABS, PROTOCOLS, NETWORKS, FINGERPRINTS, SS_METHODS, PATH_FIELDS, SINGBOX_ONLY, SPOOF_NETWORKS,
     securitiesOf, hasTransport, singboxOnly, masqueHttpOf, contextOf, fieldApplies, fieldOnPlatform,
     getPath, setPath, toForm, fromForm, validate, readEncryption, readDialMode, presetOf, readPathFields, applyPathFields, specialsOf, ssPluginOf,
-    spoofNameOk, sniSpoofRefusal,
-    ECH_OUTBOUND_EXAMPLE, echOutboundExample, FINALMASK_PRESETS, CIPHER_PRESETS, DIAL_MODE_PRESETS
+    spoofNameOk, sniSpoofRefusal, dialModeRefusal,
+    ECH_OUTBOUND_EXAMPLE, echOutboundExample, FINALMASK_PRESETS, CIPHER_PRESETS, DIAL_MODE_PRESETS, DECOY_NETWORKS
   };
 }));

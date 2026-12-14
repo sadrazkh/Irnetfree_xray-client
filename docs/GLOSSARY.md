@@ -18,7 +18,8 @@ Scope: terms as used in `src/`, `android/`, `openwrt/` and `docs/releases/`, at 
 | Cut hello | TLS ClientHello split into several records so a name-reading server cannot read it | `helloCut.js` |
 | Dead route | The way out stopped answering | `routeWatch.js` |
 | Direct ports | Local ports that leave outside the VPN | `directPorts.js` |
-| `dialMode` | Xray-PattN socket option; `oob` sends out-of-band bytes | `pattnOobNeeds` |
+| `dialMode` | Xray-PattN socket option: `oob` sends out-of-band bytes, `ttl` sends the first writes with a given IP TTL, `Decoy222` is its SNI spoof | `src/renderer/dialMode.js`, `pattnOobNeeds` |
+| Decoy222 | Xray-PattN's SNI spoof (a `dialMode` value): a decoy ClientHello that dies before the server, then the real one; Linux and the router only | `dialModeGate.js` |
 | dns-out | Xray outbound that answers every port-53 packet | `dnsBuilder.js` |
 | ECH / ECH outbound | Encrypted ClientHello; fetching the ECH key through an outbound | `applyEchOutbounds` |
 | Entry address | An address the machine itself dials, which must bypass the tunnel | `entryAddressesOf` |

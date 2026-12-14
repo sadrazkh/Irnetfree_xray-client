@@ -127,6 +127,20 @@ test('a save refuses, naming the field and its tab: a bad number or range, bad J
   }
   ctx.setDraft(d({ dialMode: 'oob.0,32,65' }));
   assert.equal(ctx.draftProblem(), null);
+  // …its TTLs and the Decoy222 SNI spoof (v1.49.0): what the core refuses by its own reason, and Decoy222 beside
+  // what it cannot work with (serverFields.dialModeRefusal), on the Advanced tab where the field is
+  for (const ok of ['ttl.10', 'oob.0;ttl.1,10', 'Decoy222.auto.chatgpt.com']) {
+    ctx.setDraft(d({ network: 'ws', security: 'tls', dialMode: ok }));
+    assert.equal(ctx.draftProblem(), null, ok);
+  }
+  for (const [more, why] of [[{ dialMode: 'Decoy222.chatgpt.com' }, 'edit.err.dialModeDecoy'], [{ dialMode: 'Decoy222.auto.a.example;oob.0' }, 'edit.err.dialModeAlone'],
+    [{ dialMode: 'Decoy222.auto.a.example', security: 'none' }, 'edit.err.decoyTls'], [{ dialMode: 'Decoy222.auto.a.example', tcpFastOpen: true }, 'edit.err.decoyTfo'],
+    [{ dialMode: 'Decoy222.auto.a.example', fragment: 'tlshello,100-200,10-20' }, 'edit.err.decoyFragment'],
+    [{ dialMode: 'Decoy222.auto.a.example', sniSpoof: true, sniSpoofNames: 'b.example' }, 'edit.err.decoySniSpoof']]) {
+    ctx.setDraft(d(Object.assign({ network: 'ws', security: 'tls' }, more)));
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.draftProblem())), { id: 'dialMode', tab: 'advanced', why }, JSON.stringify(more));
+    for (const lang of ['en', 'fa']) assert.notEqual(i18n()(lang, why), why, `${lang} ${why}`);
+  }
   ctx.setNew(true);
   ctx.setDraft(Object.assign(ctx.newDraft('trojan'), { address: 'tr.example' }));
   assert.deepEqual(JSON.parse(JSON.stringify(ctx.draftProblem())), { id: 'password', tab: 'protocol', why: 'edit.err.required' });

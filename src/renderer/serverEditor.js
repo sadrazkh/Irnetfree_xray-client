@@ -1067,6 +1067,26 @@ function encryptionChips(box, v) {
   );
 }
 
+/**
+ * What Xray-PattN reads of a dialMode (serverFields.readDialMode → src/renderer/dialMode.js), under
+ * the field as it is typed: its OOB bytes, its TTLs, the Decoy222 name — or, in red, why the core
+ * would refuse it. Decoy222 on a host that is not Linux (the router is) says where it runs: the
+ * connect refuses it here by name (src/main/dialModeGate.js), the record is kept for the router.
+ */
+function dialModeChips(box, v) {
+  const r = sfTable().readDialMode(v);
+  box.textContent = '';
+  if (!r) return;
+  if (r.bad) { appendSome(box, edNode('span', { class: 'bad', text: '✗ ' + t(r.bad) })); return; }
+  const writes = (list) => String(Math.max(0, ...list.map((o) => o.steps.length)));
+  if (r.oob.length) appendSome(box, edNode('span', { text: t('edit.dm.oob').replace('{n}', writes(r.oob)) }));
+  if (r.ttl.length) appendSome(box, edNode('span', { text: t('edit.dm.ttl').replace('{n}', writes(r.ttl)) }));
+  if (!r.decoy) return;
+  appendSome(box, edNode('span', { class: 'pq', dir: 'auto', text: t('edit.dm.decoy').replace('{name}', r.decoy.name || 'hex') }));
+  const plat = typeof state === 'object' && state ? state.platform : '';
+  if (plat && plat !== 'linux') appendSome(box, edNode('span', { class: 'bad', text: t('edit.dm.linuxOnly') }));
+}
+
 /** A random v4 UUID — getRandomValues, which a router's plain-http page still has. */
 function newUuid() {
   const b = new Uint8Array(16);
@@ -1261,9 +1281,12 @@ function fieldNode(fld) {
         // cipherSuites' and dialMode's presets (PattNG's) beside the input; typing says which one it holds
         const inp = text(fld.kind);
         const typed = inp.oninput;
-        const pre = presetPicker(fld, null, (v) => { inp.value = v; typed(); put(v); }, () => inp.value);
-        inp.oninput = () => { typed(); pre.sync(); };
-        appendSome(wrap, fieldHead(fld, id), edNode('div', { class: 'ed-inline' }, [inp, pre.sel]), hint);
+        // dialMode: what Xray-PattN reads of it, under the field as it is typed (dialModeChips)
+        const read = fld.id === 'dialMode' ? edNode('div', { class: 'ed-enc-read ed-dm-read', 'aria-live': 'polite' }) : null;
+        const pre = presetPicker(fld, null, (v) => { inp.value = v; typed(); if (read) dialModeChips(read, v); put(v); }, () => inp.value);
+        inp.oninput = () => { typed(); pre.sync(); if (read) dialModeChips(read, inp.value); };
+        if (read) dialModeChips(read, inp.value);
+        appendSome(wrap, fieldHead(fld, id), edNode('div', { class: 'ed-inline' }, [inp, pre.sel]), read, hint);
         return wrap;
       }
       appendSome(wrap, fieldHead(fld, id), text(fld.kind), hint);
@@ -1626,6 +1649,13 @@ function draftProblem() {
   if (spoofFld && fieldShown(spoofFld)) {
     const r = F.sniSpoofRefusal(draftCtx(), d);
     if (r) return { id: r.id, tab: 'security', why: r.why };
+  }
+  // a Decoy222 dialMode: a TLS hello over TCP, dialled by its own socket (serverFields.dialModeRefusal) — the
+  // connect refuses the same by name (src/main/dialModeGate.js); the sing-box switch counts only where it is shown
+  const dmFld = F.FIELDS.find((x) => x.id === 'dialMode');
+  if (dmFld && fieldShown(dmFld)) {
+    const r = F.dialModeRefusal(draftCtx(), spoofFld && fieldShown(spoofFld) ? d : Object.assign({}, d, { sniSpoof: false }));
+    if (r) return { id: r.id, tab: 'advanced', why: r.why };
   }
   // a WARP account is all three of its fields or none (the card's switch is the "none")
   if (draftCtx().protocol === 'masque' && masqueWarpOn(d)) {
