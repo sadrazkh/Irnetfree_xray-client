@@ -163,7 +163,7 @@ Written at the last step [V: `xrayManager.forCore` / `forCoreNow`, called by `st
 
 Core downloads [V: `downloader.js`]: first install, Update and the weekly updater install exactly `SUGGESTED[id]` (`defaultRelease`, `latestVersion`), never a newer release (D-048); a version above it is installed only from the picker, labelled as not tested (`buildCards` → `newerThanSuggested`). The router uses the same module (`service.js`).
 
-Pins [V]: `SUGGESTED` in `coreVersions.js`. Android, in `android/scripts/fetch-libs.sh`: libv2ray `v26.11.9`, Xray-PattN `v26.11.1`, sing-box `v1.13.14` (as of 7fb3b21a; the desktop's `SUGGESTED` is Xray 26.11.9, Xray-PattN 26.12.15, sing-box 1.14.9 since v1.48.1, and `tests/corePins.test.js` holds the two Xray-PattN values equal); hev 2.16.0 from `release.yml`. The geo data tag is pinned there too.
+Pins [V]: `SUGGESTED` in `coreVersions.js` (since v1.48.1: Xray 26.11.9, Xray-PattN 26.12.15, sing-box 1.14.9). Android, in `android/scripts/fetch-libs.sh`: libv2ray `v26.11.9`, Xray-PattN `v26.12.15` (v1.48.1: the flat outbound form, `CoreCompat.kt`), sing-box `v1.13.14`; `tests/corePins.test.js` holds the two Xray-PattN values equal; hev 2.16.0 from `release.yml`. The geo data tag is pinned there too.
 
 ## 8. Settings
 

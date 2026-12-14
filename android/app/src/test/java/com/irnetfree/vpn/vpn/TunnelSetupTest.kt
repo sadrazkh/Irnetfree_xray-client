@@ -313,12 +313,31 @@ class TunnelSetupTest {
             val outs = JSONObject(json).getJSONArray("outbounds")
             return (0 until outs.length()).map { i: Int -> outs.getJSONObject(i) }.first { o: JSONObject -> o.optString("tag") == "proxy" }
         }
+        // each core in its own form (CoreCompat, with the version of the core that runs it):
+        // the bundled official core (26.11.9) reads the outbound's mux; PattN 26.12.15 only settings.multiplex
+        val versions = mapOf(EngineChoice.XRAY to "Lib v37, Xray-core v26.11.9", EngineChoice.PATTN to "26.12.15")
         for (e in listOf(EngineChoice.XRAY, EngineChoice.PATTN)) {
-            val muxed = TunnelSetup.coreConfig(e, ConnectionPlan.Single(a), s, true, emptyMap(), null, null, muxIds = setOf("a")) { _ -> }
+            val asked = ArrayList<String>()
+            val muxed = TunnelSetup.coreConfig(e, ConnectionPlan.Single(a), s, true, emptyMap(), null, null, muxIds = setOf("a"),
+                coreVersion = { x: String -> asked.add(x); versions.getValue(x) }) { _ -> }
             assertEquals(e, muxed.engine)
-            assertEquals(8, proxy(muxed.json).getJSONObject("mux").getInt("concurrency"))
-            val today = TunnelSetup.coreConfig(e, ConnectionPlan.Single(a), s, true, emptyMap(), null, null) { _ -> }
+            assertEquals("the version of the core that runs it", listOf(e), asked)
+            val p = proxy(muxed.json)
+            // flat on both: the official core reads it since 25.10.15, PattN reads nothing else
+            assertFalse(p.getJSONObject("settings").has("vnext"))
+            assertEquals("a.example", p.getJSONObject("settings").getString("address"))
+            if (e == EngineChoice.XRAY) {
+                assertEquals(8, p.getJSONObject("mux").getInt("concurrency"))
+                assertFalse(p.getJSONObject("settings").has("multiplex"))
+            } else {
+                assertFalse(p.has("mux"))
+                assertEquals(8, p.getJSONObject("settings").getJSONObject("multiplex").getInt("maxInnerConns"))
+                assertEquals(8, p.getJSONObject("settings").getJSONObject("multiplex").getInt("concurrency"))
+            }
+            val today = TunnelSetup.coreConfig(e, ConnectionPlan.Single(a), s, true, emptyMap(), null, null,
+                coreVersion = { x: String -> versions.getValue(x) }) { _ -> }
             assertFalse(proxy(today.json).has("mux"))
+            assertFalse(proxy(today.json).getJSONObject("settings").has("multiplex"))
         }
         val sb = TunnelSetup.coreConfig(EngineChoice.SINGBOX, ConnectionPlan.Single(a), s, true, emptyMap(), null, null, muxIds = setOf("a")) { _ -> }
         assertEquals(EngineChoice.SINGBOX, sb.engine)

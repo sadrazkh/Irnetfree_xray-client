@@ -89,5 +89,179 @@ class CoreCompatTest {
         val c = cfg(KCP); val before = c.toString()
         CoreCompat.adaptForCore(c, "26.9.30"); CoreCompat.adaptForCore(c, "26.3.27")
         assertEquals(before, c.toString())
+        val n = outs(VLESS_NESTED, MUX); val nb = Canon.of(n)
+        CoreCompat.adaptForCore(n, "26.12.15"); CoreCompat.adaptForCore(n, "25.9.1")
+        assertEquals(nb, Canon.of(n))
+        val f = JSONObject(FLAT_VLESS_MP); val fb = Canon.of(f)
+        CoreCompat.nestOutbound(f)
+        assertEquals(fb, Canon.of(f))
+    }
+
+    /* ------------------- the outbound's own shape (v1.48.1): flat servers, settings.multiplex ------------------- */
+
+    private val UUID = "00000000-0000-4000-8000-000000000001"
+    private val VLESS_NESTED = """{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"a.example","port":443,
+        "users":[{"id":"$UUID","encryption":"none","flow":"xtls-rprx-vision","level":0}]}]},"streamSettings":{"network":"tcp","security":"tls"}}"""
+    private val MUX = """{"enabled":true,"concurrency":8,"xudpConcurrency":16,"xudpProxyUDP443":"skip"}"""
+    private val FLAT_VLESS_MP = """{"tag":"proxy","protocol":"vless","settings":{"address":"a.example","port":443,"id":"$UUID","encryption":"none",
+        "multiplex":{"maxInnerConns":4,"xudpMaxInnerConns":2,"xudpProxyUDP443":"allow"}},"streamSettings":{"network":"ws","security":"tls"}}"""
+
+    /** A config whose first outbound is [outbound] (with [mux] beside it, when given), then direct. */
+    private fun outs(outbound: String, mux: String? = null): JSONObject {
+        val o = JSONObject(outbound)
+        if (mux != null) o.put("mux", JSONObject(mux))
+        return JSONObject().put("outbounds", org.json.JSONArray().put(o).put(JSONObject().put("tag", "direct").put("protocol", "freedom")))
+    }
+    private fun first(c: JSONObject): JSONObject = c.getJSONArray("outbounds").getJSONObject(0)
+
+    @Test fun nestedServersAreFlatFrom25_10_15_andUnknown() {
+        val c = outs(VLESS_NESTED)
+        assertTrue(CoreCompat.needsCoreVersion(c))
+        for (v in listOf("25.10.15", "26.11.9", "Lib v37, Xray-core v26.11.9", "26.12.15", "")) {
+            val o = first(CoreCompat.adaptForCore(c, v))
+            assertTrue(v, Canon.same("""{"address":"a.example","port":443,"id":"$UUID","encryption":"none","flow":"xtls-rprx-vision","level":0}""", o.getJSONObject("settings")))
+            assertEquals(v, "tls", o.getJSONObject("streamSettings").getString("security"))
+        }
+        // older cores: the nested form, as written
+        assertSame(c, CoreCompat.adaptForCore(c, "25.10.14"))
+        // already flat: nothing to do on a newer core, nested again on an older one
+        val flat = outs("""{"protocol":"vless","settings":{"address":"a.example","port":443,"id":"$UUID","encryption":"none"}}""")
+        assertSame(flat, CoreCompat.adaptForCore(flat, "26.12.15"))
+        assertTrue(Canon.same("""{"vnext":[{"address":"a.example","port":443,"users":[{"id":"$UUID","encryption":"none"}]}]}""",
+            first(CoreCompat.adaptForCore(flat, "25.9.1")).getJSONObject("settings")))
+    }
+
+    @Test fun everyProtocolHasItsFlatForm() {
+        val cases = listOf(
+            """{"protocol":"vmess","settings":{"vnext":[{"address":"m.example","port":80,"users":[{"id":"$UUID","alterId":0,"security":"auto"}]}]}}""" to
+                """{"address":"m.example","port":80,"id":"$UUID","alterId":0,"security":"auto"}""",
+            """{"protocol":"trojan","settings":{"servers":[{"address":"t.example","port":443,"password":"pw","level":1}]}}""" to
+                """{"address":"t.example","port":443,"password":"pw","level":1}""",
+            """{"protocol":"shadowsocks","settings":{"servers":[{"address":"s.example","port":8388,"method":"aes-256-gcm","password":"pw","uot":true}]}}""" to
+                """{"address":"s.example","port":8388,"method":"aes-256-gcm","password":"pw","uot":true}""",
+            // SOCKS / HTTP: the server's one user, straight in settings; HTTP's headers stay where they were
+            """{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":1080,"users":[{"user":"u","pass":"p"}]}]}}""" to
+                """{"address":"127.0.0.1","port":1080,"user":"u","pass":"p"}""",
+            """{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":1080}]}}""" to
+                """{"address":"127.0.0.1","port":1080}""",
+            """{"protocol":"http","settings":{"servers":[{"address":"h.example","port":8080,"users":[{"user":"u","pass":"p"}]}],"headers":{"X-A":"1"}}}""" to
+                """{"address":"h.example","port":8080,"user":"u","pass":"p","headers":{"X-A":"1"}}"""
+        )
+        for ((nested, flat) in cases) {
+            val c = outs(nested)
+            assertTrue(nested, Canon.same(flat, first(CoreCompat.adaptForCore(c, "26.12.15")).getJSONObject("settings")))
+            // and back: the record's nested form, as it was
+            assertTrue(nested, Canon.same(nested, CoreCompat.nestOutbound(JSONObject(nested).put("settings", JSONObject(flat)))))
+        }
+        // WireGuard, freedom, Hysteria (flat already), MASQUE: not one of the six — never touched
+        val wg = outs("""{"protocol":"wireguard","settings":{"secretKey":"k","peers":[{"publicKey":"p","endpoint":"203.0.113.1:51820"}]}}""")
+        assertFalse(CoreCompat.needsCoreVersion(wg)); assertSame(wg, CoreCompat.adaptForCore(wg, "26.12.15"))
+    }
+
+    @Test fun onlyOneServerWithAtMostOneUserIsFlattened() {
+        // no flat form for these: left as written, for the core to speak about
+        for (s in listOf(
+            """{"vnext":[{"address":"a.example","port":443,"users":[{"id":"$UUID"}]},{"address":"b.example","port":443,"users":[{"id":"$UUID"}]}]}""",
+            """{"vnext":[{"address":"a.example","port":443,"users":[{"id":"$UUID"},{"id":"$UUID"}]}]}""",
+            """{"vnext":[]}""")) {
+            val c = outs("""{"protocol":"vless","settings":$s}""")
+            assertSame(s, c, CoreCompat.adaptForCore(c, "26.12.15"))
+        }
+    }
+
+    @Test fun muxIsSettingsMultiplexFrom26_11_24_bothNameSets() {
+        for (v in listOf("26.11.24", "26.12.15", "")) {
+            val o = first(CoreCompat.adaptForCore(outs(VLESS_NESTED, MUX), v))
+            assertFalse(v, o.has("mux"))
+            assertTrue(v, Canon.same("""{"concurrency":8,"maxInnerConns":8,"xudpConcurrency":16,"xudpMaxInnerConns":16,"xudpProxyUDP443":"skip"}""",
+                o.getJSONObject("settings").getJSONObject("multiplex")))
+            assertEquals(v, UUID, o.getJSONObject("settings").getString("id"))
+        }
+        // the official core the APK carries (26.11.9) still reads the outbound's mux
+        for (v in listOf("26.11.23", "Lib v37, Xray-core v26.11.9")) {
+            val o = first(CoreCompat.adaptForCore(outs(VLESS_NESTED, MUX), v))
+            assertTrue(v, Canon.same(MUX, o.getJSONObject("mux")))
+            assertFalse(v, o.getJSONObject("settings").has("multiplex"))
+        }
+        // an enabled mux that names nothing: the core's default 8; a negative xudp (UDP not through mux) is no XUDP pool
+        assertTrue(Canon.same("""{"concurrency":8,"maxInnerConns":8}""",
+            first(CoreCompat.adaptForCore(outs(VLESS_NESTED, """{"enabled":true}"""), "26.12.15")).getJSONObject("settings").getJSONObject("multiplex")))
+        assertTrue(Canon.same("""{"concurrency":4,"maxInnerConns":4,"xudpConcurrency":0,"xudpMaxInnerConns":0}""",
+            first(CoreCompat.adaptForCore(outs(VLESS_NESTED, """{"enabled":true,"concurrency":4,"xudpConcurrency":-1}"""), "26.12.15")).getJSONObject("settings").getJSONObject("multiplex")))
+        // off (disabled, or TCP turned off): no multiplex, and the mux is gone all the same
+        for (m in listOf("""{"enabled":false,"concurrency":-1}""", """{"enabled":true,"concurrency":-1}""")) {
+            val o = first(CoreCompat.adaptForCore(outs(VLESS_NESTED, m), "26.12.15"))
+            assertFalse(m, o.has("mux")); assertFalse(m, o.getJSONObject("settings").has("multiplex"))
+        }
+    }
+
+    @Test fun trojanAndShadowsocksLoseMux_andTheLogSaysSo() {
+        val c = outs("""{"tag":"proxy","protocol":"trojan","settings":{"servers":[{"address":"t.example","port":443,"password":"pw"}]}}""", MUX)
+        val o = first(CoreCompat.adaptForCore(c, "26.12.15"))
+        assertFalse(o.has("mux")); assertFalse(o.getJSONObject("settings").has("multiplex"))
+        assertEquals(listOf("Mux is left off for proxy (trojan): this core 26.12.15 has Mux for VLESS and VMess only (Xray 26.11.24 and later)"),
+            CoreCompat.compatNotes(c, "26.12.15"))
+        assertTrue(CoreCompat.compatNotes(c, "Lib v37, Xray-core v26.11.9").isEmpty())
+        assertTrue(Canon.same(MUX, first(CoreCompat.adaptForCore(c, "26.11.9")).getJSONObject("mux")))
+        // VLESS keeps it (in settings): nothing to say; a mux that is off is no loss either
+        assertTrue(CoreCompat.compatNotes(outs(VLESS_NESTED, MUX), "26.12.15").isEmpty())
+        assertTrue(CoreCompat.compatNotes(outs("""{"protocol":"shadowsocks","settings":{}}""", """{"enabled":false}"""), "26.12.15").isEmpty())
+    }
+
+    @Test fun aMultiplexTheConfigSaysWins_andGetsBothNames_orIsTheOlderCoresMux() {
+        // written by a newer client: kept, its other generation of names added; a mux beside it is dropped
+        val c = outs(FLAT_VLESS_MP, MUX)
+        val o = first(CoreCompat.adaptForCore(c, "26.12.15"))
+        assertFalse(o.has("mux"))
+        assertTrue(Canon.same("""{"maxInnerConns":4,"xudpMaxInnerConns":2,"concurrency":4,"xudpConcurrency":2,"xudpProxyUDP443":"allow"}""",
+            o.getJSONObject("settings").getJSONObject("multiplex")))
+        // on the official 26.11.9: its mux beside it stays; without one, the multiplex becomes the mux
+        val old = first(CoreCompat.adaptForCore(outs(FLAT_VLESS_MP), "26.11.9"))
+        assertFalse(old.getJSONObject("settings").has("multiplex"))
+        assertTrue(Canon.same("""{"enabled":true,"concurrency":4,"xudpConcurrency":2,"xudpProxyUDP443":"allow"}""", old.getJSONObject("mux")))
+        assertTrue(Canon.same(MUX, first(CoreCompat.adaptForCore(c, "26.11.9")).getJSONObject("mux")))
+    }
+
+    @Test fun aFlatServerIsKeptNested_withItsMultiplexAsTheMux() {
+        val n = CoreCompat.nestOutbound(JSONObject(FLAT_VLESS_MP))
+        assertTrue(Canon.same("""{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"a.example","port":443,"users":[{"id":"$UUID","encryption":"none"}]}]},
+            "mux":{"enabled":true,"concurrency":4,"xudpConcurrency":2,"xudpProxyUDP443":"allow"},"streamSettings":{"network":"ws","security":"tls"}}""", n))
+        // a nested record is the same object
+        val nested = JSONObject(VLESS_NESTED)
+        assertSame(nested, CoreCompat.nestOutbound(nested))
+        // a multiplex that muxes nothing is dropped, no mux made of it
+        val off = CoreCompat.nestOutbound(JSONObject("""{"protocol":"vmess","settings":{"address":"m.example","port":80,"id":"$UUID","multiplex":{"maxInnerConns":0}}}"""))
+        assertFalse(off.has("mux")); assertFalse(off.getJSONObject("settings").has("multiplex"))
+        // SOCKS without a user: no users list; anything that is no proxy server: as it is
+        assertTrue(Canon.same("""{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":1080}]}}""",
+            CoreCompat.nestOutbound(JSONObject("""{"protocol":"socks","settings":{"address":"127.0.0.1","port":1080}}"""))))
+        val masque = JSONObject("""{"protocol":"masque","settings":{"address":"m.example","port":443}}""")
+        assertSame(masque, CoreCompat.nestOutbound(masque))
+        // what the record keeps runs as the newer client wrote it: on PattN 26.12.15 the same flat server and multiplex (both names)
+        val back = first(CoreCompat.adaptForCore(outs(n.toString()), "26.12.15"))
+        assertTrue(Canon.same("""{"address":"a.example","port":443,"id":"$UUID","encryption":"none",
+            "multiplex":{"concurrency":4,"maxInnerConns":4,"xudpConcurrency":2,"xudpMaxInnerConns":2,"xudpProxyUDP443":"allow"}}""", back.getJSONObject("settings")))
+    }
+
+    @Test fun aRecordOrAJsonConfigFromANewerClientIsReadNested() {
+        // the store / a backup (ServerConfig.fromJson): outbound and a JSON server's helpers
+        val rec = JSONObject().put("id", "s1").put("name", "n").put("protocol", "vless").put("address", "a.example").put("port", 443)
+            .put("outbound", JSONObject(FLAT_VLESS_MP).apply { remove("tag") })
+            .put("extraOutbounds", org.json.JSONArray().put(JSONObject("""{"tag":"hop","protocol":"trojan","settings":{"address":"t.example","port":443,"password":"pw"}}""")))
+        val s = ServerConfig.fromJson(rec)
+        assertEquals("a.example", s.outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0).getString("address"))
+        assertEquals(4, s.outbound.getJSONObject("mux").getInt("concurrency"))
+        assertEquals("pw", s.extraOutbounds[0].getJSONObject("settings").getJSONArray("servers").getJSONObject(0).getString("password"))
+        // a whole Xray JSON config whose proxy is flat (JsonImport)
+        val cfg = """{"remarks":"flat","outbounds":[$FLAT_VLESS_MP,{"tag":"direct","protocol":"freedom"}]}"""
+        val imported = JsonImport.importJson(cfg)?.servers?.single() ?: throw AssertionError("not imported")
+        assertEquals("a.example", imported.address); assertEquals(443, imported.port)
+        assertEquals(UUID, imported.outbound.getJSONObject("settings").getJSONArray("vnext").getJSONObject(0)
+            .getJSONArray("users").getJSONObject(0).getString("id"))
+        assertTrue(imported.outbound.getJSONObject("mux").getBoolean("enabled"))
+        // readers of the record see it: the share link (as a link, not the JSON a JSON server shares), the editor
+        val asLink = imported.copy(source = "", json = null, extraOutbounds = emptyList())
+        assertTrue(LinkParser.buildShareLink(asLink).startsWith("vless://$UUID@a.example:443?encryption=none"))
+        assertEquals(UUID, ServerEditor.read(imported).cred)
     }
 }

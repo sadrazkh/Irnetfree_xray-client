@@ -56,8 +56,9 @@ class XrayPattnCore(launcher: SubprocessCore.Launcher = SubprocessCore.DEVICE) :
         @Volatile private var known: String = ""
 
         /**
-         * The core's own version string (More, Settings, and CoreCompat for a
-         * config with mKCP or Hysteria). Blank if it cannot be asked. Asked once
+         * The core's own version string (More, Settings, and CoreCompat for
+         * nearly every config: the server's form, Mux, mKCP, Hysteria). Blank if
+         * it cannot be asked — CoreCompat then writes the newest form. Asked once
          * per process (plan 04 R3): every connect, every test that needed it and
          * the screens each started a process of their own, and waited for it
          * without a limit. A failed ask is not remembered: the next caller asks again.
