@@ -103,7 +103,9 @@ data class ServerConfig(
                 protocol = o.optString("protocol"),
                 address = o.optString("address"),
                 port = o.optInt("port"),
-                outbound = o.optJSONObject("outbound") ?: JSONObject(),
+                // nested, whatever form a backup or a newer client's record wrote it in (CoreCompat.nestOutbound):
+                // every reader of a record expects vnext / servers; the core's own form is written at connect
+                outbound = CoreCompat.nestOutbound(o.optJSONObject("outbound") ?: JSONObject()),
                 raw = o.optString("raw"),
                 subId = if (o.has("subId") && !o.isNull("subId")) o.optString("subId") else null,
                 engine = if (o.has("engine") && !o.isNull("engine")) o.optString("engine") else null,
@@ -115,7 +117,7 @@ data class ServerConfig(
                 edited = strList(o.optJSONArray("edited")),
                 source = o.optString("source", ""),
                 json = o.optJSONObject("json"),
-                extraOutbounds = objList(o.optJSONArray("extraOutbounds")),
+                extraOutbounds = objList(o.optJSONArray("extraOutbounds")).map { h: JSONObject -> CoreCompat.nestOutbound(h) },
                 jsonMode = JsonImport.modeOf(o.optString("jsonMode", JsonImport.MODE_FULL)),
                 // derived: re-read from the config when an older record lacks it
                 jsonInfo = JsonInfo.fromJson(o.optJSONObject("jsonInfo")) ?: o.optJSONObject("json")?.let { c: JSONObject -> JsonImport.jsonInfo(c) },

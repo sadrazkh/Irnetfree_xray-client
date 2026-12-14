@@ -127,7 +127,8 @@ object XrayTester {
         // refuses, so such a server can test alive here and still fail to connect on
         // the official core.
         val onPattn = (EngineChoice.testEngineFor(server, s.defaultEngine) == EngineChoice.PATTN || VpnState.isActive) && XrayPattnCore.available(ctx)
-        // mKCP's and Hysteria's settings in the form the testing core takes (CoreCompat)
+        // every outbound in the form the testing core takes (CoreCompat): flat or nested,
+        // its Mux in settings.multiplex or beside it, mKCP's, Hysteria's and XDNS's settings
         val config = (if (CoreCompat.needsCoreVersion(built))
             CoreCompat.adaptForCore(built, if (onPattn) XrayPattnCore.version(ctx) else XrayCore.version()) else built).toString()
         if (onPattn) {

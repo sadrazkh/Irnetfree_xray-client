@@ -173,10 +173,13 @@ object TunnelSetup {
         val built = ConfigBuilder.buildWithGroups(plan, s, geoAssets = geo, wgEndpointIps = wgIps, inboundAuth = auth, lan = lan, muxIds = muxIds,
             groupSkip = groupSkip, metricsPort = metricsPort, relayPort = relayPort, cutHello = cutHello)
         val config = built.config
-        // mKCP's and Hysteria's settings, in the form THIS core's version takes
-        // (CoreCompat) — its version is asked only for a config that has them
-        val adapted = if (CoreCompat.needsCoreVersion(config)) CoreCompat.adaptForCore(config, coreVersion(e)) else config
-        return CoreConfig(e, adapted.toString(), built.groups)
+        // Every outbound in the form THIS core's version takes (CoreCompat): where a
+        // server sits (nested or flat), where its Mux is said, mKCP's, Hysteria's
+        // and XDNS's settings — its version is asked only for a config that has any
+        if (!CoreCompat.needsCoreVersion(config)) return CoreConfig(e, config.toString(), built.groups)
+        val version = coreVersion(e)
+        CoreCompat.compatNotes(config, version).forEach { line: String -> log(line) }
+        return CoreConfig(e, CoreCompat.adaptForCore(config, version).toString(), built.groups)
     }
 
     /**

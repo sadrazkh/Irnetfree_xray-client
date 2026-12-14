@@ -457,12 +457,15 @@ object JsonImport {
         val proto = main.optString("protocol").lowercase()
         if (proto !in PROXY_PROTOCOLS) return null
         val (address, port) = addressOf(main)
-        val outbound = copy(main)
+        // a newer client's flat server (settings.address, settings.multiplex) is kept nested, as
+        // every record is (CoreCompat.nestOutbound); the core's own form is written at connect
+        val outbound = copy(CoreCompat.nestOutbound(main))
         outbound.remove("tag")
         val name = name0.ifBlank { if (port > 0) "$address:$port" else address }.ifBlank { proto }
         return ServerConfig(
             newId("s"), name, if (proto == "hysteria") "hysteria2" else proto, address, port, outbound, raw,
-            source = SOURCE, json = copy(config), extraOutbounds = helpers, jsonMode = MODE_FULL, jsonInfo = info
+            source = SOURCE, json = copy(config), extraOutbounds = helpers.map { h: JSONObject -> CoreCompat.nestOutbound(h) },
+            jsonMode = MODE_FULL, jsonInfo = info
         )
     }
 
@@ -518,7 +521,7 @@ object JsonImport {
         val mine = JsonText.canonical(s.outbound)
         for (t in tags) {
             val o = outboundByTag(cfg, t) ?: continue
-            val c = copy(o)
+            val c = copy(CoreCompat.nestOutbound(o))
             c.remove("tag")
             if (JsonText.canonical(c) == mine) return t
         }
