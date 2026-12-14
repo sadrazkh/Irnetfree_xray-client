@@ -43,6 +43,7 @@
  *   IRNF_SINGBOX_EXE, IRNF_XRAY_EXE   the cores
  */
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const dgram = require('dgram');
 const fs = require('fs');
 const os = require('os');
@@ -323,7 +324,7 @@ async function main() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-tunprobe-'));
   // the cores say what they did with every packet: printed when a variant goes wrong
   const loud = (o, isXray) => Object.assign({}, o, { log: isXray ? Object.assign({}, o.log, { loglevel: 'debug' }) : { level: 'debug', timestamp: false } });
-  fs.writeFileSync(path.join(work, 'xray.json'), JSON.stringify(loud(cfg.xray, true), null, 2));
+  fs.writeFileSync(path.join(work, 'xray.json'), JSON.stringify(forCore(xrayExe, loud(cfg.xray, true)), null, 2));
 
   const results = [];
   const fail = (msg) => { results.push(['FAIL', msg]); };
@@ -404,7 +405,7 @@ async function main() {
     else {
       for (const [name, conf] of [['bound', cfg.xrayDirect], ['control', cfg.xrayDirectControl]]) {
         const file = path.join(work, `xray-direct-${name}.json`);
-        fs.writeFileSync(file, JSON.stringify(loud(conf, true), null, 2));
+        fs.writeFileSync(file, JSON.stringify(forCore(xrayExe, loud(conf, true)), null, 2));
         const x = spawnInNs(xrayExe, ['run', '-c', file], 'xray-direct');
         await sleep(1500);
         const got = await socksGetInNs(DIRECT_PORT, SITE_IP, SITE_PORT);

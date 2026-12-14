@@ -8,8 +8,14 @@
  *
  * Every config is first written for the core that runs it, as the app does
  * before it starts one (xrayManager.forCore): coreCompat.adaptForCore with the
- * core's own version (`<core> version`) — mKCP's header and seed and
- * Hysteria's port hopping moved between the 2026 releases. The v1.18 link
+ * core's own version (`<core> version`) — where a proxy outbound keeps its
+ * server (nested up to 25.10.15, flat from there on; the nested form is a
+ * load error from Xray-PattN 26.11.30) and its Mux (`settings.multiplex` from
+ * 26.11.24), mKCP's header and seed and Hysteria's port hopping all moved
+ * between releases. The `form-*` configs are that table alone: each of the six
+ * protocols in both forms, with and without Mux, on a plain TCP stream — so
+ * they load on a core from before the flat form too, and IRNF_VALIDATE_ONLY=form-
+ * runs just them (the `cores` job, on Xray 25.9.11: the nested path). The v1.18 link
  * forms (ECH, pcs / vcn, pqv, gRPC's authority, mKCP, Hysteria2, Shadowsocks
  * plugins) are parsed from share links, as an import parses them, and built
  * plain, under TUN and under TUN with the strict leak guard.
@@ -53,6 +59,10 @@ const fixtureSettings = F.settings;
 F.settings = (over) => fixtureSettings(Object.assign({ chainRelayPort: 10900 }, over));
 
 const DRY = process.env.IRNF_VALIDATE_DRY === '1';
+// IRNF_VALIDATE_ONLY=<prefix>: only the configs whose name starts with it are
+// written and run (and no sing-box ones) — an old core is handed the outbound
+// forms alone, not the 2026 transports it never had.
+const ONLY = process.env.IRNF_VALIDATE_ONLY || '';
 // IRNF_XRAY_EXE points the run at another core (e.g. the PattN fork in the
 // app's userData bin) so both cores can be checked against the same shapes;
 // IRNF_XRAY_FORK=pattn says it is the fork, whose own shapes (pattn-*) run then.
@@ -102,6 +112,7 @@ let failed = 0, total = 0;
 
 /** One config: written for this core's version, then `run -test` — dry, only written. */
 function check(name, cfg) {
+  if (ONLY && !name.startsWith(ONLY)) return;
   total++;
   const file = path.join(work, `${name}.json`);
   fs.writeFileSync(file, JSON.stringify(adaptForCore(cfg, version), null, 2));
@@ -206,6 +217,41 @@ const shapes = {
   'pool-mux': [pool, Object.assign({ muxServerIds: ['sv-vless', 'sv-trojan'] }, managed)]
 };
 for (const [name, [plan, over]] of Object.entries(shapes)) check(`shape-${name}`, buildConfig(plan, F.settings(over)));
+
+// Where a proxy outbound keeps its server, and its Mux (coreCompat.js, v1.48.1):
+// the six protocols with a nested and a flat form, each written both ways — the
+// app's own records are nested, a newer client's JSON config is flat — and
+// coreCompat hands this core the one it takes. With Mux: the outbound-level
+// `mux` the app writes (mux.js MUX), and a flat config's own `settings.multiplex`
+// under the names before and after XTLS/Xray-core#4231. Trojan's Mux is dropped
+// from 26.11.24 on: the config must still load. Plain TCP, no TLS: nothing here
+// but the outbound's own shape, so a core from before the flat form loads them.
+{
+  const ID = '11111111-2222-4333-8444-555555555555';
+  const at = { address: 'a.example.com', port: 443 };
+  const FORMS = {
+    vless: [{ vnext: [Object.assign({ users: [{ id: ID, encryption: 'none', level: 0 }] }, at)] }, Object.assign({ id: ID, encryption: 'none', level: 0 }, at)],
+    vmess: [{ vnext: [Object.assign({ users: [{ id: ID, security: 'auto', level: 0 }] }, at)] }, Object.assign({ id: ID, security: 'auto', level: 0 }, at)],
+    trojan: [{ servers: [Object.assign({ password: 'pw', level: 0 }, at)] }, Object.assign({ password: 'pw', level: 0 }, at)],
+    shadowsocks: [{ servers: [Object.assign({ method: 'aes-256-gcm', password: 'pw', level: 0 }, at)] }, Object.assign({ method: 'aes-256-gcm', password: 'pw', level: 0 }, at)],
+    socks: [{ servers: [Object.assign({ users: [{ user: 'u', pass: 'p', level: 0 }] }, at)] }, Object.assign({ user: 'u', pass: 'p', level: 0 }, at)],
+    http: [{ servers: [Object.assign({ users: [{ user: 'u', pass: 'p', level: 0 }] }, at)] }, Object.assign({ user: 'u', pass: 'p', level: 0 }, at)]
+  };
+  const form = (protocol, settings, extra) => ({
+    log: { loglevel: 'warning' },
+    inbounds: [{ tag: 'socks-in', listen: '127.0.0.1', port: 60100, protocol: 'socks', settings: { udp: true } }],
+    outbounds: [Object.assign({ tag: 'proxy', protocol, settings, streamSettings: { network: 'tcp', security: 'none' } }, extra), { tag: 'direct', protocol: 'freedom' }]
+  });
+  for (const [protocol, [nested, flat]] of Object.entries(FORMS)) {
+    check(`form-${protocol}-nested`, form(protocol, nested));
+    check(`form-${protocol}-flat`, form(protocol, flat));
+  }
+  for (const protocol of ['vless', 'vmess', 'trojan']) {
+    check(`form-${protocol}-nested-mux`, form(protocol, FORMS[protocol][0], { mux: Object.assign({}, MUX) }));
+  }
+  check('form-vless-flat-mux-old-names', form('vless', Object.assign({ multiplex: { concurrency: 8, xudpConcurrency: 16, xudpProxyUDP443: 'skip' } }, FORMS.vless[1])));
+  check('form-vmess-flat-mux-new-names', form('vmess', Object.assign({ multiplex: { maxInnerConns: 8, xudpMaxInnerConns: 16, xudpProxyUDP443: 'skip' } }, FORMS.vmess[1])));
+}
 
 // Xray-PattN's own dial tricks (v1.41, xrayManager.pattnOobNeeds). dialMode's
 // OOB bytes (sockopt.dialMode, "oob.0" — PattNG's preset — and three bytes)
@@ -748,8 +794,8 @@ for (const [name, plan] of Object.entries(VIA_SHAPES)) {
 // per-app split (task 10a): exclude, only, and exclude combined with
 // strict+v6+excludeIps to prove `apps` and everything else are independent.
 let sbTotal = 0, sbFailed = 0, sbOutTotal = 0, sbOutFailed = 0;
-const sb = process.env.IRNF_SINGBOX_EXE;
-if (sb || DRY) {
+const sb = ONLY ? '' : process.env.IRNF_SINGBOX_EXE;
+if ((sb || DRY) && !ONLY) {
   if (!DRY && !fs.existsSync(sb)) { console.error('no sing-box at ' + sb); process.exit(2); }
   const { buildTunConfig } = require('../src/main/tunSingbox');
   const cases = [];

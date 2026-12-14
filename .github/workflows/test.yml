@@ -170,6 +170,19 @@ jobs:
         # says this core is the fork (its banner reads "Xray <version>" too): the pattn-* shapes run here only
         if: ${{ !cancelled() }}
         run: IRNF_XRAY_FORK=pattn IRNF_XRAY_EXE="$RUNNER_TEMP/p/xray" node scripts/validate-configs.js
+      - name: An Xray from before the flat outbound form (25.9.11) accepts the nested one, with the outbound's own mux
+        # coreCompat.js writes each core the outbound form it takes: flat from 25.10.15 on (the only
+        # one Xray-PattN reads from 26.11.30, and the next official release), nested below. The two
+        # suggested cores above prove the flat side; this is the nested side, on the last official
+        # release before the flat form covered every protocol. Only the form-* configs: the six
+        # protocols in both forms on a plain TCP stream, nothing a 2025 core never had.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/o"
+          curl -fsSL --retry 3 -o o.zip "https://github.com/XTLS/Xray-core/releases/download/v25.9.11/Xray-linux-64.zip"
+          unzip -q o.zip -d "$RUNNER_TEMP/o" && chmod +x "$RUNNER_TEMP/o/xray"
+          IRNF_VALIDATE_ONLY=form- IRNF_XRAY_EXE="$RUNNER_TEMP/o/xray" node scripts/validate-configs.js
       - name: A WireGuard base that is also the exit is one session (a real peer, loopback)
         # scripts/probe-wg-base.js: a WireGuard base, then a chain ending in one, with
         # "exit at the base" and a target through it — both lines must answer every
@@ -349,7 +362,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        singbox: ['1.13.14', '1.14.3']
+        singbox: ['1.13.14', '1.14.9']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -539,7 +552,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        singbox: ['1.13.14', '1.14.3']
+        singbox: ['1.13.14', '1.14.9']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -588,7 +601,7 @@ jobs:
         # scripts/probe-lan-shape.js: the module's own commands (HTB on the LAN device, ingress + IFB for the
         # upload) run inside a router namespace; needs the runner's tc and sched modules, nft for the comparison.
         # Independent of sing-box: one run of the matrix is enough
-        if: ${{ matrix.singbox == '1.14.3' && !cancelled() }}
+        if: ${{ matrix.singbox == '1.14.9' && !cancelled() }}
         timeout-minutes: 6
         run: sudo IRNF_LS_PROBE=1 "$(command -v node)" scripts/probe-lan-shape.js
       - name: Xray (suggested) — devices ride their users' servers, the login page, blocks and caps

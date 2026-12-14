@@ -36,6 +36,7 @@ const http = require('http');
 const dgram = require('dgram');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const { buildConfig } = require('../src/main/configBuilder');
 
 const BASE = Number(process.env.IRNF_PROBE_PORT || 21800);
@@ -215,7 +216,7 @@ async function scenario(work, chained, cli, srv, dnsSrv) {
     ipv6: false, logLevel: 'info', geoAssets: false
   });
   const file = path.join(work, (chained ? 'chain' : 'server') + '-client.json');
-  fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+  fs.writeFileSync(file, JSON.stringify(forCore(xray, cfg), null, 2));
   const name = chained ? 'a chain [hop → WireGuard] as the base' : 'a WireGuard server as the base';
   const exitTag = chained ? 'out-chain-corp' : 'out-wg';
   const problems = [];

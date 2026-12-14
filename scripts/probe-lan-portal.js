@@ -100,6 +100,7 @@
  *   IRNF_PROBE_PORT   base port, default 23800 (never the app's own)
  */
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const dgram = require('dgram');
 const fs = require('fs');
 const http = require('http');
@@ -819,7 +820,7 @@ async function connect(on) {
     } catch (e) { if (!(e instanceof Missing)) throw e; }
   }
   const file = path.join(WORK(), `xray-${on ? 'on' : 'off'}.json`);
-  fs.writeFileSync(file, JSON.stringify(S.xray, null, 1));
+  fs.writeFileSync(file, JSON.stringify(forCore(XRAY, S.xray), null, 1));
   const t = spawnSync(XRAY, ['run', '-test', '-c', file], { encoding: 'utf8', timeout: 20000 });
   if (t.status !== 0) throw new Error('the core refused the router\'s config — ' + lastLine(t));
   S.xrayKid = spawnKid('xray', XRAY, ['run', '-c', file]);
