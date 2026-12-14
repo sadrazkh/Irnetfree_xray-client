@@ -236,7 +236,50 @@ function buildStreamSettings(q) {
     if (fm) stream.finalmask = fm;
   }
 
+  return linkSocketKeys(stream, q);
+}
+
+/**
+ * What PattNG's links carry for the socket and the handshake beside the
+ * transport (patterniha's Android client; Xray-PattN's names in brackets):
+ *  - `dialMode` (sockopt.dialMode): Xray-PattN's OOB bytes, TTLs or Decoy222
+ *    SNI spoof (src/renderer/dialMode.js). Kept as the link says it, trimmed:
+ *    a value the core would refuse is refused by name at the connect
+ *    (src/main/dialModeGate.js) and shown so in the editor.
+ *  - `tut` (sockopt.tcpUserTimeout): milliseconds sent data may stay
+ *    unacknowledged; a positive whole number the core's int32 holds, on a TCP
+ *    transport only (mKCP is UDP) — anything else is left out.
+ *  - `cp` (tlsSettings.curvePreferences, a string list): comma separated, or
+ *    a JSON array of names.
+ *  - `esr=1` (tlsSettings.enableSessionResumption: true).
+ * TLS ones only on a TLS stream (REALITY has neither). `stream` is changed
+ * and returned.
+ */
+function linkSocketKeys(stream, q) {
+  const so = {};
+  const dm = String(q.dialMode == null ? '' : q.dialMode).trim();
+  if (dm) so.dialMode = dm;
+  const tut = String(q.tut == null ? '' : q.tut).trim();
+  if (/^\d{1,10}$/.test(tut) && Number(tut) > 0 && Number(tut) <= 2147483647 && stream.network !== 'kcp') so.tcpUserTimeout = Number(tut);
+  if (Object.keys(so).length) stream.sockopt = Object.assign({}, stream.sockopt, so);
+  const tls = stream.tlsSettings;
+  if (tls) {
+    const cp = curveList(q.cp);
+    if (cp.length) tls.curvePreferences = cp;
+    if (isTrue(q.esr)) tls.enableSessionResumption = true;
+  }
   return stream;
+}
+
+/** A `cp` value as the core's string list: "X25519MLKEM768,X25519" or ["X25519MLKEM768","X25519"]; [] for none. */
+function curveList(v) {
+  if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean);
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return [];
+  if (s[0] === '[') {
+    try { const a = JSON.parse(s); return Array.isArray(a) ? a.map((x) => String(x).trim()).filter(Boolean) : []; } catch { return []; }
+  }
+  return s.split(',').map((x) => x.trim()).filter(Boolean);
 }
 
 /**
@@ -385,7 +428,9 @@ function parseVmess(link) {
     vcn: v.vcn || v.pcn || '',
     echOutbound: v.echOutbound || '',
     cipherSuites: v.cs || v.cipherSuites || '',
-    finalMask: v.fm || v.finalMask || v.finalmask || ''
+    finalMask: v.fm || v.finalMask || v.finalmask || '',
+    // PattNG's (linkSocketKeys), under the same names in the JSON
+    dialMode: v.dialMode, tut: v.tut, cp: v.cp, esr: v.esr
   };
   const stream = buildStreamSettings(q);
 
@@ -502,7 +547,8 @@ function parseShadowsocks(link) {
     settings: {
       servers: [{ address, port, method, password, uot: true }]
     },
-    streamSettings: ssStream(q, address)
+    // PattNG's dialMode / tut (and cp / esr on a TLS stream) beside the plugin (linkSocketKeys)
+    streamSettings: linkSocketKeys(ssStream(q, address), q)
   };
 
   return mkServer(name || address, 'shadowsocks', address, port, link, outbound);
@@ -1959,7 +2005,9 @@ const TLS_LINK_KEYS = ['sni', 'serverName', 'fp', 'fingerprint', 'alpn', 'allowI
   'ech', 'echConfigList', 'echOutbound', 'pcs', 'pinnedPeerCertSha256', 'pinSHA256', 'vcn', 'verifyPeerCertByName', 'pcn'];
 const STREAM_LINK_KEYS = [...TLS_LINK_KEYS, 'type', 'network', 'security', 'path', 'host', 'serviceName', 'mode', 'authority',
   'headerType', 'seed', 'mtu', 'extra', 'cs', 'cipherSuites', 'pbk', 'sid', 'spx', 'pqv', 'mldsa65Verify', 'fm', 'finalMask',
-  'fragment', 'noise', 'engine'];
+  'fragment', 'noise', 'engine',
+  // PattNG's (linkSocketKeys): read since v1.49.0, named by this list's log line before
+  'dialMode', 'tut', 'cp', 'esr'];
 const LINK_KEYS = {
   vless: new Set([...STREAM_LINK_KEYS, 'encryption', 'flow']),
   trojan: new Set(STREAM_LINK_KEYS),
@@ -2093,6 +2141,10 @@ function streamToQuery(st) {
     if (tls.echOutbound) q.echOutbound = echOutboundShare(tls.echOutbound);
     if (tls.pinnedPeerCertSha256) q.pcs = tls.pinnedPeerCertSha256;
     if (tls.verifyPeerCertByName) q.vcn = tls.verifyPeerCertByName;
+    // PattNG's (linkSocketKeys' inverse)
+    const cp = curveList(tls.curvePreferences);
+    if (cp.length) q.cp = cp.join(',');
+    if (tls.enableSessionResumption === true) q.esr = '1';
   }
   if (rl) {
     q.sni = rl.serverName || ''; q.fp = rl.fingerprint || ''; q.pbk = rl.publicKey || ''; q.sid = rl.shortId || '';
@@ -2100,6 +2152,16 @@ function streamToQuery(st) {
     if (rl.mldsa65Verify) q.pqv = rl.mldsa65Verify;
   }
   if (st.finalmask) q.fm = JSON.stringify(st.finalmask);
+  Object.assign(q, socketQuery(st));
+  return q;
+}
+
+/** A stream's dialMode and TCP user timeout as PattNG's link keys (`dialMode`, `tut`); {} for none. */
+function socketQuery(st) {
+  const so = (st && st.sockopt) || {};
+  const q = {};
+  if (typeof so.dialMode === 'string' && so.dialMode.trim()) q.dialMode = so.dialMode.trim();
+  if (Number.isInteger(so.tcpUserTimeout) && so.tcpUserTimeout > 0) q.tut = String(so.tcpUserTimeout);
   return q;
 }
 
@@ -2147,6 +2209,7 @@ function buildShareLink(server) {
     if (p.vcn) v.vcn = p.vcn;
     if (p.cs) v.cs = p.cs;
     if (p.fm) v.fm = p.fm;
+    for (const k of ['dialMode', 'tut', 'cp', 'esr']) if (p[k]) v[k] = p[k];
     if (extras.fragment) v.fragment = extras.fragment;
     if (extras.noise) v.noise = extras.noise;
     if (extras.engine) v.engine = extras.engine;
@@ -2155,7 +2218,10 @@ function buildShareLink(server) {
   if (proto === 'shadowsocks') {
     const srv = ob.settings.servers[0];
     const plugin = ssPluginOf(ob.streamSettings);
-    const query = plugin ? `/?plugin=${enc(plugin)}` : '';
+    // the plugin, and PattNG's keys beside it (the TLS ones only where the stream has TLS: streamToQuery)
+    const p = streamToQuery(ob.streamSettings);
+    const sq = Object.assign(plugin ? { plugin } : {}, ...['dialMode', 'tut', 'cp', 'esr'].filter((k) => p[k]).map((k) => ({ [k]: p[k] })));
+    const query = Object.keys(sq).length ? `/?${qs(sq)}` : '';
     return `ss://${Buffer.from(`${srv.method}:${srv.password}`).toString('base64')}@${joinHostPort(server.address, server.port)}${query}${name}`;
   }
   if (proto === 'hysteria2') {

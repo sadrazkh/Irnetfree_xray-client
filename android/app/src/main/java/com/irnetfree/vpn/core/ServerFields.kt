@@ -208,15 +208,18 @@ object ServerFields {
             if (!ok) return "edit.err.json"
         }
         if (f.kind == "encryption") { val r = readEncryption(s); if (r != null && r.bad != null) return r.bad }
-        if (f.id == "dialMode" && readDialMode(s) == null) return "edit.err.dialMode"
+        // Xray-PattN's dialMode as the core reads it (DialMode.kt: oob, ttl, Decoy222)
+        if (f.id == "dialMode") { val bad = DialMode.parse(s)?.bad; if (bad != null) return DialMode.reasonKey(bad) }
+        // the core's int32: a larger one fails the JSON, and the whole config with it (serverFields.js)
+        if (f.id == "tcpUserTimeout" && (s.toLongOrNull() ?: Long.MAX_VALUE) > Int.MAX_VALUE.toLong()) return "edit.err.number"
         return null
     }
 
     /**
-     * Xray-PattN's dialMode read back (serverFields.js readDialMode): the bytes
-     * of `oob.<byte>[,<byte>…]`, each 0–255, sent as urgent (out-of-band) data
-     * with the first TCP writes — null when the text is not one (the core
-     * refuses every other value, at dial time), an empty list for no text.
+     * Xray-PattN's OOB bytes read back: those of `oob.<byte>[,<byte>…]`, each
+     * 0–255, sent as urgent (out-of-band) data with the first TCP writes — null
+     * when the text is no such list, an empty list for no text. The field takes
+     * TTLs and Decoy222 too (DialMode.parse is what validate asks).
      */
     fun readDialMode(v: String): List<Int>? {
         val s = v.trim()

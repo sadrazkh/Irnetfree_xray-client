@@ -16,7 +16,10 @@ object PlanWords {
     val KEYS: List<String> = listOf(
         "plan.poolEmpty", "plan.profileGone", "plan.noRules", "plan.chainNotFound", "plan.chainHopGone",
         "plan.chainShort", "plan.groupEmpty", "plan.noSelection", "plan.missingDefault", "plan.missingBase",
-        "plan.sbMissing", "plan.sbPin", "plan.sbEngine", "plan.sbPlan"
+        "plan.sbMissing", "plan.sbPin", "plan.sbEngine", "plan.sbPlan",
+        // Xray-PattN's dialMode and its Decoy222 (DialMode.error)
+        "plan.dmUnknown", "plan.dmList", "plan.dmDecoy", "plan.dmTwice", "plan.dmAlone",
+        "plan.dmTfo", "plan.dmFragment", "plan.dmNoise", "plan.dmTls", "plan.dmDialer"
     )
 
     private val PLACEHOLDER = Regex("\\{(\\w+)\\}")

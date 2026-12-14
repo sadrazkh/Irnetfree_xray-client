@@ -112,6 +112,12 @@ function translateOutbound(server, tag, opts) {
   const base = { tag, server: server_addr, server_port };
   let out;
 
+  // Xray-PattN's Decoy222 SNI spoof (dialModeGate.js): sing-box has no dialMode, and translated without it the
+  // spoof the record asked for would be gone without a word — it runs on Xray (PattN), as what sing-box cannot carry does
+  if (ss.sockopt && typeof ss.sockopt.dialMode === 'string' && /decoy222/i.test(ss.sockopt.dialMode)) {
+    throw new UnsupportedEngineConfig('sing-box: Decoy222 (Xray-PattN’s dialMode) is not supported (use Xray-PattN)');
+  }
+
   if (proto === 'vless') {
     const u = user(ob);
     // Xray's VLESS Encryption (mlkem768x25519plus): sing-box has no such

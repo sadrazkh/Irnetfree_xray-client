@@ -107,7 +107,7 @@ test('readEncryption: the auth by the key’s length, the mode, 0-RTT or 1-RTT, 
   assert.deepEqual(SF.readEncryption('mlkem768x25519plus.native.0rtt.short'), { bad: 'edit.err.encKey' });
 });
 
-test('presets: PattNG’s, name for name and value for value — four finalmasks, two cipherSuites, dialMode’s oob — on those three fields only', () => {
+test('presets: PattNG’s, name for name and value for value — four finalmasks, two cipherSuites, dialMode’s four — on those three fields only', () => {
   const by = (id) => SF.FIELDS.find((f) => f.id === id);
   assert.deepEqual(SF.FIELDS.filter((f) => f.presets).map((f) => f.id).sort(), ['cipherSuites', 'dialMode', 'finalMask']);
   for (const f of SF.FIELDS.filter((x) => x.presets)) {
@@ -135,7 +135,9 @@ test('presets: PattNG’s, name for name and value for value — four finalmasks
   assert.equal(cs['semi-python-cipherSuites'][9], 'TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256');
   assert.equal(cs['real-firefox-cipherSuites'].length, 12);
   assert.deepEqual(cs['real-firefox-cipherSuites'].slice(-4), ['TLS_RSA_WITH_AES_128_GCM_SHA256', 'TLS_RSA_WITH_AES_256_GCM_SHA384', 'TLS_RSA_WITH_AES_128_CBC_SHA', 'TLS_RSA_WITH_AES_256_CBC_SHA']);
-  assert.deepEqual(by('dialMode').presets, [{ name: 'oob', value: 'oob.0' }]);
+  // the first (oob.0) as it always was, then PattNG's 26.12 three, named by their values
+  assert.deepEqual(by('dialMode').presets, [{ name: 'oob', value: 'oob.0' }, { name: 'oob.0,0', value: 'oob.0,0' }, { name: 'ttl.10', value: 'ttl.10' },
+    { name: 'Decoy222.auto.chatgpt.com', value: 'Decoy222.auto.chatgpt.com' }]);
 });
 
 test('presetOf: the preset the value equals — dialMode by its text, JSON by its canonical form, cipherSuites by its names in order — none for one’s own', () => {
@@ -163,20 +165,25 @@ test('presetOf: the preset the value equals — dialMode by its text, JSON by it
   assert.equal(SF.presetOf(by('sni'), 'oob.0'), '', 'a field with no presets has none');
 });
 
-test('dialMode: Xray-PattN’s OOB bytes in sockopt — the stream protocols’ advanced tab, the anti-DPI extension’s, this device only; oob.<byte>[,<byte>…] with every byte 0–255 or the save refuses', () => {
+test('dialMode: Xray-PattN’s OOB bytes, TTLs or Decoy222 in sockopt — the stream protocols’ advanced tab, the anti-DPI extension’s, carried by a link; what the core refuses, the save refuses', () => {
   const f = SF.FIELDS.find((x) => x.id === 'dialMode');
   assert.deepEqual([f.tab, f.group, f.kind, f.path, f.key, f.module, f.local, f.hint, f.placeholder],
-    ['advanced', 'pattn', 'text', 'streamSettings.sockopt.dialMode', 'dialMode', 'antiDpi', true, true, 'oob.0']);
+    ['advanced', 'pattn', 'text', 'streamSettings.sockopt.dialMode', 'dialMode', 'antiDpi', undefined, true, 'oob.0']);
   assert.deepEqual(f.when.protocols, ['vless', 'vmess', 'trojan', 'shadowsocks']);
   // right after the other patterniha fields
   const ids = SF.FIELDS.map((x) => x.id);
   assert.equal(ids.indexOf('dialMode'), ids.indexOf('finalMask') + 1);
-  for (const ok of ['oob.0', 'oob.255', 'oob.0,32,65', ' oob.7 ', '']) assert.equal(SF.validate(f, ok), null, JSON.stringify(ok));
-  for (const bad of ['oob', 'oob.', 'oob.256', 'oob.0,', 'oob.0,,1', 'oob.0, 32', 'OOB.0', 'oob.-1', 'oob.1000', 'fragment', 'oob.0x20'])
+  for (const ok of ['oob.0', 'oob.255', 'oob.0,32,65', ' oob.7 ', '', 'ttl.10', 'ttl.1,10', 'oob.0;ttl.1,_,10', 'oob4.0;oob6.5,_,8',
+    'Decoy222.auto.chatgpt.com', 'Decoy222.strict.fullhello.17.chatgpt.com', 'Decoy222.hex.md5.160301000102']) assert.equal(SF.validate(f, ok), null, JSON.stringify(ok));
+  for (const bad of ['oob', 'oob.', 'oob.256', 'oob.0,', 'oob.0,,1', 'oob.0, 32', 'OOB.0', 'oob.-1', 'oob.1000', 'fragment', 'oob.0x20', 'ttl.0', 'oob.0;'])
     assert.equal(SF.validate(f, bad), 'edit.err.dialMode', JSON.stringify(bad));
-  assert.deepEqual(SF.readDialMode('oob.0,32,65'), { bytes: [0, 32, 65] });
+  for (const [bad, key] of [['Decoy222.chatgpt.com', 'edit.err.dialModeDecoy'], ['Decoy222.auto.1.2.3.4', 'edit.err.dialModeDecoy'], ['Decoy222.017.a.example', 'edit.err.dialModeDecoy'],
+    ['Decoy222.auto.chatgpt.com;oob.0', 'edit.err.dialModeAlone'], ['oob.0;oob4.1', 'edit.err.dialModeTwice'], ['ttl.1;ttl.2', 'edit.err.dialModeTwice']])
+    assert.equal(SF.validate(f, bad), key, JSON.stringify(bad));
+  assert.deepEqual(SF.readDialMode('oob.0,32,65'), { oob: [{ family: '', steps: [0, 32, 65] }], ttl: [], decoy: null });
   assert.equal(SF.readDialMode(''), null);
-  assert.deepEqual(SF.readDialMode('oob.300'), { bad: 'edit.err.dialMode' });
+  assert.deepEqual(SF.readDialMode('oob.300'), { bad: 'edit.err.dialMode', why: 'list' });
+  assert.equal(SF.readDialMode(' Decoy222.auto.chatgpt.com ').decoy.name, 'chatgpt.com', 'the editor trims what it stores');
   assert.equal(SF.fieldApplies(f, { protocol: 'vless', network: 'xhttp', security: 'reality' }), true);
   for (const protocol of ['hysteria2', 'masque', 'wireguard', 'tuic', 'anytls', 'socks']) assert.equal(SF.fieldApplies(f, { protocol, network: 'tcp', security: 'tls' }), false, protocol);
   // written where the core reads it, beside the socket options the editor already writes

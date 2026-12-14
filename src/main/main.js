@@ -9,12 +9,13 @@ const { parseMany, parseLink, unreadLinkKeys, unreadText, makeWireguardServer, m
 const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, wgEndpointHosts, pinnedEntryIps, buildRawConfig, rawServerOf, rawModeNotes, rawApplies, dialerTagsOf, unreadableRuleNote } = require('./configBuilder');
 // Raw JSON mode (configBuilder.rawApplies): in proxy mode only — the desktop is no router.
 const RAW_OPTS = { openwrt: false };
-const { latencyTest, testsAlone, udpOnly } = require('./latencyTest');
+const { latencyTest, testsAlone, testEngineOf, udpOnly } = require('./latencyTest');
 const { adapterDnsServers, guardPeers } = require('./dnsBuilder');
 const { buildSingboxConfig } = require('./singboxBuilder');
 const { engineFormat } = require('./engines');
-const { chooseEngine, testEngineFor, isSingboxOnly, singboxOnlyError } = require('./engineChoice');
+const { chooseEngine, testEngineFor, isSingboxOnly, singboxOnlyError, planServers } = require('./engineChoice');
 const { spoofsSni, singboxSpoofs, spoofElevated, sniSpoofError } = require('./sniSpoof');
+const { decoyPlanRefusal, decoyConfigRefusal, dialModeIn } = require('./dialModeGate');
 const { muxMode, muxCandidates, decideMux, probeMux, rememberVerdicts, markRecheck, muxFingerprint } = require('./mux');
 const { resolveHost } = require('./trustedDns');
 const { directServers, PinWatch } = require('./certPin');
@@ -821,6 +822,10 @@ function buildActive(serverId, settings) {
     if (process.platform === 'win32' && process.arch === 'arm64') throw new Error(sniSpoofError(spoofing, 'arm64', settings.lang));
     if (!spoofElevated(process.platform, () => tunPlatform.isElevated())) throw new Error(sniSpoofError(spoofing, 'admin', settings.lang, process.platform));
   }
+  // A dialMode the core would refuse, and Decoy222 (Xray-PattN's SNI spoof, dialModeGate.js) where it cannot
+  // run — Windows and macOS, beside the sing-box spoof, TFO or a fragment — refused by name before a core is chosen
+  const dialWhy = decoyPlanRefusal(plan, settings);
+  if (dialWhy) throw new Error(dialWhy);
 
   // Per-config core selection (see engineChoice.js): a single server's own
   // choice, else the default engine; multi-server plans run on PattN when any
@@ -852,6 +857,10 @@ function buildActive(serverId, settings) {
   if (!config) {
     config = buildConfig(Object.assign({}, plan), Object.assign({}, settings, { geoAssets, cutHello: pathCut }));
   }
+  // …and a Decoy222 on an outbound the built config dials through another (a later hop, a base, a dialer),
+  // where the core would ignore it — or a raw config's own (dialModeGate.decoyConfigRefusal)
+  const placedWhy = decoyConfigRefusal(config, { lang: settings.lang, servers: [...planServers(plan), ...(store.get('servers', []) || [])] });
+  if (placedWhy) throw new Error(placedWhy);
   return { plan, label, entryAddrs, config, geoWarn, engine };
 }
 
@@ -899,7 +908,7 @@ async function muxFor(serverId, settings, recovery) {
     mode, servers, cache: store.get('muxProbes', {}), now: Date.now(), recovery: !!recovery,
     probe: (server) => probeMux(server, {
       buildTestConfig: (target, port) => buildTestConfig(target, port, { entryHostIps: settings.entryHostIps, ipv6: settings.ipv6, cutHello: pathCut }),
-      startTest: (config) => xray.startTest(config, testEngineFor(engine)),
+      startTest: (config) => xray.startTest(config, dialModeIn(server) ? 'xray-pattn' : testEngineFor(engine)),
       getFreePort,
       httpThroughProxy
     }),
@@ -3382,7 +3391,8 @@ function registerIpc() {
       else runnable.push(link);
     }
     if (runnable.length) {
-      const engine = testEngineFor(chooseEngine(Array.isArray(target) ? { mode: 'chain', chain: target } : { mode: 'single', server: target }, s.defaultEngine));
+      // a dialMode runs on Xray-PattN, as every other test does (latencyTest.testEngineOf)
+      const engine = testEngineOf(target, s.defaultEngine);
       let res;
       try {
         res = await netLinks.testAll({ links: runnable, server: target, buildTestConfig, startTest: (cfg) => xray.startTest(cfg, engine), dataDir: dataDir() });
@@ -3545,11 +3555,12 @@ function registerIpc() {
       const { server, chain } = resolveTarget(id);
       if (!server) { out[id] = { ok: false, error: 'not found' }; continue; }
       const isChain = chain && chain.length >= 2;
-      const plan = isChain ? { mode: 'chain', chain } : { mode: 'single', server };
-      if (!isChain && testsAlone(server, opts)) { alone.push({ id, target: server }); continue; }
-      const eng = testEngineFor(chooseEngine(plan, getSettings().defaultEngine));
+      // a server that needs a core of its own (sing-box, or a Decoy222 — a chain's too: latencyTest.testsAlone)
+      const target = isChain ? chain : server;
+      if (testsAlone(target, opts)) { alone.push({ id, target }); continue; }
+      const eng = testEngineOf(target, getSettings().defaultEngine);   // Xray-PattN for a dialMode
       if (!byEngine.has(eng)) byEngine.set(eng, []);
-      byEngine.get(eng).push({ id, target: isChain ? chain : server });
+      byEngine.get(eng).push({ id, target });
     }
     const limit = pLimit(REAL_PARALLEL);
     await Promise.all(alone.map(a => limit(async () => {

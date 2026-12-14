@@ -60,7 +60,8 @@ test('fetchLeafPin reads the certificate a self-signed server presents and hangs
   await withTlsServer({}, async (port, srv) => {
     let opened = 0, closed = 0;
     srv.on('connection', (raw) => { opened++; raw.on('close', () => { closed++; }); });
-    const pin = await fetchLeafPin({ host: '127.0.0.1', port, servername: 'localhost', timeoutMs: 3000 });
+    // 15 s, not 3: a loaded Windows runner missed 3 s twice on 2026-12-14 (the handshake is local; only the wait was short)
+    const pin = await fetchLeafPin({ host: '127.0.0.1', port, servername: 'localhost', timeoutMs: 15000 });
     assert.equal(pin, FIXTURE_PIN);
     // the socket is destroyed as soon as the certificate is in hand
     await new Promise(r => setTimeout(r, 100));

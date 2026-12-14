@@ -753,7 +753,7 @@ test('every long job waits for "what changed" and runs only when its part change
     const next = rest.slice(1).search(/\n {2}[\w-]+:\n/);
     return next < 0 ? rest : rest.slice(0, next + 1);
   };
-  const want = { cores: 'cores', 'tun-dns': 'cores', 'sni-spoof': 'cores', multiwan: 'cores', 'lan-users': 'cores', 'android-unit': 'android', android: 'android', openwrt: 'openwrt' };
+  const want = { cores: 'cores', 'tun-dns': 'cores', 'sni-spoof': 'cores', decoy222: 'cores', multiwan: 'cores', 'lan-users': 'cores', 'android-unit': 'android', android: 'android', openwrt: 'openwrt' };
   for (const [id, part] of Object.entries(want)) {
     const text = job(id);
     assert.match(text, /^ {4}needs: changes$/m, `${id} waits for the change list`);

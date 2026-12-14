@@ -23,12 +23,13 @@ const { createConnectPrep } = require('../main/host/connectPrep');              
 const { createConnState } = require('../main/host/connState');                    // the connection as one fact: status, snapshot, core-change guard (both hosts)
 const { pathReadsHello, wouldCut } = require('../main/helloCut');
 const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, pinnedEntryIps, buildRawConfig, rawServerOf, rawModeNotes, rawApplies, dialerTagsOf, unreadableRuleNote } = require('../main/configBuilder');
-const { latencyTest, testsAlone, udpOnly } = require('../main/latencyTest');
+const { latencyTest, testsAlone, testEngineOf, udpOnly } = require('../main/latencyTest');
 const { adapterDnsServers, guardPeers, resolverIp, routerDnsTuning } = require('../main/dnsBuilder');
 const { buildSingboxConfig } = require('../main/singboxBuilder');
 const { engineFormat } = require('../main/engines');
-const { chooseEngine, testEngineFor, isSingboxOnly, singboxOnlyError } = require('../main/engineChoice');
+const { chooseEngine, testEngineFor, isSingboxOnly, singboxOnlyError, planServers } = require('../main/engineChoice');
 const { spoofsSni, singboxSpoofs, spoofElevated, sniSpoofError } = require('../main/sniSpoof');
+const { decoyPlanRefusal, decoyConfigRefusal, dialModeIn } = require('../main/dialModeGate');
 const { muxMode, muxCandidates, decideMux, probeMux, rememberVerdicts, markRecheck, muxFingerprint, PROBE_PARALLEL } = require('../main/mux');
 const { resolveHost } = require('../main/trustedDns');
 const { directServers, PinWatch } = require('../main/certPin');
@@ -1261,6 +1262,10 @@ function createService(opts = {}) {
       if (process.platform === 'win32' && process.arch === 'arm64') throw new Error(sniSpoofError(spoofing, 'arm64', settings.lang));
       if (!spoofElevated(process.platform, () => tunPlatform.isElevated())) throw new Error(sniSpoofError(spoofing, 'admin', settings.lang, process.platform));
     }
+    // A dialMode the core would refuse, and Decoy222 (Xray-PattN's SNI spoof, dialModeGate.js) where it cannot
+    // run — refused by name, as main.js does; the router (Linux) runs it on an outbound that dials by itself
+    const dialWhy = decoyPlanRefusal(plan, settings);
+    if (dialWhy) throw new Error(dialWhy);
     let engine = xray.resolveEngine(chooseEngine(plan, settings.defaultEngine, { sniSpoof: MODS.isOn(settings, 'sniSpoof') })).id;
     let config;
     // A raw config is Xray's own format: it runs on an Xray core, whatever the choice.
@@ -1314,6 +1319,10 @@ function createService(opts = {}) {
     if (OPENWRT && !/^(info|debug)$/i.test(String(settings.logLevel || ''))) {
       config.log = Object.assign({}, config.log, { access: 'none' });
     }
+    // …and a Decoy222 on an outbound the built config dials through another (a later hop, a base, a dialer),
+    // where the core would ignore it — the users' outbounds included (dialModeGate.decoyConfigRefusal)
+    const placedWhy = decoyConfigRefusal(config, { lang: settings.lang, servers: [...planServers(plan), ...(store.get('servers', []) || [])] });
+    if (placedWhy) throw new Error(placedWhy);
     return { plan, label, entryAddrs, config, geoWarn, engine };
   }
 
@@ -1376,7 +1385,7 @@ function createService(opts = {}) {
       parallel: MUX_PARALLEL,
       probe: (server) => muxProbe(server, {
         buildTestConfig: (target, port) => buildTestConfig(target, port, { entryHostIps: settings.entryHostIps, ipv6: settings.ipv6, cutHello: pathCut }),
-        startTest: (config) => xray.startTest(config, testEngineFor(engine)),
+        startTest: (config) => xray.startTest(config, dialModeIn(server) ? 'xray-pattn' : testEngineFor(engine)),
         getFreePort,
         httpThroughProxy
       }),
@@ -3794,7 +3803,8 @@ function createService(opts = {}) {
         else runnable.push(link);
       }
       if (runnable.length) {
-        const engine = testEngineFor(chooseEngine(Array.isArray(target) ? { mode: 'chain', chain: target } : { mode: 'single', server: target }, s.defaultEngine));
+        // a dialMode runs on Xray-PattN, as every other test does (latencyTest.testEngineOf)
+        const engine = testEngineOf(target, s.defaultEngine);
         let res;
         try {
           // the throwaway core the pings use: its version adaptation, and on a router the orphan sweep knows it
@@ -3861,11 +3871,12 @@ function createService(opts = {}) {
         const { server, chain } = resolveTarget(id);
         if (!server) { out[id] = { ok: false, error: 'not found' }; continue; }
         const isChain = chain && chain.length >= 2;
-        const plan = isChain ? { mode: 'chain', chain } : { mode: 'single', server };
-        if (!isChain && testsAlone(server, opts)) { alone.push({ id, target: server }); continue; }
-        const eng = testEngineFor(chooseEngine(plan, getSettings().defaultEngine));
+        // a server that needs a core of its own (sing-box, or a Decoy222 — a chain's too: latencyTest.testsAlone)
+        const target = isChain ? chain : server;
+        if (testsAlone(target, opts)) { alone.push({ id, target }); continue; }
+        const eng = testEngineOf(target, getSettings().defaultEngine);   // Xray-PattN for a dialMode
         if (!byEngine.has(eng)) byEngine.set(eng, []);
-        byEngine.get(eng).push({ id, target: isChain ? chain : server });
+        byEngine.get(eng).push({ id, target });
       }
       const limit = pLimit(REAL_PARALLEL);
       await Promise.all(alone.map(a => limit(async () => {

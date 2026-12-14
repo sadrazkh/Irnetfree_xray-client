@@ -191,10 +191,11 @@ object EngineChoice {
      * What only Xray-PattN 26.10.27 and newer runs, in any outbound the server
      * brings — a JSON server's helpers too (the desktop's
      * xrayManager.pattnOobNeeds, at connect time there): a non-empty
-     * `streamSettings.sockopt.dialMode` (its OOB bytes, "oob.0" — the official
-     * core has no such key and dials without it, an older PattN refuses it at
-     * dial time) or a finalmask with the fork's `merge` TCP mask. The bundled
-     * PattN (26.11.1) runs both.
+     * `streamSettings.sockopt.dialMode` (its OOB bytes "oob.0", its TTLs
+     * "ttl.10", its Decoy222 SNI spoof "Decoy222.auto.<name>" — DialMode.kt; the
+     * official core has no such key and dials without it, an older PattN refuses
+     * it at dial time) or a finalmask with the fork's `merge` TCP mask. The
+     * bundled PattN (26.12.15) runs every one of them.
      */
     fun needsPattn(server: ServerConfig?): Boolean =
         server != null && outboundsOf(server).any { o: JSONObject -> carriesPattnDial(o) }

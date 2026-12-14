@@ -6,7 +6,9 @@ import com.irnetfree.vpn.core.AppSettings
 import com.irnetfree.vpn.core.ConfigBuilder
 import com.irnetfree.vpn.core.ConnectionPlan
 import com.irnetfree.vpn.core.CoreCompat
+import com.irnetfree.vpn.core.DialMode
 import com.irnetfree.vpn.core.EngineChoice
+import com.irnetfree.vpn.core.Groups
 import com.irnetfree.vpn.core.HelloCut
 import com.irnetfree.vpn.core.Mux
 import com.irnetfree.vpn.core.ServerConfig
@@ -86,6 +88,12 @@ object XrayTester {
      * outbound carries Mux.MUX or not.
      */
     fun start(ctx: Context, server: ServerConfig, settings: AppSettings? = null, mux: Boolean? = null): Handle? {
+        // a dialMode Xray-PattN refuses, or a Decoy222 beside what it cannot work with: said, not
+        // measured as dead (DialMode.planRefusal, as the connect refuses it)
+        DialMode.planRefusal(ConnectionPlan.Single(server))?.let { why: String ->
+            VpnState.addLog("Test not started — $why")
+            return null
+        }
         val s = settings ?: storedSettings(ctx)
         val wgIps = testEndpoints(server) { h -> TrustedDns.resolveHost(h, ipv6 = s.ipv6, doh = s.dnsRemote).ips.firstOrNull() }
         if (wgIps == null) {
@@ -119,6 +127,10 @@ object XrayTester {
         val withMux = mux == true
         // a path that reads names (HelloCut.pathCut, the connect's last answer): the test cuts the hello as the live core does
         val built = try { ConfigBuilder.buildTestConfig(server, port, wgIps, withMux, cutHello = HelloCut.pathCut) } catch (e: Throwable) { return null }
+        DialMode.configRefusal(built, Groups.serversOf(server))?.let { why: String ->
+            VpnState.addLog("Test not started — $why")
+            return null
+        }
         // While a tunnel is up or on its way, on the PattN subprocess whenever it is
         // bundled, whichever core the server asks for, latency and mux tests alike:
         // a throwaway libv2ray shares this process with the live tunnel, and a Go

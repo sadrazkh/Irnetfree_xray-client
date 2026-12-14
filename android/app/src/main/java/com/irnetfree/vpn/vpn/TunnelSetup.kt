@@ -4,6 +4,7 @@ import com.irnetfree.vpn.core.AppSettings
 import com.irnetfree.vpn.core.ConfigBuilder
 import com.irnetfree.vpn.core.ConnectionPlan
 import com.irnetfree.vpn.core.CoreCompat
+import com.irnetfree.vpn.core.DialMode
 import com.irnetfree.vpn.core.EngineChoice
 import com.irnetfree.vpn.core.GroupEvict
 import com.irnetfree.vpn.core.Groups
@@ -153,6 +154,10 @@ object TunnelSetup {
         // cannot express (a pinned certificate) has no Xray to fall back to: refused,
         // naming the server, rather than an outbound the Xray core rejects at load.
         EngineChoice.singboxOnlyInside(plan).firstOrNull()?.let { srv: ServerConfig -> throw IllegalStateException(EngineChoice.singboxOnlyError(srv, EngineChoice.PLAN)) }
+        // Xray-PattN's dialMode: a value the core refuses, or a Decoy222 beside what it
+        // cannot work with, refused by name (DialMode.planRefusal) — never a config that
+        // fails every dial, or a decoy the core silently does not send
+        DialMode.planRefusal(plan)?.let { why: String -> throw IllegalStateException(why) }
         val only = single?.server?.takeIf { srv: ServerConfig -> EngineChoice.isSingboxOnly(srv) }
         if (only != null) {
             if (engine != EngineChoice.SINGBOX) throw IllegalStateException(EngineChoice.singboxOnlyError(only, EngineChoice.ENGINE))
@@ -173,6 +178,9 @@ object TunnelSetup {
         val built = ConfigBuilder.buildWithGroups(plan, s, geoAssets = geo, wgEndpointIps = wgIps, inboundAuth = auth, lan = lan, muxIds = muxIds,
             groupSkip = groupSkip, metricsPort = metricsPort, relayPort = relayPort, cutHello = cutHello)
         val config = built.config
+        // ...and where a Decoy222 sits in the config itself: on an outbound that dials
+        // through another (a chain's later hop, a target riding a base) the core ignores it
+        DialMode.configRefusal(config, planTargets(plan))?.let { why: String -> throw IllegalStateException(why) }
         // Every outbound in the form THIS core's version takes (CoreCompat): where a
         // server sits (nested or flat), where its Mux is said, mKCP's, Hysteria's
         // and XDNS's settings — its version is asked only for a config that has any
