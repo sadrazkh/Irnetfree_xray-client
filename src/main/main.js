@@ -80,7 +80,7 @@ const { trayGroups, trayStopItem } = require('./trayMenu');
 const { exportBundle, importBundle } = require('./backup');
 const { createRouteShareApi } = require('./routeShare');
 const { AssetUpdater, cmpVersion } = require('./assetUpdater');
-const { CORE_IDS, createCoreVersionsApi } = require('./coreVersions');
+const { CORE_IDS, createCoreVersionsApi, keepsNewerCore } = require('./coreVersions');
 const { warpHandler } = require('./warp');
 const { normalizeGroups, groupRecordsById, isGroupRecord } = require('./groups');
 // several internets used together: the settings' shape, the machine's internets, and each one's data cap
@@ -2295,9 +2295,12 @@ function groupEvictTick() {
     // a reload only for what cannot be done there
     const ch = groupEvict.takeChanges();
     if (ch.out.length || ch.back.length) {
+      // as the running core's version takes them (coreCompat.js): `ado` reads an outbound as the config loader does
+      const liveOutbounds = liveDiagnostics && liveDiagnostics.config && liveApi
+        ? (await xray.forCore({ outbounds: liveDiagnostics.config.outbounds }, liveApi.engine)).outbounds : null;
       const live = await applyLive({
         changes: ch, map: stats.groupMap,
-        outbounds: liveDiagnostics && liveDiagnostics.config && liveDiagnostics.config.outbounds,
+        outbounds: liveOutbounds,
         bin: liveApi && xray.resolveEngine(liveApi.engine).bin, port: liveApi && liveApi.port
       });
       if (live.ok) {
@@ -3613,6 +3616,9 @@ function registerIpc() {
   ipcMain.handle('assets:status', () => assetStatus());
   ipcMain.handle('assets:download', async (e, component) => {
     try {
+      // Update never moves a hand-picked newer core down to the tested one (D-048)
+      const kept = await keepsNewerCore(component, (id) => xray.version(id));
+      if (kept) { send('log', { line: kept, level: 'info' }); return { ok: false, error: kept, assets: assetStatus() }; }
       const res = await downloader.download(component);
       // refresh the stats binary, the cached versions and the xray path in case
       // a core was (re)installed — sing-box too: its version is shown beside it
@@ -3647,6 +3653,8 @@ function registerIpc() {
     if (res.canceled || !res.filePaths[0]) return { ok: false };
     xray.binPath = res.filePaths[0];
     store.set('xrayPath', res.filePaths[0]);
+    // another binary: its version decides the config's form (coreCompat), so the cached one goes, as on the router
+    xray.forgetVersions();
     return { ok: true, path: res.filePaths[0], ready: xray.binExists() };
   });
 

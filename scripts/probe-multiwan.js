@@ -64,6 +64,7 @@
  *   IRNF_MW_RATE     each link's rate each way, tc tbf (default 100mbit; 0 = none)
  */
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
@@ -556,7 +557,7 @@ function dumpLogs(client) {
 
 async function startClient(file, cfg) {
   const f = path.join(process.env.IRNF_MW_WORK, file + '.json');
-  fs.writeFileSync(f, JSON.stringify(cfg, null, 1));
+  fs.writeFileSync(f, JSON.stringify(forCore(XRAY, cfg), null, 1));
   const t = spawnSync(XRAY, ['run', '-test', '-c', f], { encoding: 'utf8', timeout: 20000 });
   if (t.status !== 0) return { error: 'the core refused the config — ' + lastLine(t) };
   const kid = spawnKid('client', XRAY, ['run', '-c', f]);

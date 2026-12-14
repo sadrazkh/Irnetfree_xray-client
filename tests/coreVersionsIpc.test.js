@@ -73,11 +73,11 @@ test('router: cores:versions answers with the installed, suggested and latest ve
   const res = await s.service.invoke('cores:versions', { component: 'xray-pattn', prerelease: false });
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.equal(res.installed, '26.9.1', 'what the core says (the fake answers 26.9.1 for the fork)');
-  assert.equal(res.suggested, '26.11.1');
-  assert.equal(res.latest, '26.11.1');
+  assert.equal(res.suggested, '26.12.15');
+  assert.equal(res.latest, '26.12.15');
   assert.deepEqual(res.platform, { platform: 'linux', arch: 'arm', asset: 'Xray-linux-arm32-v7a.zip' });
   assert.equal(res.busy, false);
-  assert.deepEqual(res.cards.map((c) => c.version), ['26.11.1', '26.10.9', '26.10.8', '26.10.7', '26.10.3', '26.9.27', '26.9.1']);
+  assert.deepEqual(res.cards.map((c) => c.version), ['26.12.15', '26.10.9', '26.10.8', '26.10.7', '26.10.3', '26.9.27', '26.9.1']);
   assert.ok(res.cards.every((c) => c.asset === 'Xray-linux-arm32-v7a.zip'));
   assert.deepEqual(s.seen.sort(), [
     'api:https://api.github.com/repos/patterniha/Xray-core/releases/latest',
@@ -148,6 +148,9 @@ test('router: cores:install is refused while the boot connect waits for the WAN 
 test('router: the update button now forgets a sing-box version too — the row shows it', async (t) => {
   const s = start();
   t.after(() => s.service.shutdown());
+  // a sing-box at its own suggested version (the shared fake answers an Xray number, which reads as newer
+  // than sing-box's and makes Update keep it — tests/keepsNewerCore.test.js)
+  s.state.coreVersions = Object.assign({}, s.state.coreVersions, { 'sing-box': require('../src/main/coreVersions').SUGGESTED['sing-box'] });
   const res = await s.service.invoke('assets:download', 'sing-box');
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(s.seen, ['update:sing-box']);

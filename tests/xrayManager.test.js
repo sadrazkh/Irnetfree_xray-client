@@ -1166,3 +1166,55 @@ test('W5: portKeeper hands back the last pair while both are free, a new pair wh
   await new Promise((r) => srv.close(r));
   assert.equal(await portIsFree(port), true);
 });
+
+/* ------------- v1.48.1: every config is written for the core that runs it (coreCompat.js) ------------- */
+
+test('start, a latency test and a config check hand the core the outbound form ITS version takes — flat with multiplex on 26.12.15, nested on a 2025 core — and say a Mux it cannot have', async () => {
+  const nested = () => ({ inbounds: [], outbounds: [
+    { tag: 'proxy', protocol: 'vless', settings: { vnext: [{ address: 'a.example.com', port: 443, users: [{ id: 'uuid-a', encryption: 'none' }] }] }, streamSettings: { network: 'ws' }, mux: { enabled: true, concurrency: 8 } },
+    { tag: 'out-b', protocol: 'trojan', settings: { servers: [{ address: 'b.example.com', port: 443, password: 'pw' }] }, mux: { enabled: true, concurrency: 8 } },
+    { tag: 'direct', protocol: 'freedom', settings: {} }
+  ] });
+  const said = 'Xray 26.12.15 (Xray, Penetrates Everything.)\n2026/12/14 10:00:00 [Warning] core: Xray 26.12.15 started\n';
+  await withBin([exe('xray')], async (xm, dir, logs) => {
+    let child = stubChild();
+    const written = [];
+    fakeSpawn = (bin, args) => { const f = args.find((a) => /\.json$/.test(a)); if (f) written.push(JSON.parse(fs.readFileSync(f, 'utf8'))); return child; };
+    try {
+      // the version already known (every start but the first after a launch): no turn of the event loop before the spawn
+      xm._versions.xray = '26.12.15';
+      const cfg = nested();
+      const before = JSON.stringify(cfg);
+      const n = spawns.length;
+      const started = xm.start(cfg, 'xray');
+      assert.equal(spawns.length, n + 1, 'spawned in the tick start() was called in');
+      setTimeout(() => child.stdout.emit('data', Buffer.from(said)), 10);
+      assert.equal(await started, true);
+      assert.equal(JSON.stringify(cfg), before, 'the caller’s config is not changed: the app goes on reading it nested');
+      const [vless, trojan] = written.at(-1).outbounds;
+      assert.deepEqual(vless.settings, { address: 'a.example.com', port: 443, id: 'uuid-a', encryption: 'none', multiplex: { concurrency: 8, maxInnerConns: 8 } });
+      assert.deepEqual(trojan.settings, { address: 'b.example.com', port: 443, password: 'pw' });
+      assert.ok(!('mux' in vless) && !('mux' in trojan));
+      assert.deepEqual(JSON.parse(fs.readFileSync(xm.currentConfigPath, 'utf8')), written.at(-1), 'the file the core runs');
+      assert.equal(logs.filter((l) => /^Mux is left off for out-b \(trojan\): this core 26\.12\.15 has Mux for VLESS and VMess only/.test(l)).length, 1, JSON.stringify(logs));
+      child.emit('exit', 0, null);
+
+      // a latency test's throwaway core: the same form, and no line in the log (a ping-all would say it per server)
+      child = stubChild();
+      const lines = logs.length;
+      const t = await xm.startTest(nested(), 'xray');
+      assert.deepEqual(written.at(-1).outbounds[0].settings.multiplex, { concurrency: 8, maxInnerConns: 8 });
+      assert.equal(logs.slice(lines).filter((l) => /Mux is left off/.test(l)).length, 0);
+      t.cleanup();
+
+      // a core from before the flat form: the nested one, the outbound's own mux
+      child = stubChild();
+      xm._versions.xray = '25.9.11';
+      const old = xm.start(nested(), 'xray');
+      setTimeout(() => child.stdout.emit('data', Buffer.from(said.replace(/26\.12\.15/g, '25.9.11'))), 10);
+      assert.equal(await old, true);
+      assert.deepEqual(written.at(-1), nested());
+      child.emit('exit', 0, null);
+    } finally { fakeSpawn = null; }
+  });
+});

@@ -27,6 +27,7 @@
  *   IRNF_PROBE_PORT   base port
  */
 const { spawn } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const crypto = require('crypto');
 const dgram = require('dgram');
 const fs = require('fs');
@@ -210,7 +211,7 @@ async function askedOfNextHop(settings) {
   delete c.metrics; delete c.stats; delete c.policy;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-hop-'));
   const file = path.join(dir, 'c.json');
-  fs.writeFileSync(file, JSON.stringify(c));
+  fs.writeFileSync(file, JSON.stringify(forCore(XRAY, c)));
   const core = spawn(XRAY, ['run', '-c', file], { stdio: 'ignore' });
   let up = false;
   for (let i = 0; i < 50 && !up; i++) {
@@ -243,7 +244,7 @@ async function askedOfNextHop(settings) {
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-domains-'));
   const file = path.join(dir, 'c.json');
-  fs.writeFileSync(file, JSON.stringify(coreConfig()));
+  fs.writeFileSync(file, JSON.stringify(forCore(XRAY, coreConfig())));
   const core = spawn(XRAY, ['run', '-c', file], { stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '';
   core.stdout.on('data', (d) => { said += d; });

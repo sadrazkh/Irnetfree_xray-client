@@ -20,3 +20,9 @@ test('the headless script picks the asset the app picks, ARMv7 included', () => 
     assert.equal(assetName(p, a), Downloader.prototype.xrayAssetName(p, a));
   }
 });
+
+test('the headless script installs what the app installs: the suggested Xray by its tag (Downloader.defaultRelease), never GitHub’s latest on its own (D-048)', () => {
+  const src = require('node:fs').readFileSync(require.resolve('../scripts/download-xray'), 'utf8');
+  assert.match(src, /new Downloader\(\{[^}]*fetchJSON: getJSON[^}]*\}\)\.defaultRelease\('xray'\)/);
+  assert.doesNotMatch(src, /releases\/latest/);
+});

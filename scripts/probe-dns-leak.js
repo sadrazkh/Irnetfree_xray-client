@@ -46,6 +46,7 @@ const net = require('net');
 const path = require('path');
 const dgram = require('dgram');
 const { spawn } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const { buildConfig } = require('../src/main/configBuilder');
 
 const BASE = Number(process.env.IRNF_PROBE_PORT || 21600);
@@ -217,7 +218,7 @@ const children = [];
 
 function startCore(exe, cfg, name) {
   const file = path.join(work, name + '.json');
-  fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+  fs.writeFileSync(file, JSON.stringify(forCore(exe, cfg), null, 2));
   const proc = spawn(exe, ['run', '-c', file], {
     cwd: assetDir(exe), windowsHide: true,
     env: Object.assign({}, process.env, { XRAY_LOCATION_ASSET: assetDir(exe), V2RAY_LOCATION_ASSET: assetDir(exe) })

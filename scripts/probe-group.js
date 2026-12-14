@@ -40,6 +40,7 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const { buildConfig } = require('../src/main/configBuilder');
 const { groupRecord } = require('../src/main/groups');
 const { sumOutbounds, StatsPoller } = require('../src/main/stats');
@@ -214,7 +215,7 @@ async function main() {
     cfg.observatory.probeUrl = `http://127.0.0.1:${P.probe}/`;
     cfg.observatory.probeInterval = '2s';
     const file = path.join(work, 'client.json');
-    fs.writeFileSync(file, JSON.stringify(cfg, null, 1));
+    fs.writeFileSync(file, JSON.stringify(forCore(xray, cfg), null, 1));
     const t = spawnSync(xray, ['run', '-test', '-c', file], { encoding: 'utf8', timeout: 20000, windowsHide: true });
     if (t.status !== 0) {
       failed++;

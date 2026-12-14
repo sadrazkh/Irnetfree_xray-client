@@ -17,6 +17,23 @@ import org.json.JSONObject
  *    and `{ addrs: ["1.1.1.1", "tcp://8.8.8.8:53"] }` — each core ignores the
  *    other's keys, and every dial fails "empty domains".
  *
+ *
+ * And at the end of 2026 the outbounds themselves (v1.48.1, the desktop's twin):
+ *  - Where a proxy outbound keeps its server. The nested form — `settings.vnext[0]`
+ *    + `users[0]` (vless, vmess), `settings.servers[0]` (trojan, shadowsocks,
+ *    socks, http) — is a load error from Xray-PattN 26.11.30 and in the official
+ *    core after 26.11.9: only the flat form is read, `settings: { address, port,
+ *    id, … }`. Every core reads the flat form since 25.10.15 (VLESS since 25.9.10),
+ *    so that is what one from 25.10.15 on gets, and an older one the nested form.
+ *  - Mux. The outbound's own `mux` is IGNORED from 26.11.24 (a warning, Mux off):
+ *    it is `settings.multiplex` there, of VLESS and VMess only (Trojan and
+ *    Shadowsocks have none any more), and its fields were renamed once more in
+ *    Xray-PattN 26.12.14 (`concurrency` / `xudpConcurrency` → `maxInnerConns` /
+ *    `xudpMaxInnerConns`). The core ignores a field it does not know, so both
+ *    names are written. [compatNotes] says what Mux a Trojan / Shadowsocks loses.
+ * The app's records stay nested, with an outbound `mux` ([nestOutbound] puts one
+ * that arrives flat back so); only the finished config is reshaped, here.
+ *
  * The record keeps a link's own terms (kcp) or the newest core's form (hysteria);
  * this writes the form of the core about to run — the in-process libv2ray
  * (Libv2ray.checkVersionX: "Lib v…, Xray-core v26.7.11") or the bundled
@@ -29,6 +46,8 @@ object CoreCompat {
     const val QUIC_PARAMS_SINCE = "26.3.23"
     const val UDPHOP_MASK_SINCE = "26.9.9"
     const val XDNS_NAMES_SINCE = "26.10.5"
+    const val FLAT_OUTBOUND_SINCE = "25.10.15"
+    const val MULTIPLEX_SINCE = "26.11.24"
 
     private fun parse(v: String?): List<Int>? =
         Regex("(\\d+)\\.(\\d+)\\.(\\d+)").find(v ?: "")?.groupValues?.drop(1)?.map { it.toInt() }
@@ -252,6 +271,249 @@ object CoreCompat {
         return changed
     }
 
+    /* ------------------------- the outbound's own shape ------------------------- */
+
+    /** The protocols whose server sits in `vnext` (with a user), and those whose server sits in `servers`. */
+    private val VNEXT = setOf("vless", "vmess")
+    private val SERVERS = setOf("trojan", "shadowsocks", "socks", "http")
+    /** socks and http keep the account in `servers[0].users[0]`; trojan and shadowsocks in the server itself. */
+    private val SERVER_USERS = setOf("socks", "http")
+    /** The only outbounds with Mux from [MULTIPLEX_SINCE] on. */
+    private val MULTIPLEX = VNEXT
+    /** What the core takes for an enabled mux that names no concurrency (its own default). */
+    private const val MUX_DEFAULT = 8
+
+    /** The reuse limits of the newest multiplex (26.12.14): carried both ways, so a round trip through `mux` keeps them. */
+    private val REUSE = listOf("maxReuseTimes", "xudpMaxReuseTimes")
+    /** A flat SOCKS / HTTP server's account. */
+    private val ACCOUNT = arrayOf("user", "pass", "level", "email")
+
+    private fun protocolOf(o: JSONObject): String = o.optString("protocol").trim().lowercase()
+
+    /** The one object of a list of exactly one object; null otherwise. */
+    private fun only(l: Any?): JSONObject? = if (l is JSONArray && l.length() == 1) l.optJSONObject(0) else null
+
+    /** A shallow copy of [o] without [keys] (the values are shared). */
+    private fun without(o: JSONObject, vararg keys: String): JSONObject {
+        val c = JSONObject()
+        for (k in o.keys().asSequence().toList()) if (k !in keys) c.put(k, o.opt(k))
+        return c
+    }
+
+    /** [into], with every key of [from] put over it. */
+    private fun assign(into: JSONObject, from: JSONObject): JSONObject {
+        for (k in from.keys().asSequence().toList()) into.put(k, from.opt(k))
+        return into
+    }
+
+    /** A value as JavaScript reads it in an `if`: absent, null, false, 0 and "" are false. */
+    private fun truthy(v: Any?): Boolean = when {
+        v == null || v == JSONObject.NULL -> false
+        v is Boolean -> v
+        v is String -> v.isNotEmpty()
+        v is Number -> v.toDouble() != 0.0
+        else -> true
+    }
+
+    /** A number, or one written as text; null for none (absent, null, "", not a finite number). */
+    private fun num(v: Any?): Int? = when {
+        v == null || v == JSONObject.NULL -> null
+        v is Number -> if (v.toDouble().isFinite()) v.toInt() else null
+        v is String -> v.trim().takeIf { t: String -> t.isNotEmpty() }?.toDoubleOrNull()?.takeIf { d: Double -> d.isFinite() }?.toInt()
+        else -> null
+    }
+
+    /** `users` absent, null, or a list of at most one: a shape with a flat form. */
+    private fun usersOk(peer: JSONObject): Boolean {
+        if (peer.isNull("users")) return true
+        val u = peer.opt("users")
+        return u is JSONArray && u.length() <= 1
+    }
+
+    private fun userOf(peer: JSONObject): JSONObject = (peer.opt("users") as? JSONArray)?.optJSONObject(0) ?: JSONObject()
+
+    /**
+     * The flat settings of a nested outbound; null when it is not nested, or not
+     * in the one shape that has a flat form: exactly one server, at most one user
+     * (the app never writes more — a config that does is left for the core to
+     * speak about). Shares values with [o].
+     */
+    private fun flatSettings(o: JSONObject): JSONObject? {
+        val st = o.optJSONObject("settings") ?: return null
+        val p = protocolOf(o)
+        if (p in VNEXT) {
+            if (!st.has("vnext")) return null
+            val peer = only(st.opt("vnext")) ?: return null
+            if (!usersOk(peer)) return null
+            return assign(assign(without(st, "vnext"), without(peer, "users")), userOf(peer))
+        }
+        if (p in SERVERS) {
+            if (!st.has("servers")) return null
+            val peer = only(st.opt("servers")) ?: return null
+            if (p !in SERVER_USERS) return assign(without(st, "servers"), peer)
+            if (!usersOk(peer)) return null
+            return assign(assign(without(st, "servers"), without(peer, "users")), userOf(peer))
+        }
+        return null
+    }
+
+    /** The nested settings of a flat outbound; null when it is not flat (or not one of the six protocols). Shares values with [o]. */
+    private fun nestedSettings(o: JSONObject): JSONObject? {
+        val st = o.optJSONObject("settings") ?: return null
+        if (st.isNull("address") || st.has("vnext") || st.has("servers")) return null
+        val p = protocolOf(o)
+        val peer = JSONObject().put("address", st.opt("address")).put("port", st.opt("port"))
+        if (p in VNEXT) {
+            // everything else is the user's (id, flow, encryption, security, level, email, …) — but the Mux, which stays the outbound's
+            val user = without(st, "address", "port", "multiplex")
+            val out = JSONObject().put("vnext", JSONArray().put(peer.put("users", JSONArray().put(user))))
+            if (st.has("multiplex")) out.put("multiplex", st.opt("multiplex"))
+            return out
+        }
+        if (p !in SERVERS) return null
+        if (p !in SERVER_USERS) return JSONObject().put("servers", JSONArray().put(without(st)))
+        // socks, http: the account is user / pass (+ level, email); what else the settings hold (http's headers) stays theirs
+        val rest = without(st, "address", "port", *ACCOUNT)
+        val u = st.opt("user")
+        if (u != null && u != JSONObject.NULL && u.toString() != "") {
+            val user = JSONObject()
+            for (k in ACCOUNT) if (st.has(k)) user.put(k, st.opt(k))
+            peer.put("users", JSONArray().put(user))
+        }
+        return rest.put("servers", JSONArray().put(peer))
+    }
+
+    /**
+     * An outbound in the NESTED form — `vnext` / `servers` — whatever form it came
+     * in: the form every stored record has and every reader of one expects (the
+     * editor's paths, the share links, the sing-box builder, a refresh). A flat
+     * `settings.multiplex` comes back as the outbound's `mux`. The same object
+     * when there is nothing to do; never changes its input, never throws.
+     */
+    fun nestOutbound(o: JSONObject): JSONObject {
+        return try {
+            val st = nestedSettings(o)
+            val s0 = o.optJSONObject("settings")
+            val mp = if (protocolOf(o) in MULTIPLEX) s0?.optJSONObject("multiplex") else null
+            if (st == null && mp == null) return o
+            val out = without(o)
+            out.put("settings", without(st ?: s0 ?: JSONObject(), "multiplex"))
+            val mux = if (mp != null && !o.has("mux")) muxOf(mp) else null
+            if (mux != null) out.put("mux", mux)
+            JSONObject(out.toString())
+        } catch (e: Exception) {
+            o
+        }
+    }
+
+    /** `settings.multiplex` (either generation of names) → the outbound `mux` of the cores before it; null when it muxes nothing. */
+    internal fun muxOf(mp: JSONObject): JSONObject? {
+        val c = num(if (!mp.isNull("maxInnerConns")) mp.opt("maxInnerConns") else mp.opt("concurrency"))
+        val x = num(if (!mp.isNull("xudpMaxInnerConns")) mp.opt("xudpMaxInnerConns") else mp.opt("xudpConcurrency"))
+        val tcpOn = c != null && c > 0
+        if (!tcpOn && !(x != null && x > 0)) return null
+        // the old `mux`: a negative concurrency keeps TCP out of the mux (and a negative xudpConcurrency, UDP)
+        val mux = JSONObject().put("enabled", true).put("concurrency", if (c != null && c > 0) c else -1)
+        if (x != null) mux.put("xudpConcurrency", if (x > 0) x else -1)
+        val udp443 = mp.optString("xudpProxyUDP443", "")
+        if (udp443.isNotEmpty()) mux.put("xudpProxyUDP443", udp443)
+        for (k in REUSE) { val r = num(mp.opt(k)); if (r != null) mux.put(k, r) }
+        return mux
+    }
+
+    /**
+     * An outbound `mux` → `settings.multiplex` under both generations of names;
+     * null for one that is off. The new core takes 0 for "this kind of traffic
+     * outside the mux" and REFUSES a negative, which the old `mux` used for the
+     * same: a negative becomes 0, and an enabled mux with no concurrency is the
+     * old core's default, 8. A mux with only UDP in it stays one.
+     */
+    internal fun multiplexOf(mux: JSONObject?): JSONObject? {
+        if (mux == null || !truthy(mux.opt("enabled"))) return null
+        val c = num(mux.opt("concurrency"))
+        val conns = when {
+            c == null || c == 0 -> MUX_DEFAULT
+            c < 0 -> 0
+            else -> c
+        }
+        val x = num(mux.opt("xudpConcurrency"))
+        val xudp: Int? = if (x == null) null else if (x < 0) 0 else x
+        if (conns <= 0 && !(xudp != null && xudp > 0)) return null
+        val mp = JSONObject().put("concurrency", conns).put("maxInnerConns", conns)
+        if (xudp != null) mp.put("xudpConcurrency", xudp).put("xudpMaxInnerConns", xudp)
+        val udp443 = mux.optString("xudpProxyUDP443", "")
+        if (udp443.isNotEmpty()) mp.put("xudpProxyUDP443", udp443)
+        for (k in REUSE) { val r = num(mux.opt(k)); if (r != null && r >= 0) mp.put(k, r) }
+        return mp
+    }
+
+    /** A `settings.multiplex` someone else wrote, under both generations of names. The same object when it has both. */
+    private fun bothNames(mp: JSONObject): JSONObject {
+        val out = without(mp)
+        for ((a, b) in listOf("concurrency" to "maxInnerConns", "xudpConcurrency" to "xudpMaxInnerConns")) {
+            if (!out.isNull(a) && out.isNull(b)) out.put(b, out.opt(a))
+            else if (!out.isNull(b) && out.isNull(a)) out.put(a, out.opt(b))
+        }
+        return if (out.length() == mp.length()) mp else out
+    }
+
+    /** An outbound whose mux is on (enabled, TCP not turned off). */
+    /** A mux that puts something through it: TCP (concurrency not negative) or UDP (a positive xudpConcurrency). */
+    private fun muxOn(o: JSONObject): Boolean {
+        val m = o.optJSONObject("mux") ?: return false
+        val c = num(m.opt("concurrency"))
+        val x = num(m.opt("xudpConcurrency"))
+        return truthy(m.opt("enabled")) && (!(c != null && c < 0) || (x != null && x > 0))
+    }
+
+    /** Where the server sits, and where the Mux is said, for this core. Mutates [o]; true when it changed. */
+    private fun adaptShape(o: JSONObject, version: String?): Boolean {
+        var changed = false
+        val p = protocolOf(o)
+        val st = if (!below(version, FLAT_OUTBOUND_SINCE)) flatSettings(o) else nestedSettings(o)
+        if (st != null) { o.put("settings", st); changed = true }
+
+        if (!below(version, MULTIPLEX_SINCE)) {
+            if (o.has("mux")) {
+                val mp = if (p in MULTIPLEX) multiplexOf(o.optJSONObject("mux")) else null
+                o.remove("mux")
+                // a multiplex the config itself says wins over the mux beside it
+                if (mp != null && o.optJSONObject("settings")?.optJSONObject("multiplex") == null) {
+                    val into = o.optJSONObject("settings") ?: JSONObject().also { n: JSONObject -> o.put("settings", n) }
+                    into.put("multiplex", mp)
+                }
+                changed = true
+            }
+            val s = o.optJSONObject("settings")
+            val m = s?.optJSONObject("multiplex")
+            if (p in MULTIPLEX && s != null && m != null) {
+                val both = bothNames(m)
+                if (both !== m) { s.put("multiplex", both); changed = true }
+            }
+        } else {
+            val s = o.optJSONObject("settings")
+            val m = s?.optJSONObject("multiplex")
+            if (p in MULTIPLEX && s != null && m != null) {
+                val mux = if (o.has("mux")) null else muxOf(m)
+                o.put("settings", without(s, "multiplex"))
+                if (mux != null) o.put("mux", mux)
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /** Does this outbound's shape depend on the core? One of the six protocols naming a server (or a multiplex), or anything carrying a `mux`. */
+    private fun shaped(o: JSONObject?): Boolean {
+        if (o == null) return false
+        if (o.has("mux")) return true
+        val st = o.optJSONObject("settings") ?: return false
+        val p = protocolOf(o)
+        if (p !in VNEXT && p !in SERVERS) return false
+        return st.has("vnext") || st.has("servers") || !st.isNull("address") || st.has("multiplex")
+    }
+
+    /** Does this outbound's stream hold anything [adaptForCore] may rewrite (mKCP, Hysteria, XDNS)? */
     private fun touches(o: JSONObject?): Boolean {
         val ss = o?.optJSONObject("streamSettings") ?: return false
         val net = ss.optString("network").lowercase()
@@ -259,7 +521,7 @@ object CoreCompat {
     }
 
     /** Does this config hold anything [adaptForCore] may rewrite? (The core's version is asked only then.) */
-    fun needsCoreVersion(config: JSONObject): Boolean = objects(config.optJSONArray("outbounds")).any { touches(it) }
+    fun needsCoreVersion(config: JSONObject): Boolean = objects(config.optJSONArray("outbounds")).any { o: JSONObject? -> shaped(o) || touches(o) }
 
     /** The config in the form the core of [version] takes; the same object when there is nothing to do. */
     fun adaptForCore(config: JSONObject, version: String?): JSONObject {
@@ -268,15 +530,30 @@ object CoreCompat {
         var changed = false
         val obs = out.optJSONArray("outbounds") ?: return config
         for (i in 0 until obs.length()) {
-            val o = obs.optJSONObject(i)
+            val o = obs.optJSONObject(i) ?: continue
+            if (shaped(o)) changed = adaptShape(o, version) || changed
             if (!touches(o)) continue
-            val ss = o!!.getJSONObject("streamSettings")
+            val ss = o.getJSONObject("streamSettings")
             val net = ss.optString("network").lowercase()
             if (net == "hysteria") changed = adaptHysteria(ss, version) || changed
             else if (net == "kcp" || net == "mkcp") changed = adaptKcp(ss, version) || changed
             if (hasXdns(ss)) changed = adaptXdns(ss, version) || changed
         }
         return if (changed) out else config
+    }
+
+    /**
+     * What [adaptForCore] takes away that the user would otherwise miss, as lines
+     * for the log: a Mux on an outbound the core of [version] has none for
+     * (Trojan, Shadowsocks — from [MULTIPLEX_SINCE] on). Empty when there is nothing.
+     */
+    fun compatNotes(config: JSONObject, version: String?): List<String> {
+        if (below(version, MULTIPLEX_SINCE)) return emptyList()
+        val lost = objects(config.optJSONArray("outbounds")).filterNotNull().filter { o: JSONObject -> muxOn(o) && protocolOf(o) !in MULTIPLEX }
+        if (lost.isEmpty()) return emptyList()
+        val names = lost.map { o: JSONObject -> "${o.optString("tag").ifEmpty { "?" }} (${o.optString("protocol")})" }.distinct()
+        val v = if (parse(version) != null) " $version" else ""
+        return listOf("Mux is left off for ${names.joinToString(", ")}: this core$v has Mux for VLESS and VMess only (Xray $MULTIPLEX_SINCE and later)")
     }
 
     /** The same for a config as text (TunnelSetup / XrayTester hand the cores strings). */

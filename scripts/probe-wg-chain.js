@@ -37,6 +37,7 @@ const http = require('http');
 const dgram = require('dgram');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const { buildConfig } = require('../src/main/configBuilder');
 
 const BASE = Number(process.env.IRNF_PROBE_PORT || 21700);
@@ -409,6 +410,8 @@ async function main() {
 
   let failed = 0, skipped = 0;
   for (const c of clients) {
+    // as this core's version takes it (coreCompat.js): the nested outbound for an old one, the flat one from 25.10.15 on
+    fs.writeFileSync(path.join(work, 'client.json'), JSON.stringify(forCore(c.exe, cfg), null, 2));
     // A core that refuses the config (finalmask is the fork's own) is skipped,
     // not failed — the run is about behaviour, not about feature support.
     const t = require('child_process').spawnSync(c.exe, ['run', '-test', '-c', path.join(work, 'client.json')],

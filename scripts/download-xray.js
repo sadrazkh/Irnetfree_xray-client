@@ -1,7 +1,9 @@
 'use strict';
 /**
- * Downloads the latest Xray-core release binary into ./bin for the current OS/arch.
- * Run with: npm run get-xray
+ * Downloads the Xray-core release this version of the app was tested with
+ * (SUGGESTED in src/main/coreVersions.js — the app's own choice,
+ * Downloader.defaultRelease: never a newer release, D-048) into ./bin for the
+ * current OS/arch. Run with: npm run get-xray
  *
  * No external deps — uses Node's https + the built-in zip extraction via PowerShell
  * (Windows) or `unzip` (mac/linux).
@@ -15,7 +17,6 @@ const { execFileSync } = require('child_process');
 const { Downloader } = require('../src/main/downloader');
 
 const BIN_DIR = path.join(__dirname, '..', 'bin');
-const API = 'https://api.github.com/repos/XTLS/Xray-core/releases/latest';
 
 function getJSON(url) {
   return new Promise((resolve, reject) => {
@@ -67,8 +68,9 @@ function unzip(zipPath, destDir) {
 async function main() {
   try {
     fs.mkdirSync(BIN_DIR, { recursive: true });
-    console.log('Fetching latest Xray-core release info…');
-    const rel = await getJSON(API);
+    console.log('Fetching Xray-core release info…');
+    // the release the app itself would install: the suggested one, asked by its tag
+    const rel = await new Downloader({ destDir: BIN_DIR, fetchJSON: getJSON, onLog: (line) => console.log(line) }).defaultRelease('xray');
     const want = assetName();
     const asset = (rel.assets || []).find(a => a.name === want);
     if (!asset) {

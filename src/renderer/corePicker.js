@@ -630,6 +630,8 @@
     if (c.isLatest) badges.append(el('span', 'cv-badge cv-badge-latest', t('cv.badge.latest')));
     if (c.isInstalled) badges.append(el('span', 'cv-badge cv-badge-installed', t('cv.badge.installed')));
     if (c.prerelease) badges.append(el('span', 'cv-badge cv-badge-pre', t('cv.badge.pre')));
+    // newer than the suggested version: Update never installs it (D-048) — picked here it is the user's own choice, said plainly
+    if (c.newerThanSuggested) badges.append(el('span', 'cv-badge cv-badge-untested', t('cv.badge.untested')));
     line.append(ver, badges);
     const meta = el('div', 'cv-meta');
     const when = el('span', 'cv-age', age(c.date, Date.now(), lang()));

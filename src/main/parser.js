@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const { isIP } = require('net');
 // JSON configs (an Xray config, an array of them, sing-box): read before any link
 const { importJson, applyJsonEdits, jsonEditFields } = require('./jsonImport');
+const { nestOutbound } = require('./coreCompat');
 // the editor's field table — the window draws it, this reads and writes through it
 const SF = require('../renderer/serverFields');
 
@@ -2359,6 +2360,10 @@ function repairWgEndpoint(server) {
  *    one fragment covering the whole range.)
  *  - a WireGuard `peer.endpoint` overwritten with the interface address by the
  *    edit form. See repairWgEndpoint().
+ *  - a JSON server's outbound (and the helpers beside it) kept in the FLAT form
+ *    its config wrote (`settings.address`, `settings.multiplex`): up to v1.48.0
+ *    an import kept it verbatim, and only some readers knew that form. Records
+ *    are nested (jsonImport.js says why); coreCompat.nestOutbound converts.
  *
  * store.json is a plain file the user can hand-edit, so every step here is
  * shape-checked and nothing throws. A mask carrying BOTH forms was never
@@ -2373,9 +2378,12 @@ function migrateStoredServer(server) {
   const fm = isPlainObject(st) ? pluralFinalMask(st.finalmask) : null;
   const wg = repairWgEndpoint(server);
   const dnsFix = repairWgDnsFields(server);
-  if (!dropFakeSni && !fm && !wg && !dnsFix) return server;
+  const nested = nestOutbound(ob);
+  const extras = Array.isArray(server.extraOutbounds) ? server.extraOutbounds.map(nestOutbound) : null;
+  const extrasFix = !!extras && extras.some((h, i) => h !== server.extraOutbounds[i]);
+  if (!dropFakeSni && !fm && !wg && !dnsFix && nested === ob && !extrasFix) return server;
 
-  const outbound = Object.assign({}, ob);
+  const outbound = Object.assign({}, nested);
   if (dropFakeSni) delete outbound._fakesni;
   if (fm) outbound.streamSettings = Object.assign({}, st, { finalmask: fm });
   if (wg) {
@@ -2387,7 +2395,7 @@ function migrateStoredServer(server) {
       outbound.settings = Object.assign({}, wgSt, { peers });
     }
   }
-  const out = Object.assign({}, server, wg ? { address: wg.host, port: wg.port } : null, { outbound });
+  const out = Object.assign({}, server, wg ? { address: wg.host, port: wg.port } : null, { outbound }, extrasFix ? { extraOutbounds: extras } : null);
   if (dnsFix) {
     delete out.dns; delete out.dnsDomains;
     if (dnsFix.dns.length) out.dns = dnsFix.dns;

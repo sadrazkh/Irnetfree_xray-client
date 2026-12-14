@@ -156,8 +156,14 @@ Subscription refresh keeps identity across rotating panels: `serverIdentity` and
 | TUN `dns_mode: disabled` | sing-box 1.14 | `DNS_MODE_SINCE` in `tunSingbox.js` |
 | `record_fragment` | sing-box 1.12 | `RECORD_FRAGMENT_SINCE` |
 | mKCP, Hysteria port hopping, XDNS rewrites | per core version | `coreCompat.js` constants |
+| Proxy outbound form: flat `settings: { address, port, … }`, else nested `vnext` / `servers` | flat from 25.10.15 and for an unknown version; the nested form is refused from Xray-PattN 26.11.30 | `FLAT_OUTBOUND_SINCE` (D-049) |
+| Mux as `settings.multiplex` (VLESS, VMess; both name sets), the outbound's `mux` dropped | 26.11.24 | `MULTIPLEX_SINCE` (D-049, KI-134) |
 
-Pins [V]: `SUGGESTED` in `coreVersions.js`. Android, in `android/scripts/fetch-libs.sh`: libv2ray `v26.11.9`, Xray-PattN `v26.11.1`, sing-box `v1.13.14`; hev 2.16.0 from `release.yml`. The geo data tag is pinned there too.
+Written at the last step [V: `xrayManager.forCore` / `forCoreNow`, called by `start`, `startTest` and `validate`; `groupLive`'s `ado` outbound through `forCore` in `main.js` and `service.js`; `scripts/validate-configs.js` and the probes through `scripts/for-core.js`]. The builders and every stored record keep the nested form; a flat JSON import is nested on the way in (`jsonImport.recordFor`). [A] No core was run for the two rows above on the development machine (KI-135).
+
+Core downloads [V: `downloader.js`]: first install, Update and the weekly updater install exactly `SUGGESTED[id]` (`defaultRelease`, `latestVersion`), never a newer release (D-048); a version above it is installed only from the picker, labelled as not tested (`buildCards` → `newerThanSuggested`). The router uses the same module (`service.js`).
+
+Pins [V]: `SUGGESTED` in `coreVersions.js` (since v1.48.1: Xray 26.11.9, Xray-PattN 26.12.15, sing-box 1.14.9). Android, in `android/scripts/fetch-libs.sh`: libv2ray `v26.11.9`, Xray-PattN `v26.12.15` (v1.48.1: the flat outbound form, `CoreCompat.kt`), sing-box `v1.13.14`; `tests/corePins.test.js` holds the two Xray-PattN values equal; hev 2.16.0 from `release.yml`. The geo data tag is pinned there too.
 
 ## 8. Settings
 

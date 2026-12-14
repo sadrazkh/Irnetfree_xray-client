@@ -88,6 +88,7 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 
 const BASE = Number(process.env.IRNF_PROBE_PORT || 23500);
 const P = {
@@ -516,7 +517,7 @@ async function main() {
   // the client: the app's config (the geo files where the build counted on them)
   const env = GEO ? { XRAY_LOCATION_ASSET: GEO_DIR } : {};
   const file = path.join(work, 'client.json');
-  fs.writeFileSync(file, JSON.stringify(cfg, null, 1));
+  fs.writeFileSync(file, JSON.stringify(forCore(XRAY, cfg), null, 1));
   const t = spawnSync(XRAY, ['run', '-test', '-c', file], { encoding: 'utf8', timeout: 20000, env: Object.assign({}, process.env, env) });
   if (!gate(t.status === 0, 'the core takes the config', t.status === 0 ? '' : lastLine(t))) { for (const p of pages) p.close(); return finish(work); }
   const client = runCore(XRAY, file, 'client', env);
