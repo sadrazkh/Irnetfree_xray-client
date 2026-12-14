@@ -389,6 +389,6 @@ test('choosing another xray binary forgets the cached core versions (their numbe
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src/main/main.js'), 'utf8');
   const at = src.indexOf("ipcMain.handle('xray:locate'");
   assert.ok(at > 0);
-  const body = src.slice(at, src.indexOf('});', at));
+  const body = src.slice(at, src.indexOf('ipcMain.handle(', at + 10));
   assert.match(body, /xray\.forgetVersions\(\)/);
 });
