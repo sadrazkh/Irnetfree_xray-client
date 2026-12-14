@@ -183,10 +183,13 @@ class CoreCompatTest {
             assertTrue(v, Canon.same(MUX, o.getJSONObject("mux")))
             assertFalse(v, o.getJSONObject("settings").has("multiplex"))
         }
-        // an enabled mux that names nothing: the core's default 8; a negative xudp (UDP not through mux) is no XUDP pool
+        // an enabled mux that names nothing: the core's old default 8; the editor's own numbers travel (coreFormats.test.js)
         assertTrue(Canon.same("""{"concurrency":8,"maxInnerConns":8}""",
             first(CoreCompat.adaptForCore(outs(VLESS_NESTED, """{"enabled":true}"""), "26.12.15")).getJSONObject("settings").getJSONObject("multiplex")))
-        assertTrue(Canon.same("""{"concurrency":4,"maxInnerConns":4,"xudpConcurrency":0,"xudpMaxInnerConns":0}""",
+        assertTrue(Canon.same("""{"concurrency":4,"maxInnerConns":4}""",
+            first(CoreCompat.adaptForCore(outs(VLESS_NESTED, """{"enabled":true,"concurrency":4}"""), "26.12.15")).getJSONObject("settings").getJSONObject("multiplex")))
+        // xudpConcurrency as it is, as the desktop writes it (a negative one: KI-136)
+        assertTrue(Canon.same("""{"concurrency":4,"maxInnerConns":4,"xudpConcurrency":-1,"xudpMaxInnerConns":-1}""",
             first(CoreCompat.adaptForCore(outs(VLESS_NESTED, """{"enabled":true,"concurrency":4,"xudpConcurrency":-1}"""), "26.12.15")).getJSONObject("settings").getJSONObject("multiplex")))
         // off (disabled, or TCP turned off): no multiplex, and the mux is gone all the same
         for (m in listOf("""{"enabled":false,"concurrency":-1}""", """{"enabled":true,"concurrency":-1}""")) {

@@ -418,8 +418,9 @@ object CoreCompat {
 
     /**
      * An outbound `mux` → `settings.multiplex` under both generations of names;
-     * null for one that is off. A negative xudpConcurrency (old: "UDP not through
-     * mux") is 0, the new form's "no XUDP pool": the new core refuses a negative.
+     * null for one that is off. Its xudpConcurrency is written as it is, as the
+     * desktop's coreCompat.js writes it (a negative one, "UDP not through mux" on
+     * the old cores, is refused by Xray-PattN 26.12.15: KI-136).
      */
     internal fun multiplexOf(mux: JSONObject?): JSONObject? {
         if (mux == null || !truthy(mux.opt("enabled"))) return null
@@ -428,10 +429,7 @@ object CoreCompat {
         val conns = if (c != null && c > 0) c else MUX_DEFAULT
         val mp = JSONObject().put("concurrency", conns).put("maxInnerConns", conns)
         val x = num(mux.opt("xudpConcurrency"))
-        if (x != null) {
-            val xudp = if (x < 0) 0 else x
-            mp.put("xudpConcurrency", xudp).put("xudpMaxInnerConns", xudp)
-        }
+        if (x != null) mp.put("xudpConcurrency", x).put("xudpMaxInnerConns", x)
         val udp443 = mux.optString("xudpProxyUDP443", "")
         if (udp443.isNotEmpty()) mp.put("xudpProxyUDP443", udp443)
         return mp
