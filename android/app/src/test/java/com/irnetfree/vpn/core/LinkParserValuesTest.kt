@@ -212,6 +212,10 @@ class LinkParserValuesTest {
         assertEquals(emptyList<String>(), LinkParser.unreadLinkKeys("trojan://pw@a.example.com:443"))
         assertEquals(emptyList<String>(), LinkParser.unreadLinkKeys("ss://abc@a.example.com:443?plugin=x&foo=1"))
         assertEquals(emptyList<String>(), LinkParser.unreadLinkKeys("vless://u@a.example.com:443?security=tls&sni=a.example.com&pcn=b.example.net#x?bogus=1"))
+        // PattNG's socket keys are read since v1.49.0 (linkSocketKeys); its others are still named
+        assertEquals(listOf("tti", "quicSecurity", "key"),
+            LinkParser.unreadLinkKeys("vless://u@a.example.com:443?security=tls&dialMode=ttl.10&tut=5000&cp=X25519&esr=1&tti=1&quicSecurity=none&key=k"))
+        assertEquals(emptyList<String>(), LinkParser.unreadLinkKeys("trojan://pw@a.example.com:443?dialMode=oob.0&tut=1&cp=X25519&esr=1"))
         val (parsed, _) = LinkParser.parseMany("trojan://pw@a.example.com:443?bogus=1\nvless://u@b.example.com:443?bogus=2&other=1")
         assertEquals(mapOf("bogus" to 2, "other" to 1), LinkParser.unreadOf(parsed))
         assertEquals("bogus ×2, other ×1", LinkParser.unreadText(LinkParser.unreadOf(parsed)))

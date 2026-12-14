@@ -256,7 +256,9 @@ object LinkParser {
             "echOutbound" to jsOr(v, "echOutbound"),
             // `cs` / `fm` are the standard short keys; the long ones are the form we used to emit
             "cipherSuites" to v.optString("cs").ifBlank { v.optString("cipherSuites") },
-            "finalMask" to v.optString("fm").ifBlank { v.optString("finalMask").ifBlank { v.optString("finalmask") } }
+            "finalMask" to v.optString("fm").ifBlank { v.optString("finalMask").ifBlank { v.optString("finalmask") } },
+            // PattNG's (linkSocketKeys), under the same names in the JSON
+            "dialMode" to jsOr(v, "dialMode"), "tut" to jsOr(v, "tut"), "cp" to jsOr(v, "cp"), "esr" to jsOr(v, "esr")
         )
         val user = JSONObject()
             .put("id", v.optString("id"))
@@ -350,7 +352,8 @@ object LinkParser {
             .put("settings", JSONObject().put("servers", JSONArray().put(
                 JSONObject().put("address", address).put("port", port)
                     .put("method", method).put("password", password).put("uot", true))))
-            .put("streamSettings", ssStream(q, address))
+            // PattNG's dialMode / tut (and cp / esr on a TLS stream) beside the plugin (linkSocketKeys)
+            .put("streamSettings", linkSocketKeys(ssStream(q, address), q))
         return ServerConfig(newId("s"), name.ifBlank { address }, "shadowsocks", address, port, ob, link)
     }
 
@@ -1096,7 +1099,59 @@ object LinkParser {
         // the long form we used to emit.
         val fmRaw = q["fm"]?.takeIf { it.isNotBlank() } ?: q["finalMask"]
         fmRaw?.takeIf { it.isNotBlank() }?.let { raw -> parseFinalMask(raw)?.let { fm -> stream.put("finalmask", fm) } }
+        return linkSocketKeys(stream, q)
+    }
+
+    private val RX_TUT = Regex("^[0-9]{1,10}$")
+
+    /**
+     * What PattNG's links carry for the socket and the handshake beside the
+     * transport (patterniha's Android client; the core's names in brackets) —
+     * parser.js linkSocketKeys:
+     *  - `dialMode` (sockopt.dialMode): Xray-PattN's OOB bytes, TTLs or Decoy222
+     *    SNI spoof (DialMode.kt). Kept as the link says it, trimmed: a value the
+     *    core would refuse is refused by name at the connect and in the editor.
+     *  - `tut` (sockopt.tcpUserTimeout): milliseconds sent data may stay
+     *    unacknowledged; a positive whole number the core's int32 holds, on a TCP
+     *    transport only (mKCP is UDP) — anything else is left out.
+     *  - `cp` (tlsSettings.curvePreferences, a string list): comma separated, or
+     *    a JSON array of names.
+     *  - `esr=1` (tlsSettings.enableSessionResumption: true).
+     * TLS ones only on a TLS stream (REALITY has neither). [stream] is changed and returned.
+     */
+    internal fun linkSocketKeys(stream: JSONObject, q: Map<String, String?>): JSONObject {
+        val so = JSONObject()
+        val dm = (q["dialMode"] ?: "").trim()
+        if (dm.isNotEmpty()) so.put("dialMode", dm)
+        val tut = (q["tut"] ?: "").trim()
+        val n: Long? = if (RX_TUT.matches(tut)) tut.toLongOrNull() else null
+        if (n != null && n > 0L && n <= Int.MAX_VALUE.toLong() && stream.optString("network") != "kcp") so.put("tcpUserTimeout", n.toInt())
+        if (so.length() > 0) {
+            val cur = stream.optJSONObject("sockopt") ?: JSONObject().also { x: JSONObject -> stream.put("sockopt", x) }
+            for (k in so.keys().asSequence().toList()) cur.put(k, so.opt(k))
+        }
+        val tls = stream.optJSONObject("tlsSettings")
+        if (tls != null) {
+            val cp = curveList(q["cp"])
+            if (cp.isNotEmpty()) tls.put("curvePreferences", JSONArray(cp))
+            if (isTrue(q["esr"])) tls.put("enableSessionResumption", true)
+        }
         return stream
+    }
+
+    /** A `cp` value — or a stored curvePreferences — as the core's string list: "X25519MLKEM768,X25519" or a JSON array; empty for none. */
+    internal fun curveList(v: Any?): List<String> {
+        if (v == null || v == JSONObject.NULL) return emptyList()
+        if (v is JSONArray) return (0 until v.length()).map { i: Int -> v.opt(i)?.toString()?.trim() ?: "" }.filter { x: String -> x.isNotEmpty() }
+        val s = v.toString().trim()
+        if (s.isEmpty()) return emptyList()
+        if (s[0] == '[') {
+            // a flat list of names, nothing nested (org.json recurses on nesting)
+            if (JsonImport.nestingDepth(s, 2) > 1) return emptyList()
+            val a = try { JSONArray(s) } catch (e: Exception) { return emptyList() }
+            return curveList(a)
+        }
+        return s.split(",").map { x: String -> x.trim() }.filter { x: String -> x.isNotEmpty() }
     }
 
     /** Parse a finalMask JSON string, untouched. Returns null when it is unusable (JsonSafe: not an object, too deep, or a NaN). */
@@ -1112,7 +1167,9 @@ object LinkParser {
         "ech", "echConfigList", "echOutbound", "pcs", "pinnedPeerCertSha256", "pinSHA256", "vcn", "verifyPeerCertByName", "pcn")
     private val STREAM_LINK_KEYS = TLS_LINK_KEYS + listOf("type", "network", "security", "path", "host", "serviceName", "mode", "authority",
         "headerType", "seed", "mtu", "extra", "cs", "cipherSuites", "pbk", "sid", "spx", "pqv", "mldsa65Verify", "fm", "finalMask",
-        "fragment", "noise", "engine")
+        "fragment", "noise", "engine",
+        // PattNG's (linkSocketKeys): read since v1.49.0, named by the unread-keys log line before
+        "dialMode", "tut", "cp", "esr")
 
     /** By scheme (hy2 is hysteria2): the query keys this app reads. A kind not listed is not checked. */
     val LINK_KEYS: Map<String, Set<String>> = mapOf(
@@ -1335,6 +1392,9 @@ object LinkParser {
             it.optJSONObject("echOutbound")?.let { x: JSONObject -> q["echOutbound"] = echOutboundShare(x) }
             it.optString("pinnedPeerCertSha256").takeIf { x -> x.isNotBlank() }?.let { x -> q["pcs"] = x }
             it.optString("verifyPeerCertByName").takeIf { x -> x.isNotBlank() }?.let { x -> q["vcn"] = x }
+            // PattNG's (linkSocketKeys' inverse)
+            if (it.opt("enableSessionResumption") == true) q["esr"] = "1"
+            curveList(it.opt("curvePreferences")).takeIf { c: List<String> -> c.isNotEmpty() }?.let { c: List<String> -> q["cp"] = c.joinToString(",") }
         }
         st.optJSONObject("realitySettings")?.let {
             q["sni"] = it.optString("serverName"); q["fp"] = it.optString("fingerprint"); q["pbk"] = it.optString("publicKey"); q["sid"] = it.optString("shortId")
@@ -1342,7 +1402,24 @@ object LinkParser {
             it.optString("mldsa65Verify").takeIf { x -> x.isNotBlank() }?.let { x -> q["pqv"] = x }
         }
         st.optJSONObject("finalmask")?.let { q["fm"] = it.toString() }
+        socketQuery(st, q)
     }
+
+    /** A stream's dialMode and TCP user timeout as PattNG's link keys (`dialMode`, `tut`) — parser.js socketQuery. */
+    private fun socketQuery(st: JSONObject, q: MutableMap<String, String>) {
+        val so = st.optJSONObject("sockopt") ?: return
+        val dm = so.opt("dialMode")
+        if (dm is String && dm.isNotBlank()) q["dialMode"] = dm.trim()
+        val tut: Long = when (val t = so.opt("tcpUserTimeout")) {
+            is Int -> t.toLong()
+            is Long -> t
+            else -> 0L
+        }
+        if (tut > 0L) q["tut"] = tut.toString()
+    }
+
+    /** PattNG's keys a share link carries beside a transport of its own (vmess's JSON, Shadowsocks' plugin). */
+    private val SOCKET_LINK_KEYS = listOf("dialMode", "tut", "cp", "esr")
 
     private fun srv0(ob: JSONObject) = ob.optJSONObject("settings")?.optJSONArray("servers")?.optJSONObject(0) ?: JSONObject()
     private fun user0(ob: JSONObject) = ob.optJSONObject("settings")?.optJSONArray("vnext")?.optJSONObject(0)?.optJSONArray("users")?.optJSONObject(0) ?: JSONObject()
@@ -1392,6 +1469,8 @@ object LinkParser {
                 p["ech"]?.let { v.put("ech", it) }; p["echOutbound"]?.let { v.put("echOutbound", it) }
                 p["pcs"]?.let { v.put("pcs", it) }; p["vcn"]?.let { v.put("vcn", it) }
                 p["cs"]?.let { v.put("cs", it) }; p["fm"]?.let { v.put("fm", it) }
+                // PattNG's, under the link's names (parser.js the same)
+                for (k in SOCKET_LINK_KEYS) p[k]?.takeIf { x: String -> x.isNotBlank() }?.let { x: String -> v.put(k, x) }
                 extras["fragment"]?.let { v.put("fragment", it) }; extras["noise"]?.let { v.put("noise", it) }
                 extras["engine"]?.let { v.put("engine", it) }
                 "vmess://" + b64e(v.toString())
@@ -1399,7 +1478,12 @@ object LinkParser {
             "shadowsocks" -> {
                 val srv = srv0(ob)
                 val plugin = ssPluginOf(st)
-                val query = if (plugin.isNotEmpty()) "/?plugin=" + enc(plugin) else ""
+                // the plugin, and PattNG's keys beside it (the TLS ones only where the stream has TLS: streamToQuery)
+                val p = LinkedHashMap<String, String>(); streamToQuery(st, p)
+                val sq = LinkedHashMap<String, String>()
+                if (plugin.isNotEmpty()) sq["plugin"] = plugin
+                for (k in SOCKET_LINK_KEYS) p[k]?.takeIf { x: String -> x.isNotBlank() }?.let { x: String -> sq[k] = x }
+                val query = if (sq.isEmpty()) "" else "/?" + qstr(sq)
                 "ss://${b64e("${srv.optString("method")}:${srv.optString("password")}")}@${joinHostPort(s.address, s.port)}$query$name"
             }
             "hysteria2" -> {

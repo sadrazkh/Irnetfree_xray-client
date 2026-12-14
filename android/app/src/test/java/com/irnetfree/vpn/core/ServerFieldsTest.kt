@@ -41,7 +41,9 @@ class ServerFieldsTest {
         val dm = ServerFields.field("dialMode")!!
         assertEquals(listOf("tlshello-0-len (0-104-1-0-0-114-1-1-11)", "tlshello (6-98-1-0-0-114-1-1-11)", "udp-noise (rnd-24-1200-1230)", "merge"), fm.presets.map { p: SfPreset -> p.name })
         assertEquals(listOf("semi-python-cipherSuites", "real-firefox-cipherSuites"), cs.presets.map { p: SfPreset -> p.name })
-        assertEquals(listOf(SfPreset("oob", "oob.0")), dm.presets)
+        // PattNG's: its first, and since its 26.12 builds two OOB bytes, a TTL and the Decoy222 SNI spoof, named by their values
+        assertEquals(listOf(SfPreset("oob", "oob.0"), SfPreset("oob.0,0", "oob.0,0"), SfPreset("ttl.10", "ttl.10"),
+            SfPreset("Decoy222.auto.chatgpt.com", "Decoy222.auto.chatgpt.com")), dm.presets)
         // every preset is a value its field takes
         for (f in listOf(fm, cs, dm)) for (p in f.presets) assertNull("${f.id} ${p.name}", ServerFields.validate(f, p.value))
         val noise = JSONObject(fm.presets[2].value).getJSONArray("udp").getJSONObject(0).getJSONObject("settings")
@@ -67,10 +69,15 @@ class ServerFieldsTest {
         val f = ServerFields.field("dialMode")!!
         assertEquals("streamSettings.sockopt.dialMode", f.path)
         assertEquals(listOf("advanced", "pattn", "text"), listOf(f.tab, f.group, f.kind))
-        assertTrue(f.local)
+        // (whether it is `local` is the desktop table's: PattNG's links carry it since v1.49.0)
         assertEquals(Modules.ANTI_DPI, Modules.fieldModule("dialMode"))
-        for (ok in listOf("oob.0", "oob.255", "oob.0,32,65", "")) assertNull(ok, ServerFields.validate(f, ok))
-        for (bad in listOf("oob", "oob.256", "oob.0,", "oob.0, 32", "OOB.0", "oob.0x20")) assertEquals(bad, "edit.err.dialMode", ServerFields.validate(f, bad))
+        for (ok in listOf("oob.0", "oob.255", "oob.0,32,65", "", "ttl.10", "oob.0;ttl.1,10", "ttl4.5;ttl6._,8", "Decoy222.auto.www.example.com"))
+            assertNull(ok, ServerFields.validate(f, ok))
+        for (bad in listOf("oob", "oob.256", "oob.0,", "oob.0, 32", "OOB.0", "oob.0x20", "ttl.0", "fake.1")) assertEquals(bad, "edit.err.dialMode", ServerFields.validate(f, bad))
+        // DialMode's own reasons for the rest (DialModeTest has every case)
+        assertEquals("dm.err.decoy", ServerFields.validate(f, "Decoy222.auto.1.2.3.4"))
+        assertEquals("dm.err.alone", ServerFields.validate(f, "Decoy222.auto.www.example.com;oob.0"))
+        assertEquals("dm.err.twice", ServerFields.validate(f, "ttl.1;ttl4.2"))
         assertEquals(listOf(0, 32, 65), ServerFields.readDialMode("oob.0,32,65"))
         assertNull(ServerFields.readDialMode("oob.300"))
         // written into sockopt beside what is there, and refused by a save that names the field and its tab

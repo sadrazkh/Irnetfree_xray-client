@@ -207,7 +207,7 @@ class MasqueTest {
         val ob = j.getJSONArray("outbounds").getJSONObject(0)
         assertTrue(Canon.same("""{"tag":"proxy","protocol":"masque","settings":{"address":"162.159.198.1","port":443},
             "streamSettings":{"network":"masque","security":"tls",
-              "tlsSettings":{"serverName":"consumer-masque.cloudflareclient.com","pinnedPeerCertSha256":"$pin"},
+              "tlsSettings":{"serverName":"consumer-masque.cloudflareclient.com","pinnedPeerCertSha256":"$pin","curvePreferences":["X25519"]},
               "masqueSettings":{"warp":{"privateKey":"$b64","publicKey":"$warpPub","address":["172.16.0.2/32","2606:4700:110:8a36::2/128"]}},
               "finalmask":{"quicParams":{"congestion":"reno"}}}}""", ob))
         // every local field of the table, and the device's anti-DPI and core, stay here
