@@ -2,8 +2,8 @@
 /**
  * The test workflow's caches (plan 07 of the 2026-12-03 audit, B9).
  *
- * Five jobs fetch the suggested cores (and the sing-box lines of a matrix)
- * from GitHub's releases: 17 archives a push. Each now restores what it
+ * Six jobs fetch the suggested cores (and the sing-box lines of a matrix)
+ * from GitHub's releases: 18 archives a push. Each now restores what it
  * unpacked from a cache and fetches only on a miss, saving right after the
  * fetch: a save at the end of the job would keep whatever a probe wrote beside
  * a core and hand it to the next run. A cache that outlived a version bump
@@ -52,7 +52,7 @@ function around(all, at, what) {
   return { restore, fetch, save };
 }
 
-const FETCHING = ['cores', 'tun-dns', 'sni-spoof', 'multiwan', 'lan-users'];
+const FETCHING = ['cores', 'tun-dns', 'sni-spoof', 'decoy222', 'multiwan', 'lan-users'];
 
 test('every job that fetches cores restores them from a cache keyed on the version table, fetches only on a miss and saves at once', () => {
   for (const id of FETCHING) {
