@@ -98,7 +98,8 @@ test('main.js and the router: a port for the API at connect, kept by a reload; t
     // (plan 02 W5: the connect's pair from the keeper — the last connect's pair while both are free, never one port twice)
     assert.match(s, /const \[apiCtlPort, chainRelayPort\] = await connectPorts\.take\(2\);\n\s*settings = Object\.assign\(\{\}, settings, \{ groupSkip: groupEvict\.skip\(\), apiCtlPort, chainRelayPort \}\);/, f + ': the connect');
     assert.match(s, /const \[freePort, chainRelayPort\] = await getFreePorts\(2\);\n\s*settings = Object\.assign\(\{\}, settings, \{ groupSkip: groupEvict\.skip\(\), apiCtlPort: liveApi \? liveApi\.port : freePort, chainRelayPort \}\);/, f + ': the reload');
-    assert.match(s, /const ch = groupEvict\.takeChanges\(\);\n\s*if \(ch\.out\.length \|\| ch\.back\.length\) \{\n\s*const live = await applyLive\(\{/, f);
+    // `ado` loads an outbound as the config loader does: handed over as the running core's version takes it (coreCompat.js)
+    assert.match(s, /const ch = groupEvict\.takeChanges\(\);\n\s*if \(ch\.out\.length \|\| ch\.back\.length\) \{\n\s*\/\/[^\n]*\n\s*const liveOutbounds = liveDiagnostics && liveDiagnostics\.config && liveApi\n\s*\? \(await xray\.forCore\(\{ outbounds: liveDiagnostics\.config\.outbounds \}, liveApi\.engine\)\)\.outbounds : null;\n\s*const live = await applyLive\(\{\n[^\n]*\n\s*outbounds: liveOutbounds,/, f);
     assert.match(s, /if \(live\.ok\) \{\n\s*groupEvict\.liveApplied\(\);/, f);
   }
 });
