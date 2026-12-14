@@ -14,6 +14,14 @@
  *    written next to it by configBuilder (full mode). The record carries the
  *    config itself (`json`), `source: 'json'`, `jsonMode` ('full' | 'raw') and
  *    `jsonInfo`, what full mode does not use. `raw` is the minified config.
+ *    The main outbound and the helpers are kept in the NESTED form (`vnext` /
+ *    `servers`, an outbound-level `mux`) whatever form the config wrote them
+ *    in — a newer client's config is flat (`settings.address`, `.multiplex`),
+ *    the only form the cores take from 2026-12 on. Every reader of a record
+ *    (the address swap, the ping target, the share link, the sing-box builder,
+ *    the subscription's identity) knows one form that way, and
+ *    coreCompat.adaptForCore writes whichever the core that runs it takes.
+ *    `json` and `raw` stay the provider's own text, flat or not.
  *  - sing-box JSON: each supported outbound becomes an ORDINARY server — the
  *    share link it stands for, written out and parsed as an import parses it.
  *  - Clash YAML is refused by name.
@@ -24,6 +32,7 @@
 const crypto = require('crypto');
 const { isIP } = require('net');
 const { serverAddressOf } = require('./configBuilder');
+const { nestOutbound } = require('./coreCompat');
 
 // parser.js requires this module at load; it is asked for lazily, when a
 // sing-box outbound is turned into the server its link parses to.
@@ -245,7 +254,7 @@ const DERIVED = ['protocol', 'address', 'port', 'outbound', 'json', 'extraOutbou
 
 /** The record for `main` of `config`: the link record's fields, then source/json/extraOutbounds/jsonMode/jsonInfo. */
 function recordFor(config, main, balancer) {
-  const outbound = clone(main);
+  const outbound = nestOutbound(clone(main));
   delete outbound.tag;
   const { address, port } = endpointOf(main);
   return {
@@ -258,7 +267,7 @@ function recordFor(config, main, balancer) {
     outbound,
     source: 'json',
     json: clone(config),
-    extraOutbounds: helpersOf(config, main),
+    extraOutbounds: helpersOf(config, main).map(nestOutbound),
     jsonMode: 'full',
     jsonInfo: jsonInfo(config)
   };
@@ -511,7 +520,8 @@ function configFromEdit(v) {
 function memberTag(server) {
   const want = canon(server.outbound || {});
   for (const o of outboundsOf(server.json)) {
-    const c = Object.assign({}, o);
+    // as recordFor keeps it: nested, whatever the config wrote
+    const c = Object.assign({}, nestOutbound(o));
     delete c.tag;
     if (canon(c) === want) return o.tag || '';
   }

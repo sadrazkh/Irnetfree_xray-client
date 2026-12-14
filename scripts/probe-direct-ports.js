@@ -25,6 +25,7 @@
  *   IRNF_PROBE_PORT     base port
  */
 const { spawn } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const fs = require('fs');
 const http = require('http');
 const net = require('net');
@@ -65,7 +66,7 @@ const DIRECT = [{ port: PORTS.dpSocks, type: 'socks' }, { port: PORTS.dpHttp, ty
 
 function runCore(exe, config, args) {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-dp-')), 'c.json');
-  fs.writeFileSync(file, JSON.stringify(config));
+  fs.writeFileSync(file, JSON.stringify(forCore(exe, config)));
   const p = spawn(exe, args(file), { windowsHide: true });
   let out = '';
   p.stdout.on('data', (d) => { out += d; });

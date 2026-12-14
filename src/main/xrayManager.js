@@ -13,7 +13,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { DEFAULT_ENGINE, engineExe, engineRunArgs, engineTestArgs, engineLabel, xrayEngines, engineFormat } = require('./engines');
-const { adaptForCore, needsCoreVersion } = require('./coreCompat');
+const { adaptForCore, needsCoreVersion, compatNotes } = require('./coreCompat');
 const net = require('net');
 
 /** Upstream's plaintext-outbound refusal (infra/conf/xray.go); the patterniha fork lifts it. */
@@ -426,15 +426,29 @@ class XrayManager {
   forgetVersions() { this._versions = {}; this._validated.clear(); }
 
   /**
-   * The config in the form THIS core's version takes (coreCompat.js: mKCP's
-   * header and seed, hysteria's port hopping moved between 2026 releases).
-   * Only a config holding such a transport costs the `version` call.
+   * The config in the form THIS core's version takes (coreCompat.js: where a
+   * proxy outbound keeps its server — nested or flat — and its Mux, mKCP's
+   * header and seed, hysteria's port hopping: all moved between releases).
+   * Nearly every config holds a proxy outbound, so nearly every one costs the
+   * `version` call — once per core file: the answer is cached (forgetVersions).
    */
   async forCore(config, engineId) {
     if (!needsCoreVersion(config)) return config;
     const { id } = this.resolveEngine(engineId, { quiet: true });
     if (engineFormat(id) !== 'xray') return config;
     return adaptForCore(config, await this.version(id));
+  }
+
+  /**
+   * forCore without a turn of the event loop when the core's version is
+   * already known (every start but the first after a launch or a download):
+   * the config itself then, else forCore's promise. start() and startTest()
+   * spawn in the tick they were called in whenever they can.
+   */
+  forCoreNow(config, id) {
+    if (!needsCoreVersion(config) || engineFormat(id) !== 'xray') return config;
+    const v = this._versions[id];
+    return v ? adaptForCore(config, v) : this.forCore(config, id);
   }
 
   /** Write config to disk. */
@@ -715,9 +729,13 @@ class XrayManager {
       throw new Error('xray binary not found');
     }
 
-    // (awaited only when there is something to adapt: start() spawns in the
-    // same tick it was called in otherwise, which the callers' ordering relies on)
-    const cfgPath = this.writeConfig(needsCoreVersion(config) ? await this.forCore(config, id) : config);
+    // (awaited only when the core's version has to be asked first: start()
+    // spawns in the same tick it was called in otherwise, which the callers'
+    // ordering relies on)
+    const adapted = this.forCoreNow(config, id);
+    const cfgPath = this.writeConfig(adapted && typeof adapted.then === 'function' ? await adapted : adapted);
+    // what this core's version cannot do that the config asked for (a Mux on Trojan from 26.11.24 on)
+    if (engineFormat(id) === 'xray') for (const line of compatNotes(config, this._versions[id] || '')) this.onLog(line, 'warn');
     this.onLog(`Starting ${path.basename(bin)} with ${path.basename(cfgPath)}`, 'info');
 
     this.proc = spawn(bin, engineRunArgs(id, cfgPath), {
@@ -836,7 +854,8 @@ class XrayManager {
     // numbered as well: the mux probes start up to three at once, and two in
     // the same millisecond shared one file — and one's cleanup deleted both's
     const cfgPath = path.join(this.dataDir, `test-${Date.now()}-${++this._testSeq}.json`);
-    fs.writeFileSync(cfgPath, JSON.stringify(needsCoreVersion(testConfig) ? await this.forCore(testConfig, id) : testConfig, null, 2), 'utf8');
+    const adapted = this.forCoreNow(testConfig, id);
+    fs.writeFileSync(cfgPath, JSON.stringify(adapted && typeof adapted.then === 'function' ? await adapted : adapted, null, 2), 'utf8');
 
     const proc = spawn(bin, engineRunArgs(id, cfgPath), { cwd: path.dirname(bin), windowsHide: true, env: this.spawnEnv() });
 

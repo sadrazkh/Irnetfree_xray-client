@@ -413,25 +413,33 @@ class Downloader {
 
   /**
    * The release a plain download installs — the first install, the Update
-   * button, the weekly updater: GitHub's latest stable, unless this release's
-   * suggested version (coreVersions.js SUGGESTED) is newer. XTLS has marked
-   * every Xray after 26.3.27 a pre-release, so "latest stable" alone kept
-   * every new install on March's core. Never older than the latest stable; a
-   * suggested tag that cannot be fetched falls back to it.
+   * button, the weekly updater: this release's suggested version
+   * (coreVersions.js SUGGESTED), the one the app was tested with — and never
+   * a newer one (D-048). Up to v1.48.0 it was "GitHub's latest stable, or the
+   * suggested one when newer": Xray-PattN 26.11.30 removed the outbound format
+   * the app wrote, and Update installed a core that refused every config.
+   * A suggested tag that cannot be fetched falls back to the latest stable only
+   * when that is not newer than the suggested version; otherwise nothing is
+   * installed and the error says where a version is chosen by hand.
    */
   async defaultRelease(id) {
-    const latest = await this.fetchJSON(id === 'sing-box' ? SINGBOX_LATEST : Downloader.releaseApiUrl(id));
     const suggested = SUGGESTED[id];
-    const have = versionNumber(latest && latest.tag_name);
-    if (!suggested || (have && cmpVersion(suggested, have) <= 0)) return latest;
+    const latestUrl = id === 'sing-box' ? SINGBOX_LATEST : Downloader.releaseApiUrl(id);
+    if (!suggested) return this.fetchJSON(latestUrl);
+    let why;
     try {
       const rel = await this.fetchJSON(`${Downloader.releasesUrl(id)}/tags/v${suggested}`);
       if (rel && Array.isArray(rel.assets)) return rel;
-      throw new Error('no release v' + suggested);
-    } catch (e) {
-      this.log(`${CORE_NAMES[id]} ${suggested} could not be fetched (${e.message}) — installing ${latest.tag_name} instead`, 'warn');
+      why = 'no release v' + suggested;
+    } catch (e) { why = (e && e.message) || String(e); }
+    const name = CORE_NAMES[id] || id;
+    const latest = await this.fetchJSON(latestUrl);
+    const have = versionNumber(latest && latest.tag_name);
+    if (have && cmpVersion(have, suggested) <= 0) {
+      this.log(`${name} ${suggested} could not be fetched (${why}) — installing ${latest.tag_name} instead`, 'warn');
       return latest;
     }
+    throw new Error(`${name} ${suggested} could not be fetched (${why}), and the latest release (${(latest && latest.tag_name) || '?'}) is newer than the one this version of the app was tested with — nothing installed. Try again, or choose a version under Required files`);
   }
 
   /** Regex matching a platform's sing-box release asset (version varies). */
@@ -498,16 +506,18 @@ class Downloader {
 
   /**
    * The version a download of an engine installs (defaultRelease's choice),
-   * without a leading v — for the weekly check (assetUpdater.js): GitHub's
-   * latest stable, or the suggested version when that is newer. So the weekly
-   * updater moves an Xray 26.3.27 to the suggested one; a newer one installed
-   * (a version the user picked) it leaves alone, as it always did.
+   * without a leading v — for the weekly check (assetUpdater.js): the
+   * suggested version, whatever GitHub calls latest (D-048) — asked of nobody.
+   * So the weekly updater moves an older core to the suggested one and stops
+   * there; a newer one installed (a version the user picked) it leaves alone,
+   * as it always did. Only something with no suggested version is asked of
+   * GitHub.
    */
   async latestVersion(engineId) {
-    const rel = await this.fetchJSON(engineId === 'sing-box' ? SINGBOX_LATEST : Downloader.releaseApiUrl(engineId));
-    const latest = String((rel && rel.tag_name) || '').replace(/^v/i, '').trim();
     const suggested = SUGGESTED[engineId];
-    return suggested && (!versionNumber(latest) || cmpVersion(suggested, versionNumber(latest)) > 0) ? suggested : latest;
+    if (suggested) return suggested;
+    const rel = await this.fetchJSON(engineId === 'sing-box' ? SINGBOX_LATEST : Downloader.releaseApiUrl(engineId));
+    return String((rel && rel.tag_name) || '').replace(/^v/i, '').trim();
   }
 
   /* ----------------------------- the version picker ----------------------------- */

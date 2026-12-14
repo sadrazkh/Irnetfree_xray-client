@@ -138,7 +138,7 @@ test('listReleases: the newest page and GitHub’s latest, from the core’s own
     'https://api.github.com/repos/patterniha/Xray-core/releases/latest',
     'https://api.github.com/repos/patterniha/Xray-core/releases?per_page=10&page=1'
   ]);
-  assert.equal(got.latestTag, 'v26.11.1');
+  assert.equal(got.latestTag, 'v26.12.15');
   assert.equal(got.releases.length, rel.pattn().length);
   assert.deepEqual(got.releases[8], {
     tag_name: 'v26.9.22', name: 'v26.9.22', prerelease: false, draft: false, published_at: '2026-09-22T09:30:00Z',
@@ -183,16 +183,16 @@ test('listReleases: two windows asking at once share one request', async () => {
   assert.equal(h.asked.length, 2);
 });
 
-test('listReleases: a suggested release missing from the 30 newest is fetched by its tag — sing-box’s 1.14.3 on a list from before it', async () => {
+test('listReleases: a suggested release missing from the 30 newest is fetched by its tag — sing-box’s 1.14.9 on a list from before it', async () => {
   const h = lister((url) => {
-    if (url.endsWith('/releases/tags/v1.14.3')) return rel.singboxTag('v1.14.3');
+    if (url.endsWith('/releases/tags/v1.14.9')) return rel.singboxTag('v1.14.9');
     if (url.endsWith('/latest')) return rel.singbox()[4];       // v1.14.2
-    return rel.singbox().slice(1);                              // the list of 2026-10-03, before 1.14.3
+    return rel.singbox().slice(1);                              // the list of 2026-10-03, before 1.14.9
   });
   const got = await h.d.listReleases('sing-box');
-  assert.ok(h.asked.includes('https://api.github.com/repos/SagerNet/sing-box/releases/tags/v1.14.3'), h.asked.join('\n'));
-  assert.equal(got.releases.at(-1).tag_name, 'v1.14.3');
-  assert.deepEqual(got.releases.at(-1).assets.map((a) => a.name), ['sing-box-1.14.3-windows-amd64.zip']);
+  assert.ok(h.asked.includes('https://api.github.com/repos/SagerNet/sing-box/releases/tags/v1.14.9'), h.asked.join('\n'));
+  assert.equal(got.releases.at(-1).tag_name, 'v1.14.9');
+  assert.deepEqual(got.releases.at(-1).assets.map((a) => a.name), ['sing-box-1.14.9-windows-amd64.zip']);
   assert.equal(got.latestTag, 'v1.14.2');
   // today's list holds it: no request by tag
   const now = lister((url) => (url.endsWith('/latest') ? rel.singbox()[0] : rel.singbox()));
@@ -301,11 +301,11 @@ test('listReleases pages: a later page failing (the rate limit, an error object)
   }
   const first = lister((url) => (/[?&]page=1/.test(url) ? limited : null));
   await assert.rejects(first.d.listReleases('sing-box'), (e) => e.rateLimited === true);
-  // the list of 2026-10-03, before 1.14.3: three pages hold no 1.14.3 — asked by its tag, as before
-  const old = lister(pagedGithub(rel.singbox().slice(1), (url) => (url.endsWith('/releases/tags/v1.14.3') ? rel.singboxTag('v1.14.3') : null)));
+  // the list of 2026-10-03, before 1.14.9: three pages hold no 1.14.9 — asked by its tag, as before
+  const old = lister(pagedGithub(rel.singbox().slice(1), (url) => (url.endsWith('/releases/tags/v1.14.9') ? rel.singboxTag('v1.14.9') : null)));
   const ol = await old.d.listReleases('sing-box');
-  assert.ok(old.asked.includes('https://api.github.com/repos/SagerNet/sing-box/releases/tags/v1.14.3'), old.asked.join('\n'));
-  assert.equal(ol.releases.at(-1).tag_name, 'v1.14.3');
+  assert.ok(old.asked.includes('https://api.github.com/repos/SagerNet/sing-box/releases/tags/v1.14.9'), old.asked.join('\n'));
+  assert.equal(ol.releases.at(-1).tag_name, 'v1.14.9');
 });
 
 /* ------------------------------ the default target: what a plain download installs ------------------------------ */
@@ -318,41 +318,34 @@ function makeDownloader({ fetchJSON }) {
   return d;
 }
 
-test('a plain download installs the suggested Xray when it is newer than GitHub’s latest stable', async () => {
-  const asked = [];
-  const d = makeDownloader({ fetchJSON: async (url) => {
-    asked.push(url);
-    if (url.endsWith('/releases/latest')) return { tag_name: 'v26.3.27', assets: [] };
-    if (url.endsWith('/releases/tags/v26.11.9')) return { tag_name: 'v26.11.9', assets: [] };
-    throw new Error('unexpected ' + url);
-  } });
-  const rel = await d.defaultRelease('xray');
-  assert.equal(rel.tag_name, 'v26.11.9');
-  assert.ok(asked.some(u => u.endsWith('/tags/v26.11.9')));
-  assert.deepEqual(asked, [
-    'https://api.github.com/repos/XTLS/Xray-core/releases/latest',
-    'https://api.github.com/repos/XTLS/Xray-core/releases/tags/v26.11.9'
-  ], 'the official core’s own repo');
+// The ceiling (D-048, the owner's choice of 2026-12-14): nothing automatic installs
+// a core newer than the one this release of the app was tested with — SUGGESTED.
+test('a plain download installs the suggested version — asked by its tag, GitHub’s latest never asked', async () => {
+  for (const [id, url, tag] of [
+    ['xray', 'https://api.github.com/repos/XTLS/Xray-core/releases/tags/v26.11.9', 'v26.11.9'],
+    ['xray-pattn', 'https://api.github.com/repos/patterniha/Xray-core/releases/tags/v26.12.15', 'v26.12.15'],
+    ['sing-box', 'https://api.github.com/repos/SagerNet/sing-box/releases/tags/v1.14.9', 'v1.14.9']
+  ]) {
+    const asked = [];
+    const d = makeDownloader({ fetchJSON: async (u) => {
+      asked.push(u);
+      if (u === url) return { tag_name: tag, assets: [] };
+      throw new Error('unexpected ' + u);
+    } });
+    assert.equal((await d.defaultRelease(id)).tag_name, tag, id);
+    assert.deepEqual(asked, [url], id + ': its own repo, the suggested tag alone');
+    assert.deepEqual(d.logs, [], id);
+  }
 });
 
-test('a newer stable than the suggested one wins, and the suggested tag is not even fetched', async () => {
-  const d = makeDownloader({ fetchJSON: async (url) => {
-    if (url.endsWith('/releases/latest')) return { tag_name: 'v27.1.1', assets: [] };
-    throw new Error('should not ask ' + url);
-  } });
-  assert.equal((await d.defaultRelease('xray')).tag_name, 'v27.1.1');
-  assert.deepEqual(d.logs, [], 'nothing else asked: no fallback said');
-  // the same release as the suggested one: nothing more to ask either
-  const same = makeDownloader({ fetchJSON: async (url) => {
-    if (url.endsWith('/releases/latest')) return { tag_name: 'v26.11.9', assets: [] };
-    throw new Error('should not ask ' + url);
-  } });
-  assert.equal((await same.defaultRelease('xray')).tag_name, 'v26.11.9');
-  // (a tag fetched anyway would throw and fall back to the same latest — only its warning tells)
-  assert.deepEqual(same.logs, [], 'nothing else asked: no fallback said');
+test('a newer stable than the suggested one is never what Update installs — the suggested tag is', async () => {
+  for (const [id, newer, tag] of [['xray', 'v27.1.1', 'v26.11.9'], ['xray-pattn', 'v26.12.20', 'v26.12.15'], ['sing-box', 'v1.15.0', 'v1.14.9']]) {
+    const d = makeDownloader({ fetchJSON: async (url) => (url.endsWith('/releases/latest') ? { tag_name: newer, assets: [] } : { tag_name: tag, assets: [] }) });
+    assert.equal((await d.defaultRelease(id)).tag_name, tag, id);
+  }
 });
 
-test('the suggested release that cannot be fetched falls back to the latest stable', async () => {
+test('the suggested release that cannot be fetched falls back to the latest stable — only when that is not newer', async () => {
   const d = makeDownloader({ fetchJSON: async (url) => {
     if (url.endsWith('/releases/latest')) return { tag_name: 'v26.3.27', assets: [] };
     throw new Error('HTTP 404');
@@ -362,32 +355,52 @@ test('the suggested release that cannot be fetched falls back to the latest stab
   // an answer that is no release (no assets list) is the same miss
   const odd = makeDownloader({ fetchJSON: async (url) => (url.endsWith('/releases/latest') ? { tag_name: 'v26.3.27', assets: [] } : { message: 'Not Found' }) });
   assert.equal((await odd.defaultRelease('xray')).tag_name, 'v26.3.27');
+  // the same version as the suggested one is not newer
+  const same = makeDownloader({ fetchJSON: async (url) => { if (url.endsWith('/releases/latest')) return { tag_name: 'v26.12.15', assets: [] }; throw new Error('HTTP 502'); } });
+  assert.equal((await same.defaultRelease('xray-pattn')).tag_name, 'v26.12.15');
 });
 
-test('Xray-PattN and sing-box: their latest stable is newer than the suggested one — installed as today, from their own repos', async () => {
-  for (const [id, url, tag] of [
-    ['xray-pattn', 'https://api.github.com/repos/patterniha/Xray-core/releases/latest', 'v26.11.4'],
-    ['sing-box', 'https://api.github.com/repos/SagerNet/sing-box/releases/latest', 'v1.14.4'],
-    // the same as the suggested one: nothing more to ask
-    ['xray-pattn', 'https://api.github.com/repos/patterniha/Xray-core/releases/latest', 'v26.11.1'],
-    ['sing-box', 'https://api.github.com/repos/SagerNet/sing-box/releases/latest', 'v1.14.3']
-  ]) {
-    const asked = [];
-    const d = makeDownloader({ fetchJSON: async (u) => { asked.push(u); return { tag_name: tag, assets: [] }; } });
-    assert.equal((await d.defaultRelease(id)).tag_name, tag, id);
-    assert.deepEqual(asked, [url], id);
+test('the suggested release cannot be fetched and the latest is NEWER: nothing is installed, and the error says where a version is chosen', async () => {
+  for (const [id, newer, name] of [['xray-pattn', 'v26.12.20', 'Xray-PattN 26.12.15'], ['xray', 'v27.1.1', 'Xray 26.11.9'], ['sing-box', 'v1.15.0', 'sing-box 1.14.9']]) {
+    const d = makeDownloader({ fetchJSON: async (url) => {
+      if (url.endsWith('/releases/latest')) return { tag_name: newer, assets: [] };
+      throw new Error('HTTP 403');
+    } });
+    await assert.rejects(d.defaultRelease(id), (e) => e.message.includes(name + ' could not be fetched (HTTP 403)') && e.message.includes(newer) &&
+      /nothing installed/.test(e.message) && /Required files/.test(e.message), id);
+    assert.deepEqual(d.logs, [], id + ': no "installing instead" line');
   }
+  // …and GitHub not answering at all is its own error, as before
+  const down = makeDownloader({ fetchJSON: async () => { throw new Error('timeout'); } });
+  await assert.rejects(down.defaultRelease('xray'), /timeout/);
 });
 
-test('latestVersion names the default target: the weekly updater moves 26.3.27 to 26.11.9, never below', async () => {
-  const d = makeDownloader({ fetchJSON: async () => ({ tag_name: 'v26.3.27', assets: [] }) });
-  assert.equal(await d.latestVersion('xray'), '26.11.9');
-  const e = makeDownloader({ fetchJSON: async () => ({ tag_name: 'v1.14.4', assets: [] }) });
-  assert.equal(await e.latestVersion('sing-box'), '1.14.4');   // latest stable above ⭐ 1.14.3
-  const older = makeDownloader({ fetchJSON: async (u) => ({ tag_name: /\/tags\//.test(u) ? 'v1.14.3' : 'v1.14.2', assets: [] }) });
-  assert.equal(await older.latestVersion('sing-box'), '1.14.3', 'never below the suggested one');
-  const f = makeDownloader({ fetchJSON: async () => ({ tag_name: 'v27.1.1', assets: [] }) });
-  assert.equal(await f.latestVersion('xray'), '27.1.1');
+test('latestVersion names the default target: the suggested version, whatever GitHub calls latest — and GitHub is not asked', async () => {
+  const none = makeDownloader({ fetchJSON: async (u) => { throw new Error('should not ask ' + u); } });
+  assert.equal(await none.latestVersion('xray'), '26.11.9');
+  assert.equal(await none.latestVersion('xray-pattn'), '26.12.15');
+  assert.equal(await none.latestVersion('sing-box'), '1.14.9');
+});
+
+test('the weekly updater under the ceiling: an older core moves to the suggested version, a newer one picked by hand is left alone', async () => {
+  const { AssetUpdater } = require('../src/main/assetUpdater');
+  const d = makeDownloader({ fetchJSON: async (u) => { throw new Error('should not ask ' + u); } });
+  const run = async (installed) => {
+    const downloaded = [];
+    const have = Object.assign({}, installed);
+    const u = new AssetUpdater({
+      getSettings: () => ({ autoUpdateAssets: 'all' }), getCheckedAt: () => 0, setCheckedAt: () => {}, busy: () => false,
+      installed: (id) => !!have[id], currentVersion: async (id) => have[id],
+      latestVersion: (id) => d.latestVersion(id),
+      download: async (id) => { if (id === 'geo') return; downloaded.push(id); have[id] = await d.latestVersion(id); },
+      onLog: () => {}, now: () => 10 * 24 * 3600 * 1000
+    });
+    await u.tick();
+    return downloaded;
+  };
+  assert.deepEqual(await run({ xray: '26.3.27', 'xray-pattn': '26.11.1', 'sing-box': '1.14.3' }), ['xray', 'xray-pattn', 'sing-box']);
+  assert.deepEqual(await run({ xray: '26.11.9', 'xray-pattn': '26.12.15', 'sing-box': '1.14.9' }), [], 'already there');
+  assert.deepEqual(await run({ xray: '27.1.1', 'xray-pattn': '26.12.20', 'sing-box': '1.15.0' }), [], 'newer, picked by hand: left alone');
 });
 
 test('Update (download) of a core goes through the default target: the suggested Xray’s release is the one searched for this platform’s build', async (t) => {
@@ -401,9 +414,8 @@ test('Update (download) of a core goes through the default target: the suggested
   t.mock.method(http, 'get', offline);
   const asked = [];
   const answers = {
-    'https://api.github.com/repos/XTLS/Xray-core/releases/latest': 'v26.3.27',
     'https://api.github.com/repos/XTLS/Xray-core/releases/tags/v26.11.9': 'v26.11.9',
-    'https://api.github.com/repos/SagerNet/sing-box/releases/latest': 'v1.14.3'
+    'https://api.github.com/repos/SagerNet/sing-box/releases/tags/v1.14.9': 'v1.14.9'
   };
   const d = makeDownloader({ fetchJSON: async (url) => {
     asked.push(url);
@@ -411,14 +423,11 @@ test('Update (download) of a core goes through the default target: the suggested
     return { tag_name: answers[url], assets: [] };
   } });
   await assert.rejects(d.download('xray'), /asset not found/);
-  assert.deepEqual(asked, [
-    'https://api.github.com/repos/XTLS/Xray-core/releases/latest',
-    'https://api.github.com/repos/XTLS/Xray-core/releases/tags/v26.11.9'
-  ]);
+  assert.deepEqual(asked, ['https://api.github.com/repos/XTLS/Xray-core/releases/tags/v26.11.9']);
   assert.ok(d.logs.some(([, line]) => line === '[download] Fetching Xray (official) release info…'), JSON.stringify(d.logs));
   asked.length = 0;
   await assert.rejects(d.download('sing-box'), /sing-box asset not found/);
-  assert.deepEqual(asked, ['https://api.github.com/repos/SagerNet/sing-box/releases/latest']);
+  assert.deepEqual(asked, ['https://api.github.com/repos/SagerNet/sing-box/releases/tags/v1.14.9']);
 });
 
 /* ------------------------------ installing one version ------------------------------ */

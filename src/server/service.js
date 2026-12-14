@@ -2687,9 +2687,12 @@ function createService(opts = {}) {
       // a reload only for what cannot be done there
       const ch = groupEvict.takeChanges();
       if (ch.out.length || ch.back.length) {
+        // as the running core's version takes them (coreCompat.js): `ado` reads an outbound as the config loader does
+        const liveOutbounds = liveDiagnostics && liveDiagnostics.config && liveApi
+          ? (await xray.forCore({ outbounds: liveDiagnostics.config.outbounds }, liveApi.engine)).outbounds : null;
         const live = await applyLive({
           changes: ch, map: stats.groupMap,
-          outbounds: liveDiagnostics && liveDiagnostics.config && liveDiagnostics.config.outbounds,
+          outbounds: liveOutbounds,
           bin: liveApi && xray.resolveEngine(liveApi.engine).bin, port: liveApi && liveApi.port
         });
         if (live.ok) {

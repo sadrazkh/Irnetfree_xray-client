@@ -29,6 +29,7 @@ const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const { buildConfig } = require('../src/main/configBuilder');
 const { createServer } = require('../src/main/parser');
 const W = require('../src/main/warp');
@@ -183,7 +184,7 @@ async function main() {
   for (const [label, plan] of rounds) {
     const cfg = buildConfig(plan, settings);
     const file = path.join(work, 'client.json');
-    fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+    fs.writeFileSync(file, JSON.stringify(forCore(xray, cfg), null, 2));
     const wg = (cfg.outbounds || []).find((o) => o.protocol === 'wireguard');
     const via = wg && wg.streamSettings && wg.streamSettings.sockopt && wg.streamSettings.sockopt.dialerProxy;
     const test = spawnSync(xray, ['run', '-test', '-c', file], { encoding: 'utf8', timeout: 20000, windowsHide: true });

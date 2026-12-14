@@ -32,6 +32,7 @@ const os = require('os');
 const net = require('net');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const { applyEchOutbounds } = require('../src/main/configBuilder');
 const SF = require('../src/renderer/serverFields');
 
@@ -94,7 +95,7 @@ function viaSocks(port, host, dport, request) {
 function startCore(cfg, name) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-ech-'));
   const file = path.join(dir, 'config.json');
-  fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+  fs.writeFileSync(file, JSON.stringify(forCore(XRAY, cfg), null, 2));
   const t = spawnSync(XRAY, ['run', '-test', '-c', file], { encoding: 'utf8' });
   if (t.status !== 0) return { error: `${name}: -test refused the config:\n${(t.stdout || '') + (t.stderr || '')}`, file };
   const child = spawn(XRAY, ['run', '-c', file], { stdio: ['ignore', 'pipe', 'pipe'] });

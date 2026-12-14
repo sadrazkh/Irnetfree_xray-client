@@ -10,10 +10,14 @@
  * writes. createCoreVersionsApi() is the pair of IPC handlers main.js and the
  * router's service.js share — every effect it has goes through what they hand in.
  *
- * «به‌روزرسانی» / Update is not this: it installs the default target — GitHub's
- * latest stable release, or SUGGESTED below when that is newer
- * (Downloader.defaultRelease) — and the weekly updater still does what the
- * user chose there.
+ * «به‌روزرسانی» / Update is not this: it installs the default target —
+ * SUGGESTED below, and never anything newer (Downloader.defaultRelease; D-048)
+ * — and the weekly updater still does what the user chose there. SUGGESTED is
+ * therefore a CEILING for everything automatic: a core release this app was
+ * not tested with reaches a user only by their own pick here, where it is
+ * labelled so (`newerThanSuggested`). Why: Xray-PattN 26.11.30 removed the
+ * outbound format every app release up to v1.48.0 wrote, and "latest stable"
+ * handed it to anyone who pressed Update.
  */
 const { cmpVersion } = require('./assetUpdater');
 
@@ -63,16 +67,31 @@ const SUGGESTED = Object.freeze({
   // redialled after a lost connection (XTLS/Xray-core#6876), two Mux client bugs
   // (#6870, #6822) and Hysteria's QUIC clients outliving the core (#7100); TLS
   // now checks certificates against its own root store, not the OS's (#7105).
-  // A plain download installs the newer of GitHub's latest stable and this
-  // (Downloader.defaultRelease); until 26.10.21 XTLS called nothing after 26.3.27
-  // stable. The oldest official core each part was
+  // A plain download installs exactly this (Downloader.defaultRelease, D-048);
+  // up to v1.48.0 it was the newer of GitHub's latest stable and this. The next
+  // official release removes the nested outbound format and the outbound-level
+  // `mux` as Xray-PattN 26.11.30 did (XTLS/Xray-core#7505, #7599, #7364):
+  // coreCompat.js already writes the flat form from 25.10.15 on, so 26.11.9
+  // gets it too. The oldest official core each part was
   // checked on stays 26.3.27: the DNS block's server objects and the REFUSED
   // hijack rules (dnsBuilder.js), the certificate pins (certPin.js), the
   // finalmask line (xrayManager.js FINALMASK_SINCE), the router's LAN DNS
   // (service.js CORE_DNS_VERIFIED, openwrt/install.sh).
   xray: '26.11.9',
 
-  // patterniha/Xray-core 26.11.1 — upstream 26.10.31 (the MPTCP fix above) and the
+  // patterniha/Xray-core 26.12.15 — the first suggested fork release after the
+  // upstream changes that broke every config v1.48.0 and older wrote for it:
+  // the nested outbound format (`settings.vnext` / `settings.servers`) is a load
+  // error from 26.11.30 (XTLS/Xray-core#7505, #7599) — only the flat
+  // `settings: { address, port, … }` is read; the outbound-level `mux` is
+  // ignored with a warning from 26.11.24 (#7364) and Mux is `settings.multiplex`
+  // of VLESS and VMess only, its fields renamed in 26.12.14 (#4231:
+  // maxInnerConns, xudpMaxInnerConns). coreCompat.js writes each core its own
+  // form (FLAT_OUTBOUND_SINCE, MULTIPLEX_SINCE); the top-level legacy `reverse`
+  // is refused too, which this app never wrote; the `blackhole` outbound only
+  // warns. To be verified in CI like the official core: the `cores` job hands
+  // it every config shape through coreCompat for its own version.
+  // 26.11.1 before it — upstream 26.10.31 (the MPTCP fix above) and the
   // fork's own 26.10.27: sockopt `dialMode` (`oob.<byte>`: a byte sent as TCP
   // urgent data among the first writes, which some DPI boxes lose the ClientHello
   // over), the finalmask `merge` TCP mask (the inverse of a fragment: writes held
@@ -89,9 +108,13 @@ const SUGGESTED = Object.freeze({
   // 26.9.1 is where the desktop's DNS hijack rules, certificate pins and chained
   // WireGuard were first verified (dnsBuilder.js, certPin.js,
   // docs/releases/v1.7.2.md).
-  'xray-pattn': '26.11.1',
+  'xray-pattn': '26.12.15',
 
-  // SagerNet/sing-box 1.14.3, verified on a REAL TUN in CI (test.yml `tun-dns`,
+  // SagerNet/sing-box 1.14.9 — the latest stable of the 1.14 line: with Update
+  // held at this table (D-048) 1.14.3 would have been where every install
+  // stays. Patch releases of the line 1.14.3 was verified on; no config this app
+  // writes changes for it. Verified the same way as 1.14.3, which was
+  // verified on a REAL TUN in CI (test.yml `tun-dns`,
   // scripts/tun-dns-probe.js): with the dns_mode "disabled" tunSingbox writes
   // from 1.14 on (by the installed binary's version), a WireGuard's private
   // names reach Xray and no query leaves past the tunnel; the control run
@@ -100,7 +123,7 @@ const SUGGESTED = Object.freeze({
   // (scripts/probe-wg-base.js). 1.13.14 stays verified the same way (tun-dns
   // runs both lines) and is still what the macOS app bundles
   // (scripts/build-mac-native.js VERSION — its own TUN config, not tunSingbox's).
-  'sing-box': '1.14.3'
+  'sing-box': '1.14.9'
 });
 
 /** Stable: the 6 newest with this platform's build. With pre-releases: also the 4 newest pre-releases. */
@@ -166,9 +189,12 @@ function latestOf(releases, latestTag) {
  * without a version; one card per version.
  *
  * Each card: { version, tag, date, size, asset, prerelease, isInstalled,
- * isSuggested, isLatest, action, olderThanSuggested } — `action` is what
- * installing it does to what is there: 'upgrade' | 'downgrade' | 'reinstall',
- * or 'install' when nothing (readable) is installed.
+ * isSuggested, isLatest, action, olderThanSuggested, newerThanSuggested } —
+ * `action` is what installing it does to what is there: 'upgrade' |
+ * 'downgrade' | 'reinstall', or 'install' when nothing (readable) is
+ * installed. `newerThanSuggested`: a release this app was not tested with —
+ * offered and never blocked, labelled so in the picker; no automatic path
+ * installs it.
  */
 function buildCards({ releases, matchAsset, installed, latestTag, suggested, prerelease } = {}) {
   const match = typeof matchAsset === 'function' ? matchAsset : () => false;
@@ -205,7 +231,8 @@ function buildCards({ releases, matchAsset, installed, latestTag, suggested, pre
       isSuggested: sameVersion(version, suggested),
       isLatest: sameVersion(version, latest),
       action: cmp === null ? 'install' : cmp > 0 ? 'upgrade' : cmp < 0 ? 'downgrade' : 'reinstall',
-      olderThanSuggested: !!fullVersion(suggested) && cmpVersion(version, suggested) < 0
+      olderThanSuggested: !!fullVersion(suggested) && cmpVersion(version, suggested) < 0,
+      newerThanSuggested: !!fullVersion(suggested) && cmpVersion(version, suggested) > 0
     };
   });
 }

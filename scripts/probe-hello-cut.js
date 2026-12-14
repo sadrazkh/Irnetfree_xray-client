@@ -35,6 +35,7 @@
  * IRNF_XRAY_EXE  the core; IRNF_SINGBOX_EXE  sing-box (optional); IRNF_PROBE_PORT  base port.
  */
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
@@ -78,7 +79,7 @@ function listening(port, host = '127.0.0.1') {
 const cores = new Set();
 async function core(name, cfg, port, work, bin = XRAY) {
   const file = path.join(work, name + '.json');
-  fs.writeFileSync(file, JSON.stringify(cfg));
+  fs.writeFileSync(file, JSON.stringify(forCore(bin, cfg)));
   const p = spawn(bin, ['run', '-c', file], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
   let err = '';
   p.stderr.on('data', (d) => { err = (err + d).slice(-400); });

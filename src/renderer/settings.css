@@ -639,6 +639,7 @@
 .cv-badge-latest { background: var(--infoSoft); color: var(--info); }
 .cv-badge-installed { background: var(--okSoft); color: var(--ok); }
 .cv-badge-pre { background: var(--warnSoft); color: var(--warn); }
+.cv-badge-untested { background: var(--warnSoft); color: var(--warn); }
 .cv-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; line-height: 1.5; color: var(--ink3); }
 .cv-age { white-space: nowrap; }
 .cv-sep { color: var(--dim); }

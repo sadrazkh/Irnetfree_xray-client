@@ -42,6 +42,7 @@ const http = require('http');
 const dgram = require('dgram');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const { createServer } = require('../src/main/parser');
 const { buildConfig } = require('../src/main/configBuilder');
 
@@ -344,7 +345,7 @@ function report(ok, label, note, details) {
 /** Start a client; null (reported) when the core refused it or it never listened. */
 async function startClient(id, label, socksPort, pin, h2, pass) {
   const file = path.join(work, id + '-client.json');
-  fs.writeFileSync(file, JSON.stringify(clientConfig(socksPort, pin, h2, pass), null, 2));
+  fs.writeFileSync(file, JSON.stringify(forCore(xray, clientConfig(socksPort, pin, h2, pass)), null, 2));
   const test = spawnSync(xray, ['run', '-test', '-c', file], { encoding: 'utf8', timeout: 20000, windowsHide: true });
   if (test.status !== 0) { report(false, label, 'the core refused the client config — ' + lastLine(test)); return null; }
   const client = run(id, xray, ['run', '-c', file]);
