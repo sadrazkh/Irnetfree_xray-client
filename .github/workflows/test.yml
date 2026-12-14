@@ -461,6 +461,63 @@ jobs:
         timeout-minutes: 4
         run: sudo IRNF_SPOOF_PROBE=1 IRNF_SINGBOX_EXE="$RUNNER_TEMP/s/sing-box" "$(command -v node)" scripts/probe-sni-spoof.js
 
+  decoy222:
+    # Xray-PattN's Decoy222 on the wire (scripts/probe-decoy222.js): sockopt.dialMode
+    # "Decoy222.…" sends, before the TLS ClientHello and on its sequence numbers, a decoy
+    # ClientHello with an allowed name that a middlebox reads and the path drops before the
+    # server; the kernel's retransmission carries the real one. Five network namespaces in
+    # a line — client → the DPI's hop → r2 → r3 → server, 4 hops — and tcpdump on the DPI's
+    # link and the server's: the decoy must come first on the real hello's flow and never
+    # reach the server, and the page must still come through. A fixed TTL, strict, auto
+    # (SYN probes measure the 4 hops: TTL 2), md5 (the server's kernel drops it), ipopt
+    # (r2 drops IP options, nft), and a server 2 hops away, where auto has no usable TTL:
+    # the hello goes unchanged, or under strict the connection is closed. Root: the
+    # namespaces and the captures. The suggested Xray-PattN (coreVersions.js) alone;
+    # below 26.12.14 it has no Decoy222 and the probe says so and skips.
+    name: Decoy222 on the wire (Xray-PattN, network namespaces)
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.cores == 'true'
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: The cores, from the cache while src/main/coreVersions.js is unchanged
+        # plan 07 B9: what an earlier run fetched for the same version table; the
+        # fetch below runs only on a miss, and its text is unchanged.
+        id: cores
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/p
+          key: cores-decoy222-${{ runner.os }}-${{ hashFiles('src/main/coreVersions.js') }}
+      - name: Fetch the suggested Xray-PattN
+        if: steps.cores.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          PV=$(node -p "require('./src/main/coreVersions').SUGGESTED['xray-pattn']")
+          echo "xray-pattn $PV"
+          mkdir -p "$RUNNER_TEMP/p"
+          curl -fsSL --retry 3 -o p.zip "https://github.com/patterniha/Xray-core/releases/download/v$PV/Xray-linux-64.zip"
+          unzip -q p.zip -d "$RUNNER_TEMP/p"
+          chmod +x "$RUNNER_TEMP/p/xray"
+      - name: Keep the cores for the next run
+        # saved now, as fetched, not at the end of the job: nothing a probe writes beside a core is kept
+        if: steps.cores.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/p
+          key: ${{ steps.cores.outputs.cache-primary-key }}
+      - name: tcpdump and nft (the captures, and r2's rule that drops IP options)
+        run: command -v tcpdump >/dev/null && command -v nft >/dev/null || { sudo apt-get update && sudo apt-get install -y tcpdump nftables; }
+      - name: A decoy ClientHello with the allowed name reaches the DPI's hop first and dies before the server, and the connection still works
+        # the probe stops itself at 4 minutes and removes its namespaces whatever happened
+        timeout-minutes: 5
+        run: sudo IRNF_DECOY_PROBE=1 IRNF_XRAY_EXE="$RUNNER_TEMP/p/xray" "$(command -v node)" scripts/probe-decoy222.js
+
   multiwan:
     # Two internets at once (settings.multiWan) on real links: WHICH link
     # carried the bytes is what no config check can say. Two network
