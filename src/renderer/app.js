@@ -681,8 +681,10 @@ async function connect(id) {
     state.failedId = id;
     setConnUI('error');
     toast(t('t.connectFailed') + ': ' + e.message, 'err');
-    // the official core refused a plaintext config and the fork is not installed
-    if (/Xray-PattN/.test(e.message) && !(state.assets && state.assets['xray-pattn'])) openFilesModal(['xray-pattn']);
+    // the official core refused a plaintext config and the fork is not installed — or the installed one is too old
+    // for what the server asks of it ("Xray-PattN 26.11.30 does not know dialMode Decoy222 …", host/refusal.js):
+    // the dialog downloads the suggested one
+    if (/Xray-PattN/.test(e.message) && (!(state.assets && state.assets['xray-pattn']) || /Xray-PattN \d+\.\d+\.\d+ /.test(e.message))) openFilesModal(['xray-pattn']);
     // a spoofing config (or a TUIC / AnyTLS one) and sing-box is not installed: the dialog that downloads it
     else if (/sing-box/.test(e.message) && !(state.assets && state.assets['sing-box'])) openFilesModal(['sing-box']);
   }

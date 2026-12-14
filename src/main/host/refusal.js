@@ -61,9 +61,11 @@ function refusalOf(check, lang) {
       ? `This server's ECH outbound needs Xray ${check.need} or newer — update it under Settings → Required files`
       : `خروجی ECH این سرور به Xray نسخهٔ ≥ ${check.need} نیاز دارد — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن`);
   }
-  // dialMode's OOB bytes or the merge mask (Xray-PattN 26.10.27 and newer,
-  // xrayManager.pattnOobNeeds) with no PattN to run them — install it — or
-  // one too old — update it.
+  // dialMode's OOB bytes or the merge mask (Xray-PattN 26.10.27 and newer),
+  // its TTLs (26.11.30) or Decoy222 (26.12.14) — xrayManager.pattnOobNeeds —
+  // with no PattN to run them — install it — or one too old — update it
+  // (`need`: the version for what it lacks; the window opens Required files on
+  // "Xray-PattN <version>", app.js).
   if (check.pattnOob) {
     const what = pattnOobWhat(check.pattnOob, en ? 'en' : 'fa');
     if (check.pattnOutdated) {
@@ -71,7 +73,7 @@ function refusalOf(check, lang) {
         ? `Xray-PattN ${check.coreVersion} does not know ${what} (${check.need} and newer do) — update it under Settings → Required files`
         : `Xray-PattN ${check.coreVersion} ${what} را نمی‌شناسد (از ${check.need} به بعد می‌شناسد) — از تنظیمات ← فایل‌های موردنیاز به‌روزش کن`);
     }
-    const dial = check.pattnOob.includes('dialMode');
+    const dial = check.pattnOob.some((n) => n !== 'merge');
     return refused(en
       ? `This server’s ${what} needs Xray-PattN ${check.need} or newer (the official core ${dial ? 'would dial without it' : 'does not know it'}) — install it under Settings → Required files`
       : `${what} این سرور به Xray-PattN نسخهٔ ≥ ${check.need} نیاز دارد (هستهٔ رسمی ${dial ? 'بدون آن وصل می‌شد' : 'آن را نمی‌شناسد'}) — از تنظیمات ← فایل‌های موردنیاز نصبش کن`);
