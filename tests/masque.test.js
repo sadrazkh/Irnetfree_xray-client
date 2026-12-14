@@ -164,7 +164,8 @@ test('the share JSON: one line, the remarks and the one outbound — without wha
     settings: { address: '162.159.198.1', port: 443 },
     streamSettings: {
       network: 'masque', security: 'tls',
-      tlsSettings: { serverName: 'consumer-masque.cloudflareclient.com', pinnedPeerCertSha256: PIN },
+      // the curves travel since v1.49.0: PattNG's links carry them (cp), so the table's field is no longer this device's own
+      tlsSettings: { serverName: 'consumer-masque.cloudflareclient.com', pinnedPeerCertSha256: PIN, curvePreferences: ['X25519'] },
       masqueSettings: { warp: { privateKey: B64, publicKey: WARP_PUB, address: ['172.16.0.2/32', '2606:4700:110:8a36::2/128'] } },
       finalmask: { quicParams: { congestion: 'reno' } }
     }

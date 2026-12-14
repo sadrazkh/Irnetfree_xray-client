@@ -447,7 +447,7 @@ test('a MASQUE server’s card: WARP and its HTTP version beside the name, deriv
 const PRO_FNS = ['sfTable', 'edNode', 'appendSome', 'richLine', 'httpCards', 'offField', 'fieldExtras', 'fieldGrid', 'fieldNode', 'presetPicker', 'fieldHead', 'fieldLabel',
   'fieldHint', 'groupLabel', 'optionLabel', 'fieldShown', 'draftCtx', 'masqueWarpOn', 'masqueWarpCard', 'setMasqueWarp', 'masqueProtocolPane',
   'masqueNoTransport', 'masqueTlsOnly', 'renderEditTabs', 'renderEditPro', 'draftChanged', 'newDraft', 'draftOf', 'readServerFields',
-  'encryptionChips', 'newUuid', 'show'];
+  'encryptionChips', 'dialModeChips', 'newUuid', 'show'];
 
 function proHarness(lang = 'en') {
   const els = new Map();
@@ -632,6 +632,36 @@ test('Pro, Advanced: PattNG’s presets beside cipherSuites and dialMode, under 
   vm.runInContext('editDraft.dialMode = "oob.300"', v.ctx);
   assert.equal(fa('edit.err.dialMode') !== 'edit.err.dialMode' && en('edit.err.dialMode') !== 'edit.err.dialMode', true);
   assert.equal(SF.validate(SF.FIELDS.find((x) => x.id === 'dialMode'), draft().dialMode), 'edit.err.dialMode');
+});
+
+test('Pro, Advanced: under dialMode, what Xray-PattN reads of it as it is typed — OOB, TTL, the Decoy222 name, or why the core refuses it; Decoy222 off Linux says where it runs', () => {
+  const v = proHarness('en');
+  vm.runInContext('editDraft = newDraft("vless"); editDraft.network = "ws"; editDraft.security = "tls"; editTab = "advanced"; renderEditPro();', v.ctx);
+  const field = () => fieldEl(v.pane(), 'dialMode');
+  const read = () => one(field(), (e) => hasClass(e, 'ed-dm-read'), 'the read');
+  const inp = one(field(), (e) => e.tagName === 'INPUT', 'input');
+  const chips = () => read().children.map((c) => [hasClass(c, 'bad') ? 'bad' : (hasClass(c, 'pq') ? 'pq' : ''), c.textContent]);
+  assert.deepEqual(chips(), [], 'empty: nothing said');
+  inp.value = 'oob.0;ttl.1,10';
+  inp.oninput();
+  assert.deepEqual(chips(), [['', en('edit.dm.oob').replace('{n}', '1')], ['', en('edit.dm.ttl').replace('{n}', '2')]]);
+  inp.value = 'Decoy222.chatgpt.com';
+  inp.oninput();
+  assert.deepEqual(chips(), [['bad', '✗ ' + en('edit.err.dialModeDecoy')]]);
+  // a preset picked: read at once; on a host that is not Linux, where it runs
+  v.ctx.state = { platform: 'win32' };
+  const pick = one(field(), (e) => e.tagName === 'SELECT' && hasClass(e, 'ed-preset'), 'presets');
+  pick.value = 'Decoy222.auto.chatgpt.com';
+  pick.onchange();
+  assert.equal(vm.runInContext('editDraft.dialMode', v.ctx), 'Decoy222.auto.chatgpt.com');
+  assert.deepEqual(chips(), [['pq', en('edit.dm.decoy').replace('{name}', 'chatgpt.com')], ['bad', en('edit.dm.linuxOnly')]]);
+  v.ctx.state = { platform: 'linux' };
+  inp.oninput();
+  assert.deepEqual(chips(), [['pq', en('edit.dm.decoy').replace('{name}', 'chatgpt.com')]], 'the router and Linux run it');
+  for (const k of ['edit.dm.oob', 'edit.dm.ttl', 'edit.dm.decoy', 'edit.dm.linuxOnly', 'edit.err.dialModeDecoy', 'edit.err.dialModeAlone', 'edit.err.dialModeTwice',
+    'edit.err.decoyTls', 'edit.err.decoyTfo', 'edit.err.decoyFragment', 'edit.err.decoySniSpoof', 'sf.tcpUserTimeout', 'sf.enableSessionResumption']) {
+    assert.ok(en(k) !== k && fa(k) !== k, k);
+  }
 });
 
 test('the Simple form’s MASQUE markup, and its wiring: the HTTP cards, the WARP summary or a user and password, one anti-DPI field, no sing-box', () => {
