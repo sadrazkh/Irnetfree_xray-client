@@ -144,7 +144,7 @@ curl -fsSL https://raw.githubusercontent.com/sadrazkh/Irnetfree_xray-client/main
 
 - Fragment و Noise، و `finalMask` و `cipherSuites` با پریست آماده
 - **ECH** و خروجی ECH
-- `dialMode` نوع oob و اثرانگشت‌های uTLS
+- `dialMode` پترنیها (`oob`، `ttl` و جعل SNIِ `Decoy222` روی لینوکس و روتر) و اثرانگشت‌های uTLS
 - پین‌کردن گواهی در اولین استفاده، به‌جای `allowInsecure`
 - جایگزینی آدرس سرور با IP تمیز، که با به‌روزرسانی ساب از بین نمی‌رود
 

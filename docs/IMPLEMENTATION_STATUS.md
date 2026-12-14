@@ -47,6 +47,7 @@ Labels: **[V]** Verified (evidence named), **[A]** Assumption, **[R]** Recommend
 | Anti-DPI: fragment, noise, masks | Partial | `applyFragments`; `validate-configs.js` | dialMode with a fragment, with noise or on a chain's later hop is not built (v1.41.0, KI-033) |
 | Hello cut | Partial | `helloCut.js`, `cutHellos`; `probe-hello-cut.js` | Not run on real servers in a chain; not on an XHTTP download leg or multi-internet tests (v1.45.3, v1.45.5) |
 | SNI spoof | Partial | `sniSpoof.js`, `spoofHello`; `probe-sni-spoof.js` (Linux namespaces) | Single config, Windows elevated only; never run on Windows; router refuses (KI-007) |
+| SNI spoof on Xray-PattN (Decoy222), dialMode ttl, PattNG link keys | Partial | `src/renderer/dialMode.js`, `dialModeGate.js`, `parser.js` `linkSocketKeys`; `tests/dialMode.test.js` | Linux desktop and router only, refused by name on Windows/macOS and where it would dial through another outbound (D-050); never run on any machine or network (KI-139, KI-140); Android not updated here (KI-141) |
 | Mux per server | Partial | `mux.js`; `tests/mux.test.js` | Off by default; real-network behaviour measured for one server only (`mux.js` header) |
 | Domain sniffing rules | Partial | `sniffRules.js`; `probe-domain-routing.js` | Not run through a real TUN or on a phone (v1.45.1) |
 | Managed DNS plan | Done | `dnsBuilder.js`; `tests/dnsBuilder.test.js`; `tun-dns-probe.js` | |

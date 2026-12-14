@@ -147,6 +147,7 @@ Subscription refresh keeps identity across rotating panels: `serverIdentity` and
 | Gate | Needs | Constant / place |
 |---|---|---|
 | `dialMode` OOB, `merge` mask | Xray-PattN 26.10.27 | `PATTN_OOB_SINCE` |
+| `dialMode` ttl / Decoy222 | Xray-PattN 26.11.30 / 26.12.14 (Decoy222: Linux and the router only) | `PATTN_NEED_SINCE`, `DialMode.SINCE`; `dialModeGate.js` |
 | `finalmask` | official 26.3.27 | `FINALMASK_SINCE` |
 | ECH | official 25.8.3 | `ECH_SINCE` |
 | MASQUE / WARP over MASQUE | 26.9.30 / 26.10.10 | `MASQUE_SINCE`, `MASQUE_WARP_SINCE` |
