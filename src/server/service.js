@@ -69,7 +69,7 @@ const { createWanWatcher, decide: decideWanChange } = require('../main/wanWatch'
 const { exportBundle, importBundle } = require('../main/backup');
 const { createRouteShareApi } = require('../main/routeShare');
 const { AssetUpdater } = require('../main/assetUpdater');
-const { CORE_IDS, createCoreVersionsApi } = require('../main/coreVersions');
+const { CORE_IDS, createCoreVersionsApi, keepsNewerCore } = require('../main/coreVersions');
 const { warpHandler } = require('../main/warp');
 const { normalizeGroups, groupRecordsById, isGroupRecord } = require('../main/groups');
 // several internets used together: the settings' shape, the machine's internets, and each one's data cap
@@ -3900,6 +3900,9 @@ function createService(opts = {}) {
     'assets:status': () => assetStatus(),
     'assets:download': async (component) => {
       try {
+        // Update never moves a hand-picked newer core down to the tested one (D-048)
+        const kept = await keepsNewerCore(component, (id) => xray.version(id));
+        if (kept) { send('log', { line: kept, level: 'info' }); return { ok: false, error: kept, assets: assetStatus() }; }
         const res = await downloader.download(component);
         // a core (sing-box too: its version is shown beside it now) — see afterCoreChanged
         if (CORE_IDS.includes(component)) afterCoreChanged(component);

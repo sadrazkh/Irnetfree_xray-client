@@ -316,7 +316,23 @@ function createCoreVersionsApi({ downloader, installedVersion, busy, afterInstal
   return { versions, install, installing: where };
 }
 
+/**
+ * Update installs SUGGESTED and nothing newer (D-048). A core the user picked
+ * by hand ABOVE it stays: pressing Update would otherwise move it down. The
+ * line to show when Update leaves the core as it is, '' when Update may run.
+ * `currentVersion(id)` is the installed core's own answer (xrayManager.version);
+ * an unreadable one is no reason to refuse.
+ */
+async function keepsNewerCore(id, currentVersion) {
+  const suggested = SUGGESTED[id];
+  if (!CORE_IDS.includes(id) || !fullVersion(suggested) || typeof currentVersion !== 'function') return '';
+  let cur = '';
+  try { cur = fullVersion(await currentVersion(id)); } catch { cur = ''; }
+  if (!cur || cmpVersion(cur, suggested) <= 0) return '';
+  return `${CORE_NAMES[id] || id} ${cur} is newer than ${suggested}, the version this release of the app was tested with: Update leaves it as it is. To change it, choose a version under Required files.`;
+}
+
 module.exports = {
   CORE_IDS, CORE_NAMES, SUGGESTED, STABLE_COUNT, PRERELEASE_COUNT, TAG_RE,
-  fullVersion, isPrerelease, latestOf, buildCards, createCoreVersionsApi
+  fullVersion, isPrerelease, latestOf, buildCards, createCoreVersionsApi, keepsNewerCore
 };

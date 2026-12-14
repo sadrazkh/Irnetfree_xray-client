@@ -80,7 +80,7 @@ const { trayGroups, trayStopItem } = require('./trayMenu');
 const { exportBundle, importBundle } = require('./backup');
 const { createRouteShareApi } = require('./routeShare');
 const { AssetUpdater, cmpVersion } = require('./assetUpdater');
-const { CORE_IDS, createCoreVersionsApi } = require('./coreVersions');
+const { CORE_IDS, createCoreVersionsApi, keepsNewerCore } = require('./coreVersions');
 const { warpHandler } = require('./warp');
 const { normalizeGroups, groupRecordsById, isGroupRecord } = require('./groups');
 // several internets used together: the settings' shape, the machine's internets, and each one's data cap
@@ -3616,6 +3616,9 @@ function registerIpc() {
   ipcMain.handle('assets:status', () => assetStatus());
   ipcMain.handle('assets:download', async (e, component) => {
     try {
+      // Update never moves a hand-picked newer core down to the tested one (D-048)
+      const kept = await keepsNewerCore(component, (id) => xray.version(id));
+      if (kept) { send('log', { line: kept, level: 'info' }); return { ok: false, error: kept, assets: assetStatus() }; }
       const res = await downloader.download(component);
       // refresh the stats binary, the cached versions and the xray path in case
       // a core was (re)installed — sing-box too: its version is shown beside it
