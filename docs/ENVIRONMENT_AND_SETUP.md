@@ -42,9 +42,9 @@ Renderer only, no back end: `node scripts/serve-renderer.js` (also `.claude/laun
 | Command | What |
 |---|---|
 | `npm test` | All `tests/*.test.js` with `tests/noNetwork.preload.js`. Needs no core |
-| `npm run validate` | Every config shape through `xray run -test`. Needs cores, or `IRNF_XRAY_EXE` |
+| `npm run validate` | Every config shape through `xray run -test`, each written for that core's version first (`coreCompat.adaptForCore`). Needs cores, or `IRNF_XRAY_EXE`. `IRNF_VALIDATE_ONLY=form-` runs only the outbound-form configs — what the `cores` job hands Xray 25.9.11, a core from before the flat form (D-049) |
 | `npm run probe:wg`, `probe:wg-base`, `probe:masque`, `probe:warp-chain`, `probe:group`, `probe:domains` | Real-core probes |
-| `node scripts/<other probe>.js` | Others in `scripts/`; several need Linux, root and network namespaces with a guard variable such as `IRNF_TUN_PROBE=1` |
+| `node scripts/<other probe>.js` | Others in `scripts/`; a probe that starts an Xray core writes its config through `scripts/for-core.js` (the core's own version, as the app does); several need Linux, root and network namespaces with a guard variable such as `IRNF_TUN_PROBE=1` |
 | `npm run selfcheck:mac` | macOS self-check for bug reports (`scripts/mac-selfcheck.sh`) |
 | `gradle testDebugUnitTest` (in `android/`, after `bash scripts/fetch-libs.sh`) | Android JVM tests |
 

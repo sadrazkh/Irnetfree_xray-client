@@ -50,7 +50,8 @@ Stated principles, as the code applies them:
 ### Cores
 
 - Three cores per config, version chosen in Settings. Fixed exceptions: section 3 of [TECHNICAL_SPEC.md](TECHNICAL_SPEC.md).
-- The app writes each config in the shape the running core version accepts [V: `coreCompat.adaptForCore`].
+- The app writes each config in the shape the running core version accepts [V: `coreCompat.adaptForCore`; since v1.48.1 also where an outbound keeps its server and its Mux, D-049].
+- Update and the weekly updater install the core version the app release was tested with, never a newer one; a newer one can be chosen by hand and is labelled as not tested [V: `downloader.js` `defaultRelease`, D-048].
 - Weekly geo refresh by default; cores only if asked; never under a live tunnel, except a router's quiet hours [V: `assetUpdater.js`].
 
 ### Connecting
