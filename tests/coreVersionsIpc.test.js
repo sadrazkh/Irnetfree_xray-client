@@ -148,6 +148,9 @@ test('router: cores:install is refused while the boot connect waits for the WAN 
 test('router: the update button now forgets a sing-box version too — the row shows it', async (t) => {
   const s = start();
   t.after(() => s.service.shutdown());
+  // a sing-box at its own suggested version (the shared fake answers an Xray number, which reads as newer
+  // than sing-box's and makes Update keep it — tests/keepsNewerCore.test.js)
+  s.state.coreVersions = Object.assign({}, s.state.coreVersions, { 'sing-box': require('../src/main/coreVersions').SUGGESTED['sing-box'] });
   const res = await s.service.invoke('assets:download', 'sing-box');
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(s.seen, ['update:sing-box']);
