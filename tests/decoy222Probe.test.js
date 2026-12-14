@@ -163,6 +163,8 @@ test('the version gate: Decoy222 from Xray-PattN 26.12.14 on; an older core is a
   ];
   for (const [v, want] of cases) assert.equal(D.hasDecoy222(v), want, v);
   assert.match(PROBE, /if \(!hasDecoy222\(banner\)\) \{[\s\S]*?process\.exit\(0\);\n {2}\}/, 'the skip exits 0');
+  // the suggested Xray-PattN has it: the job probes, it does not skip
+  assert.equal(D.hasDecoy222(require('../src/main/coreVersions').SUGGESTED['xray-pattn']), true);
 });
 
 test('a real ClientHello (OpenSSL’s) reads whole, and across the records Decoy222 cuts it into — even through its name', async () => {
@@ -343,6 +345,20 @@ test('the configs: the client’s SOCKS on its loopback, dialMode on the proxy o
   for (const p of Object.values(D.P)) assert.equal(D.APP_PORTS.includes(p), false, String(p));
   assert.match(PROBE, /IRNF_PROBE_PORT \|\| 25200/);
   assert.match(PROBE, /-dpi\.pcap`\), srvFile = path\.join\(work, `\$\{r\.id\}-server\.pcap`\)/, 'capture files end in .pcap (AppArmor)');
+});
+
+test('the configs are written for the core that runs them: flat for Xray-PattN 26.12.15 (it refuses the nested form), dialMode kept', () => {
+  const { adaptForCore } = require('../src/main/coreCompat');
+  const nested = D.clientConfig('10.202.4.2', `Decoy222.auto.${D.DECOY}`, 'cd'.repeat(32));
+  const flat = adaptForCore(nested, '26.12.15').outbounds[0];
+  assert.deepEqual(flat.settings, { address: '10.202.4.2', port: 443, id: '22222222-2222-2222-2222-222222222222', encryption: 'none' });
+  assert.deepEqual(flat.streamSettings.sockopt, { dialMode: `Decoy222.auto.${D.DECOY}` }, 'the dialMode survives the form');
+  assert.equal(nested.outbounds[0].settings.vnext[0].address, '10.202.4.2', 'the builder side stays nested');
+  // every config the probe hands a core goes through scripts/for-core.js
+  assert.match(PROBE, /const \{ forCore \} = require\('\.\/for-core'\);/);
+  assert.match(PROBE, /JSON\.stringify\(forCore\(XRAY, clientConfig\(srv\.ip, r\.mode, PIN\)\), null, 2\)/);
+  assert.equal((PROBE.match(/JSON\.stringify\(forCore\(XRAY, serverConfig\(/g) || []).length, 2);
+  assert.doesNotMatch(PROBE, /JSON\.stringify\((clientConfig|serverConfig)\(/, 'no config written as the builder left it');
 });
 
 test('the workflow: decoy222 after sni-spoof, gated as it is, the suggested Xray-PattN from the cache or its release, tcpdump and nft, the probe as root', () => {

@@ -58,6 +58,7 @@
  *   IRNF_PROBE_PORT  the base port (the SOCKS port inside the client namespace; +1 the page's)
  */
 const { spawn, spawnSync } = require('child_process');
+const { forCore } = require('./for-core');   // every config as the core about to run it takes it (coreCompat.js)
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
@@ -571,7 +572,8 @@ let PIN = '';
 async function round(r) {
   const srv = r.far ? FAR : NEAR;
   const cfgFile = path.join(work, `client-${r.id}.json`);
-  fs.writeFileSync(cfgFile, JSON.stringify(clientConfig(srv.ip, r.mode, PIN), null, 2));
+  // Xray-PattN from 26.11.30 reads only the flat outbound form: written for this core, as the app writes it
+  fs.writeFileSync(cfgFile, JSON.stringify(forCore(XRAY, clientConfig(srv.ip, r.mode, PIN)), null, 2));
   // the file names end in .pcap: Ubuntu's AppArmor profile for tcpdump writes no other
   const dpiFile = path.join(work, `${r.id}-dpi.pcap`), srvFile = path.join(work, `${r.id}-server.pcap`);
   const dumps = [
@@ -701,8 +703,8 @@ async function main() {
 
     page = spawnInNs(NS.s, process.execPath, [__filename, '--page', String(P.page)], 'page');
     const sFile = path.join(work, 'server.json'), nFile = path.join(work, 'server-near.json');
-    fs.writeFileSync(sFile, JSON.stringify(serverConfig(IP_S, cert), null, 2));
-    fs.writeFileSync(nFile, JSON.stringify(serverConfig(IP_R2, cert), null, 2));
+    fs.writeFileSync(sFile, JSON.stringify(forCore(XRAY, serverConfig(IP_S, cert)), null, 2));
+    fs.writeFileSync(nFile, JSON.stringify(forCore(XRAY, serverConfig(IP_R2, cert)), null, 2));
     server = spawnInNs(NS.s, XRAY, ['run', '-c', sFile], 'server');
     near = spawnInNs(NS.r2, XRAY, ['run', '-c', nFile], 'near server');
     if (!await waitFor(() => listeningInNs(NS.s, IP_S, TLS_PORT), 10000)) throw new Error('the server never listened\n' + server.tail());
