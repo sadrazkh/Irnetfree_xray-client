@@ -719,6 +719,9 @@ object ServerEditor {
             val why = ServerFields.validate(fld, d[fld.id] ?: "")
             if (why != null) return Triple(fld.id, fld.tab, why)
         }
+        // a Decoy222 beside what it cannot work with (DialMode.draftRefusal), said as the connect would refuse it
+        val dm = ServerFields.field("dialMode")
+        if (dm != null && shown(protocol, d, dm)) DialMode.draftRefusal(protocol, d)?.let { k: String -> return Triple("dialMode", "advanced", k) }
         if (protocol == "vless" && encryptionOn && (d["encryption"] ?: "").isBlank()) return Triple("encryption", "protocol", "edit.err.encKey")
         if (isNew) {
             val need = listOf("address", "port") + when (protocol) {

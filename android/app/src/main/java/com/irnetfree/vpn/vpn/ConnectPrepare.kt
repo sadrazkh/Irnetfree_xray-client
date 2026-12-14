@@ -9,6 +9,7 @@ import com.irnetfree.vpn.core.AppSettings
 import com.irnetfree.vpn.core.CertPin
 import com.irnetfree.vpn.core.ConfigBuilder
 import com.irnetfree.vpn.core.ConnectionPlan
+import com.irnetfree.vpn.core.DialMode
 import com.irnetfree.vpn.core.DnsPlan
 import com.irnetfree.vpn.core.EngineChoice
 import com.irnetfree.vpn.core.Groups
@@ -152,6 +153,9 @@ internal object ConnectPrepare {
         // profile) is refused now, before a mux test or a DNS lookup for a config that
         // could never be built (TunnelSetup.coreConfig refuses it as well)
         EngineChoice.singboxOnlyInside(plan).firstOrNull()?.let { srv: ServerConfig -> throw IllegalStateException(EngineChoice.singboxOnlyError(srv, EngineChoice.PLAN)) }
+        // ...and a dialMode Xray-PattN refuses, or a Decoy222 beside what it cannot work
+        // with (DialMode.planRefusal; TunnelSetup.coreConfig checks the built config too)
+        DialMode.planRefusal(plan)?.let { why: String -> throw IllegalStateException(why) }
 
         // Geo rules only work when the core can read geoip.dat/geosite.dat.
         // Ask reality instead of hardcoding a flag, so the day those files
