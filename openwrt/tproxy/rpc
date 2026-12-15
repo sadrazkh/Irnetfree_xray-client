@@ -2,7 +2,9 @@
 service=/etc/init.d/irnf-tproxy
 state=/var/run/irnf-tproxy/state
 case "$1:$2" in
-  list:*) echo '{"status":{},"start":{},"stop":{},"check":{}}' ;;
+  list:*) echo '{"status":{},"start":{},"stop":{},"check":{},"options":{},"save":{"selection":""}}' ;;
+  call:options|call:save)
+    /usr/bin/node /usr/lib/irnetfree-tproxy/scope.js "$2" ;;
   call:check)
     if "$service" enabled; then
       echo '{"message":"Disable TProxy before checking"}'

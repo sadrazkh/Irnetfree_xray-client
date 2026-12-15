@@ -86,8 +86,9 @@ function cleanupRules(base) {
 
 const renew = 'flush set inet irnetfree irnf_tp_watch\nadd element inet irnetfree irnf_tp_watch { 6 timeout 45s }\n';
 
-function rules({ lan, excluded }, targets) {
+function rules({ lan, excluded }, targets, macs=null) {
   check(/^[\w.-]{1,15}$/.test(lan), 'Invalid interface');
+  check(macs===null || (Array.isArray(macs) && macs.every(mac=>/^(?:[a-f0-9]{2}:){5}[a-f0-9]{2}$/.test(mac))), 'Invalid MAC selection');
   const lines = [
     'table inet irnetfree {',
     ' set irnf_tp_watch { type inet_proto; flags timeout; elements = { 6 timeout 45s }; }',
@@ -103,12 +104,13 @@ function rules({ lan, excluded }, targets) {
     '  ether saddr @lu_blocked return',
     '  ip saddr . ether saddr != @lu_ipmac4 return',
     '  ether saddr != @lu_allowed ether saddr != @lu_authorized return',
+    ...(macs?.length ? ['  ether saddr != { '+macs.join(', ')+' } return'] : []),
     '  fib daddr type local return',
     '  ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } return',
     '  tcp dport 53 return',
     ...excluded.map(s => '  ' + s + ' return')
   ];
-  for (const [ip, port] of targets) {
+  for (const [ip, port] of (macs?.length===0 ? [] : targets)) {
     check(isIPv4(ip) && Number.isInteger(port) && port >= firstPort && port < firstPort + 128, 'Invalid destination listener');
     const src = '  ip saddr ' + ip;
     lines.push(src + ' ct state new ct mark 0 tcp flags & (syn | ack) == syn ct mark set ' + mark,

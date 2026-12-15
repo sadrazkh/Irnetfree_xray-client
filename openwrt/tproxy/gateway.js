@@ -89,7 +89,8 @@ function planFor(inbounds) {
   const base = nft('list','table','inet','irnetfree');
   const net = network(base);
   const routes = bindings(inbounds, tag => JSON.parse(read('/tmp/irnetfree-lu/'+tag+'.json')));
-  return { base, net, routes, text: rules(net, routes) };
+  const macs = require('./scope').live();
+  return { base, net, routes, macs, text: rules(net, routes, macs) };
 }
 function checkPolicy(lan) {
   const current = ip('rule','show');
@@ -182,7 +183,8 @@ async function gateway(dry) {
     }
     const pre = nft('list','chain','inet','irnetfree','irnf_tp_pre');
     previousCount = [...pre.matchAll(/counter packets (\d+) bytes \d+/g)].reduce((sum,m)=>sum+Number(m[1]),0);
-    report({ active:true, message:'TProxy active', listeners, addresses:next.routes.length, packets:baseline+previousCount });
+    report({ active:true, message:'TProxy active', listeners, addresses:next.routes.length,
+      selectedDevices:next.macs?.length ?? null, packets:baseline+previousCount });
     for (let i=0;i<12 && !stopping && child.exitCode===null && !child.signalCode;i++) await sleep(250);
   }
 }

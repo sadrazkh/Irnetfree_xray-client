@@ -19,6 +19,12 @@ node openwrt/tproxy/build.js
 
 Upload the generated `irnetfree-tproxy_*.ipk` in LuCI under **System → Software**. Installation alone leaves redirection off on a fresh install. Under **Services → IRNetFree → TProxy**, run **Check without redirecting** to verify the generated configuration, socket ownership and nft syntax. This briefly starts a local Xray process. **Enable for VPN users** turns on boot startup and starts the supervisor. Watch the matched packet count while making fresh public IPv4 TCP connections. The assigned address count reflects the input rule sets before firewall exclusions. It is not a count of active people.
 
+## Choose who uses TProxy
+
+The standard TUN path is the default on a fresh install. Select **Selected VPN users only**, choose one or more accounts, and click **Save selection** before enabling. **All eligible VPN users** restores the unrestricted scope subject to the same gateway controls. Saving a selection leaves the service switch unchanged. While active, the supervisor picks up changes during its next refresh. Existing connections may need to reconnect.
+
+The add-on stores the mode and stable user IDs in `/etc/irnetfree-tproxy.json`. It reads device assignments and live sign-ins locally. The UI omits passwords and masks voucher codes. A selected user with no eligible device causes no interception for that user. Deleted users and expired sessions cannot broaden the saved selection. The assigned IPv4 counter includes all input routes. The selected device counter counts matching bindings before firewall checks.
+
 ## Scope and limitations
 
 - `plan.js` preserves the original inbound tags, routing, DNS, sniffing and outbound configuration. It allocates loopback ports starting at 38951. Ambiguous source assignments stay on the original tunnel. The existing sets enforce IP/MAC binding, sign-in state, blocks and bypasses.

@@ -8,6 +8,7 @@ const { ruleSetText } = require('../../src/modules/lanUsers/router/plan');
 const { untgz } = require('../tar');
 const { build } = require('./build');
 const plan = require('./plan');
+const { choices, validate, selectedMacs } = require('./scope');
 const {profile,bindings,network,rules,cleanupRules,renew,policy} = plan;
 const mac = '02:00:00:00:00:01';
 const host = '192.0.2.10';
@@ -18,6 +19,44 @@ const {inbounds}=profile(original);
 const base=buildNftRuleset({lanIf:'br-test',lanUsers:{allowed:[mac],unassigned:'login',rates:[]}});
 const set=ips=>JSON.parse(ruleSetText(ips));
 const targets=bindings(inbounds,tag=>set([tag==='lu-tp-1'?host+'/32':'192.0.2.11/32']));
+const mac2='02:00:00:00:00:02';
+const lanUsers={users:[
+  {id:'vpn',username:'alice',password:'secret'},
+  {id:'other',username:'bob',target:'different'},
+  {id:'off',enabled:false},{id:'direct',target:'direct'},{id:'block',target:'block'},
+  {id:'voucher1',username:'private-code',voucher:{hours:8}}
+],devices:[{mac,userId:'vpn'}]};
+const selected={mode:'selected',ids:['vpn']};
+test('scope options omit blocked and disabled users, credentials and voucher codes',()=>{
+  assert.deepEqual(choices(lanUsers),[{id:'vpn',label:'alice'},{id:'other',label:'bob'},
+    {id:'voucher1',label:'Voucher · voucher1'}]);
+});
+test('selection validates stable ids and refuses unknown or empty lists',()=>{
+  const users=choices(lanUsers);
+  assert.deepEqual(validate({mode:'selected',ids:['vpn','vpn']},users),selected);
+  assert.deepEqual(validate({mode:'all'},users),{mode:'all',ids:[]});
+  for(const ids of [[],['off'],['direct'],['block'],['unknown'],['vpn','unknown'],['../../etc']])
+    assert.throws(()=>validate({mode:'selected',ids},users));
+  assert.throws(()=>validate({mode:'surprise',ids:['vpn']},users));
+});
+test('admin assignment wins over login, blocked devices are never selected',()=>{
+  const sessions={[mac]:{userId:'other',until:200},[mac2]:{userId:'vpn',until:200}};
+  assert.deepEqual(selectedMacs(selected,lanUsers,sessions,100),[mac,mac2]);
+  assert.deepEqual(selectedMacs(selected,lanUsers,sessions,201),[mac]);
+  const blocked={...lanUsers,devices:[{mac:mac2,blocked:true}]};
+  assert.deepEqual(selectedMacs(selected,blocked,sessions,100),[]);
+  assert.deepEqual(selectedMacs(selected,{...lanUsers,users:[]},sessions,100),[]);
+  assert.equal(selectedMacs({mode:'all'},lanUsers,sessions,100),null);
+});
+test('empty scope has no interception and selected MACs are checked before tagging',()=>{
+  const n=network(base);
+  assert(!rules(n,targets,[]).includes(' tproxy ip'));
+  const chosen=rules(n,targets,[mac,mac2]);
+  const index=chosen.indexOf('ether saddr != { '+mac+', '+mac2+' } return');
+  assert(index>chosen.indexOf('@lu_authorized') && index<chosen.indexOf('ct mark set'));
+  assert.throws(()=>rules(n,targets,['not a mac']));
+  assert.deepEqual(rules(n,targets,null),rules(n,targets));
+});
 
 test('one distinct loopback listener per transparent user and identical routing',()=>{
   const next=profile(original);
@@ -75,7 +114,8 @@ test('package is deterministic with write-scoped controls',()=>{
   const get=name=>files.find(e=>e.name.endsWith(name));
   const acl=JSON.parse(get('acl.d/luci-app-irnftproxy.json').data)['luci-app-irnftproxy'];
   assert.deepEqual(acl.read.ubus['luci.irnftproxy'],['status']);
-  assert.deepEqual(acl.write.ubus['luci.irnftproxy'],['start','stop','check']);
+  assert.deepEqual(acl.write.ubus['luci.irnftproxy'],['start','stop','check','options','save']);
+  assert(get('/scope.js'));
   assert.equal(get('init.d/irnf-tproxy').mode,0o755);
   assert.equal(get('rpcd/luci.irnftproxy').mode,0o755);
   new Function(get('tproxy-users.js').data.toString());

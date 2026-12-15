@@ -3,14 +3,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { tgz, untgz } = require('../tar');
 const { version: base } = require('../../package.json');
-const pkg = 'irnetfree-tproxy', version = base + '-7';
+const pkg = 'irnetfree-tproxy', version = base + '-8';
 const archive = entries => tgz(entries, {mtime:1750000000});
 const file = name => fs.readFileSync(path.join(__dirname,name),'utf8').replace(/\r\n/g,'\n').trimEnd()+'\n';
 
 function build() {
   const contents = [
     {name:'usr/lib/irnetfree-tproxy',dir:true},
-    ...['gateway.js','plan.js'].map(name=>({name:'usr/lib/irnetfree-tproxy/'+name,data:file(name)})),
+    ...['gateway.js','plan.js','scope.js'].map(name=>({name:'usr/lib/irnetfree-tproxy/'+name,data:file(name)})),
     {name:'etc/init.d/irnf-tproxy',data:file('init'),mode:0o755},
     {name:'usr/libexec/rpcd/luci.irnftproxy',data:file('rpc'),mode:0o755},
     {name:'www/luci-static/resources/view/irnetfree/tproxy-users.js',data:file('view.js')},
@@ -18,7 +18,7 @@ function build() {
       'admin/services/irnetfree/tproxy':{title:'TProxy',order:50,action:{type:'view',path:'irnetfree/tproxy-users'},depends:{acl:['luci-app-irnftproxy']}}
     })},
     {name:'usr/share/rpcd/acl.d/luci-app-irnftproxy.json',data:JSON.stringify({
-      'luci-app-irnftproxy':{description:'IRNetFree TProxy',read:{ubus:{'luci.irnftproxy':['status']}},write:{ubus:{'luci.irnftproxy':['start','stop','check']}}}
+      'luci-app-irnftproxy':{description:'IRNetFree TProxy',read:{ubus:{'luci.irnftproxy':['status']}},write:{ubus:{'luci.irnftproxy':['start','stop','check','options','save']}}}
     })}
   ];
   const head='#!/bin/sh\n[ -n "$IPKG_INSTROOT" ] && exit 0\n';
