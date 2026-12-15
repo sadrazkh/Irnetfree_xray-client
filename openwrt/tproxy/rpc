@@ -1,0 +1,32 @@
+#!/bin/sh
+service=/etc/init.d/irnf-tproxy
+state=/var/run/irnf-tproxy/state
+case "$1:$2" in
+  list:*) echo '{"status":{},"start":{},"stop":{},"check":{}}' ;;
+  call:check)
+    if "$service" enabled; then
+      echo '{"message":"Disable TProxy before checking"}'
+    else
+      /usr/bin/node /usr/lib/irnetfree-tproxy/gateway.js check
+    fi ;;
+  call:status)
+    enabled=false
+    "$service" enabled && enabled=true
+    printf '{"enabled":%s,"state":' "$enabled"
+    cat "$state" 2>/dev/null || echo '{"active":false,"message":"TProxy off"}'
+    echo '}' ;;
+  call:start)
+    if "$service" enable >/dev/null 2>&1 && "$service" start >/dev/null 2>&1; then
+      echo '{"ok":true}'
+    else
+      "$service" disable >/dev/null 2>&1
+      echo '{"ok":false}'
+    fi ;;
+  call:stop)
+    if "$service" disable >/dev/null 2>&1 && "$service" stop >/dev/null 2>&1; then
+      echo '{"ok":true}'
+    else
+      echo '{"ok":false}'
+    fi ;;
+  *) exit 1 ;;
+esac
