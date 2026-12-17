@@ -405,7 +405,7 @@ test('S7: diagnostics() carries the status, the versions, MemAvailable, the RSS,
   s.service.log('opened http://192.168.1.1:6969/?token=ui-token-0123456789abcdef by hand', 'info');
   s.service.log('relay says relay-token-abc456789 and remote-token-xyz123456 and cf-token-qwerty987654 and settings-remote-token-7890 json-relay-token-55555555 json-cf-token-66666666', 'warn');
   const { text } = await s.service.diagnostics();
-  assert.match(text, /^IRNetFree \d+\.\d+\.\d+ — node v\d+/);
+  assert.ok(text.startsWith(`IRNetFree ${require('../package.json').version} — node ${process.version} `));
   assert.match(text, /^status: \{"state":"connected"/m);
   assert.match(text, /^settings: \{.*"killSwitch":false/m);
   assert.match(text, /^store: \{"servers":2/m);
