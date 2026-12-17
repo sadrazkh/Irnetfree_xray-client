@@ -86,11 +86,14 @@ object Diagnostics {
     fun uploadAfter(down: Long?, upload: () -> Long): Long? = if (down == null || down < 0) null else upload()
 
     /** Egress IP + geo. Pass the SOCKS port when connected to see the exit IP. */
-    fun ipInfo(socksPort: Int? = null): IpInfo {
+    fun ipInfo(socksPort: Int? = null, stillCurrent: () -> Boolean = { true }): IpInfo {
         if (socksPort != null && socksPort !in 1..65535) return IpInfo(false, error = "invalid SOCKS port")
         val p = proxyFor(socksPort)
-        ipwhois(p)?.let { if (it.ok) return it }
-        ipapiCo(p)?.let { if (it.ok) return it }
+        // A manual direct check may have been superseded while waiting for a provider.
+        for (provider in listOf(::ipwhois, ::ipapiCo)) {
+            if (!stillCurrent()) return IpInfo(false, error = "session changed")
+            provider(p)?.let { if (it.ok) return it }
+        }
         return IpInfo(false, error = "all IP providers failed")
     }
 
@@ -131,6 +134,9 @@ object Diagnostics {
 
     private fun httpGet(url: String, timeout: Int = 9000, proxy: Proxy? = null): String {
         val c = open(url, timeout, proxy)
+        c.useCaches = false
+        c.setRequestProperty("Cache-Control", "no-cache, no-store")
+        c.setRequestProperty("Connection", "close")
         try { return c.inputStream.bufferedReader().use { readCapped(it) } } finally { c.disconnect() }
     }
 

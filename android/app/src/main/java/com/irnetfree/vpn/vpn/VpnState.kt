@@ -51,6 +51,9 @@ object VpnState {
     private val _exit = MutableStateFlow(Exit(0))
     val exit: StateFlow<Exit> = _exit
 
+    @Synchronized fun canCheckDirect(session: Long): Boolean =
+        _state.value == ConnState.DISCONNECTED && !_held.value && _uiVisible.value && _exit.value.session == session
+
     @Synchronized fun setExit(session: Long, result: Diagnostics.IpInfo?) {
         if (_state.value == ConnState.CONNECTED && _exit.value.session == session) {
             _exit.value = Exit(session, result?.takeIf { it.ok })

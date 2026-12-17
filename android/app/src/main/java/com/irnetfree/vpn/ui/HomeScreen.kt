@@ -86,7 +86,22 @@ internal fun HomeScreen(store: Store) {
     val session = snapshot.session
     var latency by remember(session) { mutableStateOf<Long?>(null) }
     var measuring by remember(session) { mutableStateOf("") }
-    val exit = if (on) snapshot.info else null
+    // A manual, untunnelled observation belongs to this visible screen only.
+    // Never publish it to the VPN exit, session log, snackbar or saved state.
+    val visible by VpnState.uiVisible.collectAsState()
+    var direct by remember(session, visible) { mutableStateOf<Diagnostics.IpInfo?>(null) }
+    var checking by remember(session, visible) { mutableStateOf(false) }
+    val exit = when (state) {
+        ConnState.CONNECTED -> snapshot.info
+        ConnState.DISCONNECTED -> direct
+        else -> null
+    }
+    LaunchedEffect(direct) {
+        if (direct != null) {
+            delay(60_000)
+            direct = null
+        }
+    }
     val settings = store.settings
     val version = remember { appVersion(ctx) }
     // The per-app list's apps this phone has — the tunnel's scope line counts those (installedCount), off the main thread
@@ -272,6 +287,42 @@ internal fun HomeScreen(store: Store) {
             .verticalScroll(rememberScrollState()).padding(horizontal = 17.dp)) home@{
             CityHero(exit, connectedSince, status, on, busy, empty, ::onPower) { details = !details }
             Spacer(Modifier.height(12.dp))
+            if (state == ConnState.DISCONNECTED && !busy && !held) {
+                val country = direct?.let { info ->
+                    val code = info.countryCode
+                    val name = java.util.Locale.forLanguageTag("und-$code")
+                        .getDisplayCountry(java.util.Locale.forLanguageTag(I18n.lang))
+                    name.takeUnless { it.isBlank() || it == code } ?: info.country.ifBlank { code }
+                }.orEmpty()
+                OutlinedButton(
+                    enabled = visible && !checking,
+                    onClick = {
+                        if (!checking && VpnState.canCheckDirect(session)) {
+                            checking = true
+                            direct = null
+                            scope.launch {
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        Diagnostics.ipInfo { VpnState.canCheckDirect(session) }
+                                    }
+                                    if (VpnState.canCheckDirect(session)) {
+                                        if (result.ok) direct = result
+                                        else AppWork.snack(t("home.ipCheckFailed"))
+                                    }
+                                } finally { checking = false }
+                            }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (checking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text(t("home.checkIp"), maxLines = 1)
+                    if (country.isNotBlank()) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(country, color = TXT, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             if (autoPhase.isNotEmpty() || state == ConnState.ERROR) {
                 Text(if (autoPhase.isNotEmpty()) tf("home.phaseCancel", "phase" to autoPhase)
                     else PlanWords.shown(err, Words.SHOWN).ifBlank { t("home.seeLogs") },
@@ -422,31 +473,31 @@ internal fun HomeScreen(store: Store) {
                     Pair(tf("chip.core", "core" to core), true)
                 ))
 
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    enabled = measuring.isEmpty() && !busy && (on || state == ConnState.DISCONNECTED),
-                    onClick = {
-                        // A manual check while disconnected stays a direct diagnostic only.
-                        val sp = if (on) (LocalProxyAuth.activePort ?: settings.socksPort) else null
-                        if (on && (sp == null || sp <= 0)) {
-                            AppWork.snack(t("home.ipCheckFailed"))
-                        } else {
-                            measuring = "delay"
-                            scope.launch {
-                                try {
-                                    val ms = withContext(Dispatchers.IO) { Diagnostics.httpLatency(sp) }
-                                    val result = withContext(Dispatchers.IO) { Diagnostics.ipInfo(sp) }
-                                    if (session != VpnState.exit.value.session || VpnState.state.value !=
-                                        (if (on) ConnState.CONNECTED else ConnState.DISCONNECTED)) return@launch
-                                    latency = ms.takeIf { it >= 0 }
-                                    if (on) VpnState.setExit(session, result)
-                                    if (!result.ok) AppWork.snack(t("home.ipCheckFailed"))
-                                    else if (!on) AppWork.snack(tf("home.egress", "ip" to result.ip))
-                                } finally { measuring = "" }
+                if (on) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        enabled = measuring.isEmpty() && !busy,
+                        onClick = {
+                            val sp = LocalProxyAuth.activePort ?: settings.socksPort
+                            if (sp !in 1..65535) {
+                                AppWork.snack(t("home.ipCheckFailed"))
+                            } else {
+                                measuring = "delay"
+                                scope.launch {
+                                    try {
+                                        val ms = withContext(Dispatchers.IO) { Diagnostics.httpLatency(sp) }
+                                        val result = withContext(Dispatchers.IO) { Diagnostics.ipInfo(sp) }
+                                        if (session != VpnState.exit.value.session ||
+                                            VpnState.state.value != ConnState.CONNECTED) return@launch
+                                        latency = ms.takeIf { it >= 0 }
+                                        VpnState.setExit(session, result)
+                                        if (!result.ok) AppWork.snack(t("home.ipCheckFailed"))
+                                    } finally { measuring = "" }
+                                }
                             }
-                        }
-                    }, modifier = Modifier.fillMaxWidth()
-                ) { Text(if (measuring.isEmpty()) t("home.checkIp") else "…") }
+                        }, modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (measuring.isEmpty()) t("home.checkIp") else "…") }
+                }
             }
             if (update.isNotEmpty()) {
                 UpdateCard(update, onDownload = { openUpdate(ctx, store) }, onLater = { AppWork.dismissUpdate(store) })
