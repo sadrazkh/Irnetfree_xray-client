@@ -64,7 +64,7 @@ internal fun CityIcon(name: String, tint: Color, sizeDp: Int = 20, modifier: Mod
 }
 
 @Composable
-internal fun CityHeader(add: () -> Unit, scan: () -> Unit) {
+internal fun CityHeader(version: String, add: () -> Unit, scan: () -> Unit) {
     val ctx = LocalContext.current
     val dark = Appearance.dark
     val description = t(if (dark) "city.light" else "city.dark")
@@ -73,10 +73,23 @@ internal fun CityHeader(add: () -> Unit, scan: () -> Unit) {
     LtrBlock {
         Row(Modifier.fillMaxWidth().padding(start=21.dp,end=17.dp).heightIn(min=54.dp),
             verticalAlignment=Alignment.CenterVertically) {
-            CityIcon("shield",PRIMARY,25)
-            Spacer(Modifier.width(6.dp))
-            Text("IRNetFree",color=TXT,fontWeight=FontWeight.ExtraBold,fontSize=20.sp,letterSpacing=(-.65).sp,
-                fontFamily=remember { cityType(false).bodyMedium.fontFamily },modifier=Modifier.weight(1f),maxLines=1)
+            Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CityIcon("shield", PRIMARY, 25)
+                    Spacer(Modifier.width(6.dp))
+                    Text("IRNetFree", color = TXT, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp,
+                        lineHeight = 24.sp, letterSpacing = (-.65).sp,
+                        fontFamily = remember { cityType(false).bodyMedium.fontFamily }, maxLines = 1)
+                }
+                // Keep the installed version visible in screenshots, including prerelease suffixes.
+                if (version.isNotBlank()) {
+                    Text("v" + version.removePrefix("v"), color = PRIMARY, fontFamily = MONO,
+                        fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 25.dp)
+                            .background(PRIMARY_TINT, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp))
+                }
+            }
             IconButton({ Appearance.set(ctx,!dark) },Modifier.semantics { contentDescription=description }) {
                 CityIcon(if (dark) "sun" else "moon",TXT,22)
             }
