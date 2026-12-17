@@ -75,6 +75,7 @@ Labels: **[V]** Verified (evidence named), **[A]** Assumption, **[R]** Recommend
 
 | Feature | Status | Evidence [V] | Reason if Partial, or note |
 |---|---|---|---|
+| City on Home | Done | `src/server/service.js` (`city:art`), `tests/connSnapshot.test.js`, `tests/openwrtPackage.test.js` | Full web panel on port 6969. Lite keeps the IP and location text. LuCI is unchanged. |
 | Package, one-line install | Partial | `openwrt/build-ipk.js`, `install.sh`; QEMU job | armsr QEMU only in CI; other hardware "should work; not tested" in `docs/openwrt.md` |
 | Gateway tunnel, device exclusion | Partial | `tunOpenwrt.js`, `openwrtNet.js`; QEMU job | Field-tested with reported fixes (v1.13, v1.16.2); recent changes not run on the router (v1.45.2) |
 | Kill switch, boot intent | Partial | `killSwitchOpenwrt.js`, `irnetfree-ks.init`, `gateBootIntent` | Device check owed (v1.14.0) |

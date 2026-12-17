@@ -6,7 +6,7 @@ const unpack = require('node:util').promisify(brotliDecompress);
 
 const root = path.join(__dirname, '../../assets');
 let catalog;
-let bytes;
+const archive = path.join(root, 'windows-city.bin');
 function key(name) {
   return name.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '')
     .replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/ø/g, 'o').replace(/ł/g, 'l');
@@ -33,12 +33,31 @@ function resolveCity(code, name) {
 }
 
 // Only pre-rendered SVGs from the package can reach the image. Never build a
-// path, SVG or HTML from provider text. Keep the compressed archive in memory.
+// path, SVG or HTML from provider text. Read one frame even on small routers.
+let desktopBytes;
+async function readFrame(offset, end) {
+  // Electron's archive supports readFile directly. Avoid extracting it to disk.
+  if (process.versions.electron) {
+    if (!desktopBytes) desktopBytes = fs.promises.readFile(archive).catch(e => { desktopBytes = null; throw e; });
+    return (await desktopBytes).subarray(offset, end);
+  }
+  const frame = Buffer.alloc(end - offset);
+  const handle = await fs.promises.open(archive, 'r');
+  try {
+    let pos = 0;
+    while (pos < frame.length) {
+      const { bytesRead } = await handle.read(frame, pos, frame.length - pos, offset + pos);
+      if (!bytesRead) throw new Error('Incomplete City archive');
+      pos += bytesRead;
+    }
+  } finally { await handle.close(); }
+  return frame;
+}
 async function cityArt(code, name, night) {
   const item = resolveCity(code, name);
-  if (!bytes) bytes = fs.promises.readFile(path.join(root, 'windows-city.bin')).catch(err => { bytes = null; throw err; });
   const i = night ? 1 : 0;
-  const svg = await unpack((await bytes).subarray(item.offsets[i], item.offsets[i + 1]), { maxOutputLength: 512 * 1024 });
+  const frame = await readFrame(item.offsets[i], item.offsets[i + 1]);
+  const svg = await unpack(frame, { maxOutputLength: 512 * 1024 });
   return { country: item.country, name: item.name, fa: item.fa, image: 'data:image/svg+xml;base64,' + svg.toString('base64') };
 }
 

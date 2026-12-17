@@ -20,7 +20,6 @@ const WEB = read('src/server/web-api.js');
 
 /** Methods the desktop bridge alone has. The renderer guards each one (`if (window.api.x)`). */
 const PRELOAD_ONLY = {
-  cityArt: 'Only the Windows app reads its local city archive',
   setMini: 'Only Electron owns a resizable desktop window',
   takeDeepLinks: 'irnetfree:// links reach the desktop app from the OS; a browser page is never handed one',
   onDeepLink: 'the same: the event that a link has arrived',

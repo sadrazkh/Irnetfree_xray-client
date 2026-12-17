@@ -1049,11 +1049,12 @@ function defaultUiMode() {
 }
 
 function applyUiMode(mode) {
-  const m = mode === 'mini' && windowCity.enabled ? 'mini' : mode === 'simple' ? 'simple' : 'advanced';
+  const m = mode === 'mini' && windowCity.canMini ? 'mini' : mode === 'simple' ? 'simple' : 'advanced';
   document.body.dataset.uiMode = m;
   const btn = $('#btnUiMode');
   if (btn) btn.textContent = 'MODE: ' + (m === 'simple' ? t('ui.simple') : t('ui.advanced')).toUpperCase();
-  if (windowCity.enabled) windowCity.mode(m);
+  if (windowCity.canMini) windowCity.mode(m);
+  else if (windowCity.enabled) windowCity.showLabels();
   // a hidden view must never stay the visible one
   if (m === 'simple') {
     const cur = document.querySelector('.nav-item.active');
@@ -1062,7 +1063,7 @@ function applyUiMode(mode) {
 }
 
 $('#btnUiMode').onclick = async () => {
-  if (windowCity.enabled) return windowCity.menu();
+  if (windowCity.canMini) return windowCity.menu();
   const next = (state.settings.uiMode || defaultUiMode()) === 'simple' ? 'advanced' : 'simple';
   await saveSettings({ uiMode: next });
   applyUiMode(next);

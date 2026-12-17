@@ -229,16 +229,45 @@ function releaseJob(id) {
  * fall back to. Since v1.48.0 the publish job attaches it, with everything
  * else, once every build and the tests passed.
  */
+test('installer defaults to Lite, retains Full and switches either way without a downgrade flag', t => {
+  const bash = findBash();
+  if (!bash) return t.skip('no bash on this machine');
+  const src = fs.readFileSync(path.join(__dirname, '../openwrt/install.sh'), 'utf8');
+  const setup = src.slice(src.indexOf('set -eu'), src.indexOf('say()'));
+  const install = src.slice(src.indexOf('if [ -z "$IPK" ]'), src.indexOf('say "service"'));
+  const script = [
+    'say() { :; }',
+    'wget() { case "$*" in *api.github*) echo "https://github.com/$REPO/releases/download/v1/irnetfree_1_full.ipk"; echo "https://github.com/$REPO/releases/download/v1/irnetfree_1_all.ipk";; esac; }',
+    'opkg() { echo "opkg $*"; }',
+    setup, install
+  ].join('\n');
+  for (const [present, requested, target, switchEdition] of [
+    [false, '', 'all', false], [true, '', 'full', false],
+    [false, '--full', 'full', true], [true, '--lite', 'all', true]
+  ]) {
+    const input = script.replace('[ -f /usr/lib/irnetfree/assets/windows-city.bin ]', present ? 'true' : 'false')
+      .replace('[ -f /usr/lib/irnetfree/package.json ]', 'true');
+    const r = spawnSync(bash, ['--noprofile', '--norc', '-c', input, 'installer', requested], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.includes('/irnetfree_1_' + target + '.ipk'), r.stdout);
+    assert.equal(r.stdout.includes('--force-reinstall'), switchEdition);
+    assert.ok(!r.stdout.includes('--force-downgrade'));
+  }
+});
+
 test('the release workflow builds and publishes the OpenWrt package', () => {
   const job = releaseJob('openwrt');
   assert.match(job, /name: Build OpenWrt package/);
   assert.match(job, /npm version --no-git-tag-version --allow-same-version "\$\{GITHUB_REF_NAME#v\}"/, 'the ipk carries the tag version');
   assert.match(job, /node openwrt\/build-ipk\.js dist/);
-  assert.match(job, /sha256sum irnetfree_\*_all\.ipk > SHA256SUMS-openwrt\.txt/);
+  assert.match(job, /node openwrt\/build-ipk\.js dist --full/);
+  assert.match(job, /sha256sum irnetfree_\*_all\.ipk irnetfree_\*_full\.ipk > SHA256SUMS-openwrt\.txt/);
+  assert.match(job, /dist\/irnetfree_\*_full\.ipk/);
   assert.match(job, /name: IRNetFree-OpenWrt\n[\s\S]*dist\/irnetfree_\*_all\.ipk[\s\S]*if-no-files-found: error/, 'no ipk, no green job');
   const publish = releaseJob('publish');
   assert.match(publish, /name: IRNetFree-OpenWrt\n/, 'the publish job takes the package');
   assert.match(publish, /release\/irnetfree_\*_all\.ipk/);
+  assert.match(publish, /release\/irnetfree_\*_full\.ipk/);
   assert.match(publish, /fail_on_unmatched_files: true/, 'no ipk, no release');
 });
 

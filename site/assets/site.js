@@ -20,7 +20,8 @@
     // button offers arm64-v8a, which nearly every phone is; the universal one is the link under it.
     ['apk', /^IRNetFree-arm64-v8a-\d.*\.apk$/i],
     ['apk-universal', /^IRNetFree-\d.*\.apk$/i],
-    ['ipk', /^irnetfree_.+\.ipk$/i]
+    ['ipk', /^irnetfree_.+_all\.ipk$/i],
+    ['ipk-full', /^irnetfree_.+_full\.ipk$/i]
   ];
 
   function slotsOf(assets) {
@@ -189,6 +190,7 @@
     $all('[data-asset]').forEach(function (el) {
       var a = slots[el.getAttribute('data-asset')];
       if (!a) return;
+      el.hidden = false;
       el.setAttribute('href', a.url);
       el.setAttribute('download', '');
       var name = $('[data-name]', el);

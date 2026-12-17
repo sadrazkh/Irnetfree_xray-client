@@ -1,8 +1,9 @@
 'use strict';
-// Windows only. Reuse the real picker, connection, safety notices and live
+// Desktop and Full OpenWrt share City. Reuse the real picker, connection, safety notices and live
 // readouts. The illustration only follows IP checks, never a server label.
 const windowCity = (() => {
   let enabled = false;
+  let canMini = false;
   let session = 0;
   let request = 0;
   let timer;
@@ -32,7 +33,7 @@ const windowCity = (() => {
   function labels() {
     const fa = window.i18n.lang === 'fa';
     const code = art?.country || '';
-    const name = (fa && art?.fa) || art?.name || '';
+    const name = (fa && art?.fa) || art?.name || (art ? '' : info?.city) || '';
     let country = info?.country || '';
     if (code) {
       try { country = new Intl.DisplayNames([fa ? 'fa' : 'en'], { type: 'region' }).of(code) || country; }
@@ -63,8 +64,10 @@ const windowCity = (() => {
     labels();
     try {
       const result = await window.api.cityArt(code, name, dark());
-      if (lastKey !== key || !result) return;
+      if (lastKey !== key) return;
+      if (!result?.image) throw new Error('City unavailable');
       art = result;
+      $('#cityScene').hidden = false;
       image.src = art.image;
       image.hidden = false;
       labels();
@@ -73,6 +76,7 @@ const windowCity = (() => {
       if (key !== lastKey) return;
       lastKey = '';
       art = { name };
+      $('#cityScene').hidden = true;
       labels();
     }
   }
@@ -157,11 +161,15 @@ const windowCity = (() => {
     el.querySelector('[aria-pressed=true]')?.focus();
   }
 
-  function install() {
+  function install(allowMini) {
     if (enabled) return;
     enabled = true;
-    document.body.dataset.city = 'windows';
+    canMini = allowMini;
+    document.body.dataset.city = canMini ? 'windows' : 'standard';
     $('#cityScene').hidden = false;
+    new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    paint();
+    if (!canMini) return;
     $('#btnUiMode').setAttribute('aria-controls', 'cityModes');
     $('#btnUiMode').setAttribute('aria-expanded', 'false');
     for (const el of $$('#cityModes button')) el.onclick = () => select(el.dataset.choice);
@@ -186,8 +194,6 @@ const windowCity = (() => {
     for (const id of ['connState', 'tbUptime', 'btnReconnect']) {
       observer.observe($('#' + id), { childList: true, attributes: true, attributeFilter: ['disabled'] });
     }
-    new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    paint();
   }
-  return { get enabled() { return enabled; }, install, mode, menu, expand, beginCheck, schedule, status, show };
+  return { get canMini() { return canMini; }, get enabled() { return enabled; }, install, showLabels: labels, mode, menu, expand, beginCheck, schedule, status, show };
 })();

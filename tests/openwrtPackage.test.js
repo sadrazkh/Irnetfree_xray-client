@@ -50,6 +50,23 @@ const outerMap = byName(outer);
 const control = byName(untgz(outerMap['./control.tar.gz'].data));
 const data = byName(untgz(outerMap['./data.tar.gz'].data));
 
+test('Full and Lite install the same version, only Full adds the two local City assets', () => {
+  const full = buildIpk({ root: ROOT, outDir, mtime: 0, full: true });
+  assert.equal(path.basename(full.out), `${PKG}_${VERSION}_full.ipk`);
+  assert.equal(full.control.split('Architecture:')[0], built.control.split('Architecture:')[0]);
+  const extra = full.files.filter(f => !built.files.includes(f)).sort();
+  assert.deepEqual(extra, ['bin', 'json'].map(ext => PREFIX + '/assets/windows-city.' + ext));
+  const map = byName(untgz(byName(untgz(fs.readFileSync(full.out)))['./data.tar.gz'].data));
+  let delta = 0;
+  for (const f of extra) {
+    const bytes = fs.readFileSync(path.join(ROOT, f.slice(PREFIX.length + 1)));
+    assert.ok(map['./' + f].data.equals(bytes));
+    delta += bytes.length;
+  }
+  assert.equal(full.installed - built.installed, delta);
+  assert.ok(delta < 2 * 1024 * 1024);
+});
+
 test('the ipk is what opkg expects: debian-binary, control, data — and is named after the version', () => {
   assert.equal(path.basename(built.out), `${PKG}_${VERSION}_all.ipk`);
   assert.deepEqual(outer.map(e => e.name), ['./debian-binary', './control.tar.gz', './data.tar.gz']);
@@ -170,7 +187,7 @@ test('data: the app under /usr/lib/irnetfree, the service files, the LuCI files 
     './usr/share/luci/menu.d/luci-app-irnetfree.json', './usr/share/rpcd/acl.d/luci-app-irnetfree.json',
     ...LUCI_PAGES
   ]) assert.ok(files.includes(must), `${must} is not in the package`);
-  assert.ok(!files.some(n => n.includes('/assets/windows-city.')), 'Windows art stays off the router');
+  assert.ok(!files.some(n => n.includes('/assets/windows-city.')), 'Lite omits the archive');
   assert.ok(!files.includes('./www/luci-static/resources/view/irnetfree.js'), 'the old link page is gone (opkg removes it on upgrade)');
   assert.equal(data['./etc/init.d/irnetfree'].mode, 0o755);
   assert.equal(data['./etc/uci-defaults/99-irnetfree'].mode, 0o755);
@@ -541,7 +558,9 @@ test('the one-line installer is POSIX sh, refuses anything but OpenWrt 24, and t
     'a download the mirror dropped is asked again — three tries in all');
   assert.match(src, /\[ "\$\{NODE_MAJOR:-0\}" -ge 18 \]/, 'and the node that arrived is checked, not assumed');
   assert.match(src, /IPK="\$\{1:-\}"/, 'a local package as the first argument');
-  assert.match(src, /releases\/latest.*grep -o 'https:\/\/\[\^"\]\*_all\\\.ipk'/, 'else the newest release, found without jq');
+  assert.ok(src.includes('releases/latest') && src.includes('irnetfree_[^/') && src.includes('_${suffix}'));
+  assert.ok(src.includes('installed=lite') && src.includes('installed=full'));
+  assert.ok(src.includes('opkg --force-reinstall install "$IPK"'));
   assert.match(src, /wget -q -O /, 'uclient-fetch syntax (the busybox wget applet is not on every image)');
   assert.doesNotMatch(src, /wget -qO-/, 'combined short options are not safe on uclient-fetch');
   assert.match(src, /raw\.githubusercontent\.com\/sadrazkh\/Irnetfree_xray-client\/main\/openwrt\/install\.sh/, 'its own one-line URL is in the header');
