@@ -51,6 +51,7 @@ import com.irnetfree.vpn.vpn.XrayVpnService.NetWatcher
  */
 internal fun XrayVpnService.selfCheck(l: Launch, onlyApps: Boolean) {
     val socksPort = l.socksPort
+    val session = VpnState.exit.value.session
     checkJob?.cancel()
     checkJob = scope.launch {
         val ms = Diagnostics.httpLatency(socksPort)
@@ -72,6 +73,7 @@ internal fun XrayVpnService.selfCheck(l: Launch, onlyApps: Boolean) {
         val where = ip?.takeIf { it.ok }?.let { " · exit ${it.ip} ${it.country}" } ?: ""
         VpnState.addLog("✓ Self-check: core reaches the internet (${ms}ms)$where")
         VpnState.setHealth(true, t("health.working") + "${if (where.isBlank()) "" else " ·"} ${ip?.takeIf { it.ok }?.let { "${it.country} ${it.ip}" } ?: "${ms}ms"}")
+        if (seen) VpnState.setExit(session, ip)
         delay(12_000)
         if (!tunnelRunning || running !== l) return@launch
         val st = runCatching { TProxyService.TProxyGetStats() }.getOrNull()
@@ -92,6 +94,7 @@ internal fun XrayVpnService.selfCheck(l: Launch, onlyApps: Boolean) {
         if (running !== l || later == null || !later.ok || VpnState.health.value?.ok != true) return@launch
         VpnState.addLog("✓ Self-check: exit ${later.ip} ${later.country}")
         VpnState.setHealth(true, t("health.working") + " · ${later.country} ${later.ip}")
+        VpnState.setExit(session, later)
     }
 }
 

@@ -91,6 +91,7 @@ Labels: **[V]** Verified (evidence named), **[A]** Assumption, **[R]** Recommend
 
 | Feature | Status | Evidence [V] | Reason if Partial, or note |
 |---|---|---|---|
+| City home and appearance | Partial | `ui/CityHome.kt`, `ui/city/CityAtlas.kt`, `CityAtlasTest.kt` | Development branch. The existing session check supplies the exit city. 150 cities in 58 countries share vector scenery, with deterministic balloon landscapes elsewhere. Day/night and IP visibility are local preferences. Phone layout and VPN integration await device verification. |
 | Whole-device VPN | Partial | `XrayVpnService.kt`, `TunnelSetup.kt` | Field use reported, but stability rounds are unproven on a phone (v1.40.1, v1.44.1) |
 | Three engines | Partial | `XrayCore.kt`, `XrayPattnCore.kt`, `SingboxCore.kt` | PattN and sing-box arm64 only by default; sing-box pin is older than desktop (KI-008) |
 | Parser and builder parity | Partial | `core/LinkParser.kt`, `core/ConfigBuilder.kt`; `LinkParserParityTest.kt` | Hand port; a later hop's hello cut missing (v1.45.5) |

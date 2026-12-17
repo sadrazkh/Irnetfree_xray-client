@@ -1,5 +1,6 @@
 package com.irnetfree.vpn.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.imePadding
@@ -52,7 +53,7 @@ internal fun latColor(ms: Long?): Color = when {
 
 /** The country flag from the name, or the protocol as a chip when there is none. */
 @Composable internal fun Leading(flag: String?, proto: String) {
-    if (flag != null) Text(flag, fontSize = 16.sp)
+    if (flag != null) Box(Modifier.size(44.dp).clip(RoundedCornerShape(15.dp)).background(CARD2), contentAlignment = Alignment.Center) { Text(flag, fontSize = 24.sp) }
     else Text(
         badge(proto), color = protoColor(proto), fontSize = 8.sp, fontFamily = MONO, maxLines = 1,
         modifier = Modifier.clip(RoundedCornerShape(5.dp))
@@ -62,7 +63,12 @@ internal fun latColor(ms: Long?): Color = when {
 }
 
 /** One colour per protocol, used by the badge and anywhere a config is listed. */
-private fun protoColor(proto: String): Color = when (proto) {
+private fun protoColor(proto: String): Color = if (!Appearance.dark) when (proto) {
+    "vmess", "wireguard", "tuic" -> GOOD
+    "trojan", "masque" -> AMBER
+    "socks", "http", "shadowsocks" -> ALT
+    else -> PRIMARY
+} else when (proto) {
     "vless" -> PRIMARY
     "vmess" -> Color(0xFF84E1BC)
     "trojan" -> AMBER

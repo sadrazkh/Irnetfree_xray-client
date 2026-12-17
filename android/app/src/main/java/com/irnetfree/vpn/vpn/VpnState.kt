@@ -1,5 +1,6 @@
 package com.irnetfree.vpn.vpn
 
+import com.irnetfree.vpn.net.Diagnostics
 import com.irnetfree.vpn.core.LanShare
 import com.irnetfree.vpn.core.SettingsApply
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +45,18 @@ object VpnState {
     data class Health(val ok: Boolean, val text: String)
     fun setHealth(ok: Boolean, text: String) { _health.value = Health(ok, text) }
 
+    // Rebuilding a tunnel can keep both its label and its uptime. A new token
+    // invalidates pending checks even if Compose missed the CONNECTING frame.
+    data class Exit(val session: Long, val info: Diagnostics.IpInfo? = null)
+    private val _exit = MutableStateFlow(Exit(0))
+    val exit: StateFlow<Exit> = _exit
+
+    @Synchronized fun setExit(session: Long, result: Diagnostics.IpInfo?) {
+        if (_state.value == ConnState.CONNECTED && _exit.value.session == session) {
+            _exit.value = Exit(session, result?.takeIf { it.ok })
+        }
+    }
+
     /**
      * The LAN share the running tunnel really opened (null = none): what
      * Settings → LAN sharing holds against it, to say "sharing now" or
@@ -53,7 +66,8 @@ object VpnState {
     val lanShared: StateFlow<LanShare?> = _lanShared
     fun setLanShared(v: LanShare?) { _lanShared.value = v }
 
-    fun set(s: ConnState, label: String? = null, error: String? = null) {
+    @Synchronized fun set(s: ConnState, label: String? = null, error: String? = null) {
+        if (s != ConnState.CONNECTED) _exit.value = Exit(_exit.value.session + 1)
         _state.value = s
         if (label != null) _label.value = label
         if (error != null && error.isNotBlank()) { _lastError.value = error; addLog("⚠ $error") }
