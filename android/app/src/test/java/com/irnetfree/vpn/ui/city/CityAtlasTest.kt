@@ -1,0 +1,65 @@
+package com.irnetfree.vpn.ui.city
+
+import org.junit.Assert.*
+import org.junit.Test
+import androidx.compose.ui.graphics.vector.PathParser
+import java.security.MessageDigest
+
+class CityAtlasTest {
+    @Test fun lookupUsesCountryAndNormalizesAliases() {
+        assertEquals(150, CityAtlas.entries.size)
+        assertEquals(58, CityAtlas.entries.map { it.country }.toSet().size)
+        for (city in CityAtlas.entries) {
+            assertEquals(city, CityAtlas.resolve(city.country, city.name))
+            assertEquals(city, CityAtlas.resolve(city.country, city.persian))
+        }
+        assertEquals("Munich", CityAtlas.resolve(" de ", "MÜNCHEN").name)
+        assertEquals("New York", CityAtlas.resolve("US", "new york city").name)
+        assertEquals("Frankfurt", CityAtlas.resolve("DE", "Frankfurt am Main").name)
+        assertEquals("horizon", CityAtlas.resolve("US", "Paris").motif)
+    }
+
+    @Test fun unknownNamesStayStableAndMalformedValuesAreBounded() {
+        val one = CityAtlas.resolve("NL","Delft")
+        assertEquals("horizon",one.motif)
+        assertEquals(one.seed, CityAtlas.resolve("nl","DELFT").seed)
+        assertNotEquals(one.seed, CityAtlas.resolve("NL","Leiden").seed)
+        assertNotEquals(one.seed, CityAtlas.resolve("ZA","Delft").seed)
+        assertEquals("", CityAtlas.resolve("12","null").country)
+        assertEquals("", CityAtlas.resolve("","unknown").name)
+        assertEquals("Amsterdam",CityAtlas.resolve("nl","Am\u0000ster\ndam").name)
+        assertTrue(CityAtlas.resolve("", "x".repeat(3000)).name.length <= 96)
+    }
+
+    @Test fun allScenesHaveValidGeometryAndProduceUniqueOutput() {
+        val samples = CityAtlas.entries + listOf(CityAtlas.resolve("",""),
+            CityAtlas.resolve("NL","Delft"),CityAtlas.resolve("NL","Leiden"))
+        val seen = mutableSetOf<List<Byte>>()
+        for (city in samples) for (night in listOf(false,true)) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val art = object : CityArt(city,night) {
+                fun record(vararg args: Any) {
+                    for (arg in args) {
+                        if (arg is Number) assertTrue(arg.toDouble().isFinite())
+                        digest.update(arg.toString().toByteArray())
+                    }
+                }
+                override fun gradient(name: String, colors: List<String>) = record(name,colors)
+                override fun rect(x: Number,y: Number,w: Number,h: Number,color: String,radius: Number,opacity: Number) {
+                    assertTrue(w.toDouble()>0 && h.toDouble()>0)
+                    record(x,y,w,h,color,radius,opacity)
+                }
+                override fun circle(x: Number,y: Number,r: Number,color: String,opacity: Number) {
+                    assertTrue(r.toDouble()>0)
+                    record(x,y,r,color,opacity)
+                }
+                override fun path(data: String,color: String,stroke: String,width: Number) {
+                    assertTrue(PathParser().parsePathString(data).toNodes().isNotEmpty())
+                    record(data,color,stroke,width)
+                }
+            }
+            art.draw()
+            assertTrue("Duplicate ${city.name}, night=$night",seen.add(digest.digest().toList()))
+        }
+    }
+}

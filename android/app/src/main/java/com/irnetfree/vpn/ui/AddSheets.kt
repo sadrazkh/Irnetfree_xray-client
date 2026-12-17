@@ -97,6 +97,9 @@ internal fun AddConfigSheets(store: Store, sheet: String?, setSheet: (String?) -
         val clip = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
         if (!clip.isNullOrBlank()) importText = clip else Toast.makeText(ctx, t("imp.clipEmpty"), Toast.LENGTH_SHORT).show()
     }
+    LaunchedEffect(sheet) {
+        if (sheet == "scan") { setSheet(null); launchQr() }
+    }
     when (sheet) {
         "import" -> AddLinkSheet(importText, { importText = it }, { pasteClip() }, { launchQr() }, { setSheet(null) }) {
             // An empty Add used to close the sheet as if something had been added.

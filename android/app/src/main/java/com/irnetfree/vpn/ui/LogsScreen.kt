@@ -51,7 +51,7 @@ import com.irnetfree.vpn.vpn.VpnState
             log.forEach { line: String ->
                 val n = (nth[line] ?: 0) + 1
                 nth[line] = n
-                key(line, n) { Text(line, color = Color(0xFFB6C2D4), fontSize = 11.sp) }
+                key(line, n) { Text(line, color = TXT2, fontSize = 11.sp) }
             }
         } } }
     }

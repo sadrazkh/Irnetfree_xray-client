@@ -1,5 +1,6 @@
 package com.irnetfree.vpn.net
 
+import com.irnetfree.vpn.core.SniffRules
 import org.json.JSONObject
 import java.io.IOException
 import java.io.Reader
@@ -20,7 +21,7 @@ import java.net.URL
  */
 object Diagnostics {
 
-    data class IpInfo(val ok: Boolean, val ip: String = "", val country: String = "", val countryCode: String = "", val isp: String = "", val error: String = "")
+    data class IpInfo(val ok: Boolean, val ip: String = "", val country: String = "", val countryCode: String = "", val isp: String = "", val error: String = "", val city: String = "")
 
     /** TCP handshake time to host:port in ms, or -1 on failure. */
     fun tcpPing(host: String, port: Int, timeout: Int = 4000): Long {
@@ -86,22 +87,35 @@ object Diagnostics {
 
     /** Egress IP + geo. Pass the SOCKS port when connected to see the exit IP. */
     fun ipInfo(socksPort: Int? = null): IpInfo {
+        if (socksPort != null && socksPort !in 1..65535) return IpInfo(false, error = "invalid SOCKS port")
         val p = proxyFor(socksPort)
         ipwhois(p)?.let { if (it.ok) return it }
         ipapiCo(p)?.let { if (it.ok) return it }
         return IpInfo(false, error = "all IP providers failed")
     }
 
+    // Provider data crosses into the UI and connection log. Only accept a single
+    // literal address, and never let a missing field become the string "null".
+    internal fun parseExit(o: JSONObject, fallback: Boolean): IpInfo? {
+        fun field(key: String) = (o.opt(key) as? String).orEmpty().take(96)
+            .filter { !it.isISOControl() && Character.getType(it) != Character.FORMAT.toInt() }
+            .trim().takeUnless { it.equals("null", true) }.orEmpty()
+        if (o.optBoolean("error") || !o.optBoolean("success", true)) return null
+        val ip = (o.opt("ip") as? String)?.trim() ?: return null
+        if (ip.length !in 2..45 || '/' in ip || !SniffRules.isIpLiteral(ip)) return null
+        val code = field("country_code").uppercase(java.util.Locale.ROOT)
+            .takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } }.orEmpty()
+        return IpInfo(true, ip, field(if (fallback) "country_name" else "country"), code,
+            if (fallback) field("org") else o.optJSONObject("connection")?.optString("isp").orEmpty().take(96),
+            city = field("city"))
+    }
+
     private fun ipwhois(proxy: Proxy?): IpInfo? = try {
-        val o = JSONObject(httpGet("https://ipwho.is/", proxy = proxy))
-        if (!o.optBoolean("success", true)) IpInfo(false, error = o.optString("message", "failed"))
-        else IpInfo(true, o.optString("ip"), o.optString("country"), o.optString("country_code"),
-            o.optJSONObject("connection")?.optString("isp") ?: "")
+        parseExit(JSONObject(httpGet("https://ipwho.is/", proxy = proxy)), fallback = false)
     } catch (e: Exception) { null }
 
     private fun ipapiCo(proxy: Proxy?): IpInfo? = try {
-        val o = JSONObject(httpGet("https://ipapi.co/json/", proxy = proxy))
-        IpInfo(true, o.optString("ip"), o.optString("country_name"), o.optString("country_code"), o.optString("org"))
+        parseExit(JSONObject(httpGet("https://ipapi.co/json/", proxy = proxy)), fallback = true)
     } catch (e: Exception) { null }
 
     private fun proxyFor(socksPort: Int?): Proxy? =

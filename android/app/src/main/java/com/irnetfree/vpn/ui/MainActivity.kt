@@ -19,8 +19,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -41,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var store: Store
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Appearance.load(this)
         runCatching { enableEdgeToEdge() }
         // The link or shared text this activity was started with — read ONCE: a
         // recreate (the crash screen's button, the system) brings the same intent
@@ -83,8 +89,20 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = darkColorScheme(primary = PRIMARY, secondary = PRIMARY, background = BG, surface = CARD,
-        onPrimary = ON_PRIMARY, onBackground = TXT, onSurface = TXT, surfaceVariant = CARD2, outline = STROKE)) {
+    val dark = Appearance.dark
+    val view = LocalView.current
+    val window = (LocalContext.current as? ComponentActivity)?.window
+    SideEffect {
+        if (window != null) WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+    val scheme = if (dark) darkColorScheme() else lightColorScheme()
+    MaterialTheme(typography = remember(I18n.rtl) { cityType(I18n.rtl) },
+        colorScheme = scheme.copy(primary = PRIMARY, secondary = PRIMARY, background = BG, surface = CARD,
+            onPrimary = ON_PRIMARY, onSecondary = ON_PRIMARY, onBackground = TXT, onSurface = TXT,
+            surfaceVariant = CARD2, onSurfaceVariant = TXT2, error = BAD, outline = MUTED, outlineVariant = STROKE)) {
         // Persian reads right to left: the whole app is laid out that way, and a
         // language switch (I18n.rtl is a Compose state) turns it at once.
         CompositionLocalProvider(LocalLayoutDirection provides (if (I18n.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr)) {
@@ -109,11 +127,9 @@ private fun CrashScreen(text: String, onClear: () -> Unit) {
 // A phone carries four; the desktop's Chain, Proxy Pool, Routing, Logs and
 // Settings live behind More (the design doc: "8 sidebar sections, a phone can
 // carry 4").
-private enum class Tab(val labelKey: String, val icon: ImageVector) {
-    HOME("nav.home", Icons.Filled.PowerSettingsNew),
-    SERVERS("nav.servers", Icons.Filled.Dns),
-    SUBS("nav.subs", Icons.Filled.CloudDownload),
-    MORE("nav.more", Icons.Filled.Menu)
+private enum class Tab(val labelKey: String, val icon: String) {
+    HOME("nav.home", "home"), SERVERS("nav.servers", "servers"),
+    SUBS("city.subscriptions", "cloud"), MORE("nav.more", "menu")
 }
 
 @Composable
@@ -157,13 +173,20 @@ private fun App(store: Store) {
     }, bottomBar = {
         Column {
             HorizontalDivider(color = STROKE)
-            NavigationBar(containerColor = BG2, tonalElevation = 0.dp) {
+            Row(Modifier.fillMaxWidth().background(BG2).navigationBarsPadding()) {
                 Tab.values().forEach { tb ->
-                    NavigationBarItem(selected = tab == tb, onClick = { tab = tb; more = null },
-                        icon = { Icon(tb.icon, null, Modifier.size(20.dp)) },
-                        label = { Text(t(tb.labelKey), fontSize = 9.sp, fontFamily = MONO, letterSpacing = 0.1.em) },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = PRIMARY, selectedTextColor = PRIMARY,
-                            indicatorColor = PRIMARY_TINT, unselectedIconColor = MUTED2, unselectedTextColor = MUTED2))
+                    val active = tab == tb
+                    val tint = if (active) PRIMARY else MUTED
+                    Column(Modifier.weight(1f).selectable(active, role = Role.Tab) { tab = tb; more = null }
+                        .padding(bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(38.dp,3.dp).background(if (active && Appearance.dark) PRIMARY else BG2, CircleShape))
+                        Spacer(Modifier.height(6.dp))
+                        Box(Modifier.size(54.dp,30.dp).background(if (active && !Appearance.dark) PRIMARY_TINT else BG2, CircleShape),
+                            contentAlignment = Alignment.Center) { CityIcon(tb.icon,tint) }
+                        Text(t(tb.labelKey), fontSize = 11.sp, lineHeight = 19.sp, color = tint,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
