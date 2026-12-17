@@ -106,7 +106,11 @@ function buildIpk({ root = ROOT, outDir = path.join(ROOT, 'dist'), version, mtim
     data.push({ name, data: lf ? lfBytes(abs) : fs.readFileSync(abs), mode });
   };
 
-  for (const top of ['src', 'assets']) for (const f of walk(path.join(root, top))) file(`${PREFIX}/${top}/${f.rel}`, f.abs, 0o644);
+  for (const top of ['src', 'assets']) for (const f of walk(path.join(root, top))) {
+    // Keep the desktop illustration archive out of router flash.
+    if (top === 'assets' && /^windows-city\.(bin|json)$/.test(f.rel)) continue;
+    file(`${PREFIX}/${top}/${f.rel}`, f.abs, 0o644);
+  }
   file(`${PREFIX}/package.json`, path.join(root, 'package.json'), 0o644);
 
   const F = (n) => path.join(root, 'openwrt', 'files', n);

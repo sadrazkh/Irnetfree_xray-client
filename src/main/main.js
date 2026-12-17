@@ -672,6 +672,10 @@ function createWindow() {
     return { action: 'deny' };
   });
 
+  if (process.platform === 'win32') {
+    mainWindow.setMini = require('./windowsCity').windowModes(mainWindow, require('electron').screen);
+    mainWindow.setMini(getSettings().uiMode === 'mini');
+  }
   mainWindow.loadFile(APP_PAGE);
 
   // the traffic meter follows the window: fast while shown, slow while hidden
@@ -3600,6 +3604,16 @@ function registerIpc() {
       return ipInfo(s.socksPort);
     }
     return ipInfo(null);
+  });
+
+  ipcMain.handle('win:city', (e, code, name, night) => {
+    if (process.platform !== 'win32' || !mainWindow || e.sender !== mainWindow.webContents) return null;
+    return require('./windowsCity').cityArt(code, name, night === true);
+  });
+  ipcMain.on('win:mini', (e, enabled) => {
+    if (mainWindow && mainWindow.setMini && e.sender === mainWindow.webContents && typeof enabled === 'boolean') {
+      mainWindow.setMini(enabled);
+    }
   });
 
   // window controls

@@ -1,0 +1,2419 @@
+[
+  {
+    "country": "NL",
+    "name": "Amsterdam",
+    "fa": "آمستردام",
+    "aliases": [],
+    "offsets": [
+      0,
+      5631,
+      11637
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Paris",
+    "fa": "پاریس",
+    "aliases": [],
+    "offsets": [
+      11637,
+      17078,
+      22909
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "London",
+    "fa": "لندن",
+    "aliases": [],
+    "offsets": [
+      22909,
+      28083,
+      33631
+    ]
+  },
+  {
+    "country": "TR",
+    "name": "Istanbul",
+    "fa": "استانبول",
+    "aliases": [
+      "İstanbul"
+    ],
+    "offsets": [
+      33631,
+      37897,
+      42519
+    ]
+  },
+  {
+    "country": "JP",
+    "name": "Tokyo",
+    "fa": "توکیو",
+    "aliases": [
+      "Tokyo-to"
+    ],
+    "offsets": [
+      42519,
+      45201,
+      48244
+    ]
+  },
+  {
+    "country": "AE",
+    "name": "Dubai",
+    "fa": "دبی",
+    "aliases": [
+      "Dubayy"
+    ],
+    "offsets": [
+      48244,
+      53307,
+      58766
+    ]
+  },
+  {
+    "country": "US",
+    "name": "New York",
+    "fa": "نیویورک",
+    "aliases": [
+      "New York City",
+      "NYC",
+      "Manhattan"
+    ],
+    "offsets": [
+      58766,
+      64072,
+      69816
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Berlin",
+    "fa": "برلین",
+    "aliases": [],
+    "offsets": [
+      69816,
+      73486,
+      77574
+    ]
+  },
+  {
+    "country": "CA",
+    "name": "Toronto",
+    "fa": "تورنتو",
+    "aliases": [],
+    "offsets": [
+      77574,
+      82425,
+      87691
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Frankfurt",
+    "fa": "فرانکفورت",
+    "aliases": [
+      "Frankfurt am Main",
+      "Frankfurt Main"
+    ],
+    "offsets": [
+      87691,
+      92464,
+      97639
+    ]
+  },
+  {
+    "country": "AU",
+    "name": "Sydney",
+    "fa": "سیدنی",
+    "aliases": [],
+    "offsets": [
+      97639,
+      101412,
+      105576
+    ]
+  },
+  {
+    "country": "SG",
+    "name": "Singapore",
+    "fa": "سنگاپور",
+    "aliases": [],
+    "offsets": [
+      105576,
+      109371,
+      113562
+    ]
+  },
+  {
+    "country": "FI",
+    "name": "Helsinki",
+    "fa": "هلسینکی",
+    "aliases": [
+      "Helsingfors"
+    ],
+    "offsets": [
+      113562,
+      117401,
+      121627
+    ]
+  },
+  {
+    "country": "US",
+    "name": "San Francisco",
+    "fa": "سان‌فرانسیسکو",
+    "aliases": [],
+    "offsets": [
+      121627,
+      124955,
+      128725
+    ]
+  },
+  {
+    "country": "SE",
+    "name": "Stockholm",
+    "fa": "استکهلم",
+    "aliases": [],
+    "offsets": [
+      128725,
+      133690,
+      139054
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Tehran",
+    "fa": "تهران",
+    "aliases": [
+      "Teheran"
+    ],
+    "offsets": [
+      139054,
+      141870,
+      145094
+    ]
+  },
+  {
+    "country": "NL",
+    "name": "Rotterdam",
+    "fa": "روتردام",
+    "aliases": [],
+    "offsets": [
+      145094,
+      149558,
+      154454
+    ]
+  },
+  {
+    "country": "NL",
+    "name": "The Hague",
+    "fa": "لاهه",
+    "aliases": [
+      "Den Haag",
+      "s-Gravenhage"
+    ],
+    "offsets": [
+      154454,
+      160288,
+      166514
+    ]
+  },
+  {
+    "country": "NL",
+    "name": "Utrecht",
+    "fa": "اوترخت",
+    "aliases": [],
+    "offsets": [
+      166514,
+      171684,
+      177271
+    ]
+  },
+  {
+    "country": "NL",
+    "name": "Dronten",
+    "fa": "درونتن",
+    "aliases": [],
+    "offsets": [
+      177271,
+      179941,
+      183023
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Marseille",
+    "fa": "مارسی",
+    "aliases": [],
+    "offsets": [
+      183023,
+      186634,
+      190638
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Lyon",
+    "fa": "لیون",
+    "aliases": [],
+    "offsets": [
+      190638,
+      194718,
+      199213
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Strasbourg",
+    "fa": "استراسبورگ",
+    "aliases": [],
+    "offsets": [
+      199213,
+      204214,
+      209617
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Roubaix",
+    "fa": "روبه",
+    "aliases": [],
+    "offsets": [
+      209617,
+      213384,
+      217576
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Gravelines",
+    "fa": "گراولین",
+    "aliases": [],
+    "offsets": [
+      217576,
+      222246,
+      227306
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Nice",
+    "fa": "نیس",
+    "aliases": [],
+    "offsets": [
+      227306,
+      231541,
+      236165
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Manchester",
+    "fa": "منچستر",
+    "aliases": [],
+    "offsets": [
+      236165,
+      240360,
+      244974
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Birmingham",
+    "fa": "بیرمنگام",
+    "aliases": [],
+    "offsets": [
+      244974,
+      249889,
+      255203
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Edinburgh",
+    "fa": "ادینبرو",
+    "aliases": [],
+    "offsets": [
+      255203,
+      258381,
+      261925
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Glasgow",
+    "fa": "گلاسگو",
+    "aliases": [],
+    "offsets": [
+      261925,
+      265937,
+      270323
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Slough",
+    "fa": "اسلاو",
+    "aliases": [],
+    "offsets": [
+      270323,
+      273051,
+      276205
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Portsmouth",
+    "fa": "پورتسموث",
+    "aliases": [],
+    "offsets": [
+      276205,
+      279657,
+      283503
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Munich",
+    "fa": "مونیخ",
+    "aliases": [
+      "München",
+      "Muenchen"
+    ],
+    "offsets": [
+      283503,
+      286575,
+      290068
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Hamburg",
+    "fa": "هامبورگ",
+    "aliases": [],
+    "offsets": [
+      290068,
+      294931,
+      300241
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Düsseldorf",
+    "fa": "دوسلدورف",
+    "aliases": [
+      "Duesseldorf"
+    ],
+    "offsets": [
+      300241,
+      304608,
+      309371
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Cologne",
+    "fa": "کلن",
+    "aliases": [
+      "Köln",
+      "Koeln"
+    ],
+    "offsets": [
+      309371,
+      314117,
+      319280
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Nuremberg",
+    "fa": "نورنبرگ",
+    "aliases": [
+      "Nürnberg",
+      "Nuernberg"
+    ],
+    "offsets": [
+      319280,
+      324120,
+      329313
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Falkenstein",
+    "fa": "فالکنشتاین",
+    "aliases": [
+      "Falkenstein Vogtland"
+    ],
+    "offsets": [
+      329313,
+      332557,
+      336199
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Karlsruhe",
+    "fa": "کارلسروهه",
+    "aliases": [],
+    "offsets": [
+      336199,
+      339546,
+      343295
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Stuttgart",
+    "fa": "اشتوتگارت",
+    "aliases": [],
+    "offsets": [
+      343295,
+      345946,
+      348973
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Darmstadt",
+    "fa": "دارمشتات",
+    "aliases": [],
+    "offsets": [
+      348973,
+      352144,
+      355716
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Leipzig",
+    "fa": "لایپزیگ",
+    "aliases": [],
+    "offsets": [
+      355716,
+      359690,
+      364081
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Los Angeles",
+    "fa": "لس‌آنجلس",
+    "aliases": [
+      "LA"
+    ],
+    "offsets": [
+      364081,
+      367454,
+      371244
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Chicago",
+    "fa": "شیکاگو",
+    "aliases": [],
+    "offsets": [
+      371244,
+      375919,
+      381037
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Miami",
+    "fa": "میامی",
+    "aliases": [],
+    "offsets": [
+      381037,
+      384497,
+      388386
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Seattle",
+    "fa": "سیاتل",
+    "aliases": [],
+    "offsets": [
+      388386,
+      392434,
+      396893
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Dallas",
+    "fa": "دالاس",
+    "aliases": [],
+    "offsets": [
+      396893,
+      400679,
+      404886
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Houston",
+    "fa": "هیوستون",
+    "aliases": [],
+    "offsets": [
+      404886,
+      408370,
+      412224
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Atlanta",
+    "fa": "آتلانتا",
+    "aliases": [],
+    "offsets": [
+      412224,
+      415904,
+      420007
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Denver",
+    "fa": "دنور",
+    "aliases": [],
+    "offsets": [
+      420007,
+      422795,
+      425994
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Boston",
+    "fa": "بوستون",
+    "aliases": [],
+    "offsets": [
+      425994,
+      430639,
+      435679
+    ]
+  },
+  {
+    "country": "US",
+    "name": "San Jose",
+    "fa": "سن‌خوزه",
+    "aliases": [],
+    "offsets": [
+      435679,
+      438767,
+      442246
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Santa Clara",
+    "fa": "سانتا کلارا",
+    "aliases": [],
+    "offsets": [
+      442246,
+      445193,
+      448526
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Ashburn",
+    "fa": "اشبرن",
+    "aliases": [],
+    "offsets": [
+      448526,
+      451408,
+      454648
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Reston",
+    "fa": "رستون",
+    "aliases": [],
+    "offsets": [
+      454648,
+      459079,
+      463887
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Washington",
+    "fa": "واشینگتن",
+    "aliases": [
+      "Washington DC"
+    ],
+    "offsets": [
+      463887,
+      466453,
+      469433
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Phoenix",
+    "fa": "فینیکس",
+    "aliases": [],
+    "offsets": [
+      469433,
+      471679,
+      474302
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Las Vegas",
+    "fa": "لاس‌وگاس",
+    "aliases": [],
+    "offsets": [
+      474302,
+      477006,
+      480127
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Newark",
+    "fa": "نیوآرک",
+    "aliases": [],
+    "offsets": [
+      480127,
+      484065,
+      488389
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Secaucus",
+    "fa": "سیکاکس",
+    "aliases": [],
+    "offsets": [
+      488389,
+      491728,
+      495516
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Portland",
+    "fa": "پورتلند",
+    "aliases": [],
+    "offsets": [
+      495516,
+      498995,
+      502907
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Salt Lake City",
+    "fa": "سالت لیک سیتی",
+    "aliases": [],
+    "offsets": [
+      502907,
+      505695,
+      508906
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Buffalo",
+    "fa": "بافلو",
+    "aliases": [],
+    "offsets": [
+      508906,
+      512909,
+      517317
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Piscataway",
+    "fa": "پیسکتاوی",
+    "aliases": [],
+    "offsets": [
+      517317,
+      520355,
+      523757
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Kansas City",
+    "fa": "کانزاس سیتی",
+    "aliases": [],
+    "offsets": [
+      523757,
+      526853,
+      530359
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Honolulu",
+    "fa": "هونولولو",
+    "aliases": [],
+    "offsets": [
+      530359,
+      534602,
+      539254
+    ]
+  },
+  {
+    "country": "CA",
+    "name": "Montreal",
+    "fa": "مونترال",
+    "aliases": [
+      "Montréal"
+    ],
+    "offsets": [
+      539254,
+      542464,
+      546070
+    ]
+  },
+  {
+    "country": "CA",
+    "name": "Vancouver",
+    "fa": "ونکوور",
+    "aliases": [],
+    "offsets": [
+      546070,
+      549861,
+      554044
+    ]
+  },
+  {
+    "country": "CA",
+    "name": "Calgary",
+    "fa": "کلگری",
+    "aliases": [],
+    "offsets": [
+      554044,
+      557910,
+      562154
+    ]
+  },
+  {
+    "country": "CA",
+    "name": "Ottawa",
+    "fa": "اتاوا",
+    "aliases": [],
+    "offsets": [
+      562154,
+      566031,
+      570277
+    ]
+  },
+  {
+    "country": "CA",
+    "name": "Beauharnois",
+    "fa": "بوآرنوآ",
+    "aliases": [],
+    "offsets": [
+      570277,
+      573958,
+      578036
+    ]
+  },
+  {
+    "country": "TR",
+    "name": "Ankara",
+    "fa": "آنکارا",
+    "aliases": [],
+    "offsets": [
+      578036,
+      580647,
+      583646
+    ]
+  },
+  {
+    "country": "TR",
+    "name": "Izmir",
+    "fa": "ازمیر",
+    "aliases": [],
+    "offsets": [
+      583646,
+      587218,
+      591180
+    ]
+  },
+  {
+    "country": "TR",
+    "name": "Bursa",
+    "fa": "بورسا",
+    "aliases": [],
+    "offsets": [
+      591180,
+      594640,
+      598526
+    ]
+  },
+  {
+    "country": "TR",
+    "name": "Antalya",
+    "fa": "آنتالیا",
+    "aliases": [],
+    "offsets": [
+      598526,
+      601998,
+      605856
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Shiraz",
+    "fa": "شیراز",
+    "aliases": [],
+    "offsets": [
+      605856,
+      608533,
+      611570
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Isfahan",
+    "fa": "اصفهان",
+    "aliases": [
+      "Esfahan"
+    ],
+    "offsets": [
+      611570,
+      614594,
+      618024
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Tabriz",
+    "fa": "تبریز",
+    "aliases": [],
+    "offsets": [
+      618024,
+      621727,
+      625864
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Mashhad",
+    "fa": "مشهد",
+    "aliases": [],
+    "offsets": [
+      625864,
+      628931,
+      632394
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Karaj",
+    "fa": "کرج",
+    "aliases": [],
+    "offsets": [
+      632394,
+      635789,
+      639595
+    ]
+  },
+  {
+    "country": "AE",
+    "name": "Abu Dhabi",
+    "fa": "ابوظبی",
+    "aliases": [
+      "Abu Zaby"
+    ],
+    "offsets": [
+      639595,
+      644007,
+      648794
+    ]
+  },
+  {
+    "country": "FI",
+    "name": "Espoo",
+    "fa": "اسپو",
+    "aliases": [],
+    "offsets": [
+      648794,
+      651215,
+      654071
+    ]
+  },
+  {
+    "country": "FI",
+    "name": "Turku",
+    "fa": "تورکو",
+    "aliases": [],
+    "offsets": [
+      654071,
+      658551,
+      663383
+    ]
+  },
+  {
+    "country": "SE",
+    "name": "Gothenburg",
+    "fa": "گوتنبرگ",
+    "aliases": [
+      "Göteborg"
+    ],
+    "offsets": [
+      663383,
+      666880,
+      670743
+    ]
+  },
+  {
+    "country": "SE",
+    "name": "Malmö",
+    "fa": "مالمو",
+    "aliases": [],
+    "offsets": [
+      670743,
+      674148,
+      677914
+    ]
+  },
+  {
+    "country": "NO",
+    "name": "Oslo",
+    "fa": "اسلو",
+    "aliases": [],
+    "offsets": [
+      677914,
+      681357,
+      685197
+    ]
+  },
+  {
+    "country": "DK",
+    "name": "Copenhagen",
+    "fa": "کپنهاگ",
+    "aliases": [
+      "København"
+    ],
+    "offsets": [
+      685197,
+      690287,
+      695783
+    ]
+  },
+  {
+    "country": "IS",
+    "name": "Reykjavik",
+    "fa": "ریکیاویک",
+    "aliases": [],
+    "offsets": [
+      695783,
+      698432,
+      701482
+    ]
+  },
+  {
+    "country": "IE",
+    "name": "Dublin",
+    "fa": "دوبلین",
+    "aliases": [],
+    "offsets": [
+      701482,
+      706245,
+      711403
+    ]
+  },
+  {
+    "country": "CH",
+    "name": "Zurich",
+    "fa": "زوریخ",
+    "aliases": [
+      "Zuerich"
+    ],
+    "offsets": [
+      711403,
+      715302,
+      719582
+    ]
+  },
+  {
+    "country": "CH",
+    "name": "Geneva",
+    "fa": "ژنو",
+    "aliases": [
+      "Genève"
+    ],
+    "offsets": [
+      719582,
+      723384,
+      727560
+    ]
+  },
+  {
+    "country": "CH",
+    "name": "Basel",
+    "fa": "بازل",
+    "aliases": [],
+    "offsets": [
+      727560,
+      732712,
+      738206
+    ]
+  },
+  {
+    "country": "AT",
+    "name": "Vienna",
+    "fa": "وین",
+    "aliases": [
+      "Wien"
+    ],
+    "offsets": [
+      738206,
+      742201,
+      746567
+    ]
+  },
+  {
+    "country": "AT",
+    "name": "Graz",
+    "fa": "گراتس",
+    "aliases": [],
+    "offsets": [
+      746567,
+      749034,
+      751943
+    ]
+  },
+  {
+    "country": "BE",
+    "name": "Brussels",
+    "fa": "بروکسل",
+    "aliases": [
+      "Bruxelles",
+      "Brussel"
+    ],
+    "offsets": [
+      751943,
+      754378,
+      757224
+    ]
+  },
+  {
+    "country": "BE",
+    "name": "Antwerp",
+    "fa": "آنتورپ",
+    "aliases": [
+      "Antwerpen"
+    ],
+    "offsets": [
+      757224,
+      762454,
+      768109
+    ]
+  },
+  {
+    "country": "LU",
+    "name": "Luxembourg",
+    "fa": "لوکزامبورگ",
+    "aliases": [
+      "Luxembourg City"
+    ],
+    "offsets": [
+      768109,
+      771203,
+      774652
+    ]
+  },
+  {
+    "country": "ES",
+    "name": "Madrid",
+    "fa": "مادرید",
+    "aliases": [],
+    "offsets": [
+      774652,
+      777318,
+      780413
+    ]
+  },
+  {
+    "country": "ES",
+    "name": "Barcelona",
+    "fa": "بارسلونا",
+    "aliases": [],
+    "offsets": [
+      780413,
+      784118,
+      788240
+    ]
+  },
+  {
+    "country": "ES",
+    "name": "Valencia",
+    "fa": "والنسیا",
+    "aliases": [],
+    "offsets": [
+      788240,
+      792058,
+      796254
+    ]
+  },
+  {
+    "country": "PT",
+    "name": "Lisbon",
+    "fa": "لیسبون",
+    "aliases": [
+      "Lisboa"
+    ],
+    "offsets": [
+      796254,
+      800639,
+      805427
+    ]
+  },
+  {
+    "country": "PT",
+    "name": "Porto",
+    "fa": "پورتو",
+    "aliases": [],
+    "offsets": [
+      805427,
+      809572,
+      814103
+    ]
+  },
+  {
+    "country": "IT",
+    "name": "Milan",
+    "fa": "میلان",
+    "aliases": [
+      "Milano"
+    ],
+    "offsets": [
+      814103,
+      818478,
+      823216
+    ]
+  },
+  {
+    "country": "IT",
+    "name": "Rome",
+    "fa": "رم",
+    "aliases": [
+      "Roma"
+    ],
+    "offsets": [
+      823216,
+      827347,
+      831871
+    ]
+  },
+  {
+    "country": "IT",
+    "name": "Venice",
+    "fa": "ونیز",
+    "aliases": [
+      "Venezia"
+    ],
+    "offsets": [
+      831871,
+      836963,
+      842449
+    ]
+  },
+  {
+    "country": "IT",
+    "name": "Turin",
+    "fa": "تورین",
+    "aliases": [
+      "Torino"
+    ],
+    "offsets": [
+      842449,
+      845813,
+      849594
+    ]
+  },
+  {
+    "country": "PL",
+    "name": "Warsaw",
+    "fa": "ورشو",
+    "aliases": [
+      "Warszawa"
+    ],
+    "offsets": [
+      849594,
+      853269,
+      857359
+    ]
+  },
+  {
+    "country": "PL",
+    "name": "Kraków",
+    "fa": "کراکوف",
+    "aliases": [
+      "Cracow"
+    ],
+    "offsets": [
+      857359,
+      861760,
+      866610
+    ]
+  },
+  {
+    "country": "CZ",
+    "name": "Prague",
+    "fa": "پراگ",
+    "aliases": [
+      "Praha"
+    ],
+    "offsets": [
+      866610,
+      870953,
+      875690
+    ]
+  },
+  {
+    "country": "HU",
+    "name": "Budapest",
+    "fa": "بوداپست",
+    "aliases": [],
+    "offsets": [
+      875690,
+      879433,
+      883572
+    ]
+  },
+  {
+    "country": "RO",
+    "name": "Bucharest",
+    "fa": "بخارست",
+    "aliases": [
+      "București"
+    ],
+    "offsets": [
+      883572,
+      887152,
+      891129
+    ]
+  },
+  {
+    "country": "BG",
+    "name": "Sofia",
+    "fa": "صوفیه",
+    "aliases": [],
+    "offsets": [
+      891129,
+      894136,
+      897540
+    ]
+  },
+  {
+    "country": "GR",
+    "name": "Athens",
+    "fa": "آتن",
+    "aliases": [
+      "Athina"
+    ],
+    "offsets": [
+      897540,
+      899881,
+      902631
+    ]
+  },
+  {
+    "country": "RS",
+    "name": "Belgrade",
+    "fa": "بلگراد",
+    "aliases": [
+      "Beograd"
+    ],
+    "offsets": [
+      902631,
+      906882,
+      911486
+    ]
+  },
+  {
+    "country": "UA",
+    "name": "Kyiv",
+    "fa": "کی‌یف",
+    "aliases": [
+      "Kiev"
+    ],
+    "offsets": [
+      911486,
+      914418,
+      917755
+    ]
+  },
+  {
+    "country": "RU",
+    "name": "Moscow",
+    "fa": "مسکو",
+    "aliases": [
+      "Moskva"
+    ],
+    "offsets": [
+      917755,
+      922007,
+      926601
+    ]
+  },
+  {
+    "country": "RU",
+    "name": "Saint Petersburg",
+    "fa": "سن پترزبورگ",
+    "aliases": [
+      "St Petersburg",
+      "Sankt Peterburg"
+    ],
+    "offsets": [
+      926601,
+      932437,
+      938653
+    ]
+  },
+  {
+    "country": "LV",
+    "name": "Riga",
+    "fa": "ریگا",
+    "aliases": [],
+    "offsets": [
+      938653,
+      943442,
+      948638
+    ]
+  },
+  {
+    "country": "LT",
+    "name": "Vilnius",
+    "fa": "ویلنیوس",
+    "aliases": [],
+    "offsets": [
+      948638,
+      952046,
+      955831
+    ]
+  },
+  {
+    "country": "EE",
+    "name": "Tallinn",
+    "fa": "تالین",
+    "aliases": [],
+    "offsets": [
+      955831,
+      958903,
+      962376
+    ]
+  },
+  {
+    "country": "GE",
+    "name": "Tbilisi",
+    "fa": "تفلیس",
+    "aliases": [],
+    "offsets": [
+      962376,
+      966864,
+      971770
+    ]
+  },
+  {
+    "country": "AM",
+    "name": "Yerevan",
+    "fa": "ایروان",
+    "aliases": [],
+    "offsets": [
+      971770,
+      974740,
+      978119
+    ]
+  },
+  {
+    "country": "AZ",
+    "name": "Baku",
+    "fa": "باکو",
+    "aliases": [],
+    "offsets": [
+      978119,
+      982012,
+      986264
+    ]
+  },
+  {
+    "country": "KZ",
+    "name": "Almaty",
+    "fa": "آلماتی",
+    "aliases": [],
+    "offsets": [
+      986264,
+      989356,
+      992845
+    ]
+  },
+  {
+    "country": "IL",
+    "name": "Tel Aviv",
+    "fa": "تل‌آویو",
+    "aliases": [
+      "Tel Aviv Yafo"
+    ],
+    "offsets": [
+      992845,
+      996300,
+      1000133
+    ]
+  },
+  {
+    "country": "QA",
+    "name": "Doha",
+    "fa": "دوحه",
+    "aliases": [],
+    "offsets": [
+      1000133,
+      1003699,
+      1007672
+    ]
+  },
+  {
+    "country": "BH",
+    "name": "Manama",
+    "fa": "منامه",
+    "aliases": [],
+    "offsets": [
+      1007672,
+      1011080,
+      1014908
+    ]
+  },
+  {
+    "country": "SA",
+    "name": "Riyadh",
+    "fa": "ریاض",
+    "aliases": [],
+    "offsets": [
+      1014908,
+      1017671,
+      1020861
+    ]
+  },
+  {
+    "country": "IN",
+    "name": "Mumbai",
+    "fa": "بمبئی",
+    "aliases": [
+      "Bombay"
+    ],
+    "offsets": [
+      1020861,
+      1025146,
+      1029796
+    ]
+  },
+  {
+    "country": "IN",
+    "name": "Chennai",
+    "fa": "چنای",
+    "aliases": [],
+    "offsets": [
+      1029796,
+      1033546,
+      1037680
+    ]
+  },
+  {
+    "country": "IN",
+    "name": "Bengaluru",
+    "fa": "بنگلور",
+    "aliases": [
+      "Bangalore"
+    ],
+    "offsets": [
+      1037680,
+      1040407,
+      1043528
+    ]
+  },
+  {
+    "country": "IN",
+    "name": "New Delhi",
+    "fa": "دهلی نو",
+    "aliases": [
+      "Delhi"
+    ],
+    "offsets": [
+      1043528,
+      1047090,
+      1051028
+    ]
+  },
+  {
+    "country": "JP",
+    "name": "Osaka",
+    "fa": "اوساکا",
+    "aliases": [],
+    "offsets": [
+      1051028,
+      1055084,
+      1059536
+    ]
+  },
+  {
+    "country": "JP",
+    "name": "Yokohama",
+    "fa": "یوکوهاما",
+    "aliases": [],
+    "offsets": [
+      1059536,
+      1064194,
+      1069294
+    ]
+  },
+  {
+    "country": "KR",
+    "name": "Seoul",
+    "fa": "سئول",
+    "aliases": [],
+    "offsets": [
+      1069294,
+      1072732,
+      1076567
+    ]
+  },
+  {
+    "country": "HK",
+    "name": "Hong Kong",
+    "fa": "هنگ‌کنگ",
+    "aliases": [
+      "Kowloon",
+      "Central"
+    ],
+    "offsets": [
+      1076567,
+      1080169,
+      1084159
+    ]
+  },
+  {
+    "country": "TW",
+    "name": "Taipei",
+    "fa": "تایپه",
+    "aliases": [
+      "Taipei City"
+    ],
+    "offsets": [
+      1084159,
+      1086851,
+      1089971
+    ]
+  },
+  {
+    "country": "MY",
+    "name": "Kuala Lumpur",
+    "fa": "کوالالامپور",
+    "aliases": [],
+    "offsets": [
+      1089971,
+      1092493,
+      1095383
+    ]
+  },
+  {
+    "country": "TH",
+    "name": "Bangkok",
+    "fa": "بانکوک",
+    "aliases": [],
+    "offsets": [
+      1095383,
+      1099797,
+      1104621
+    ]
+  },
+  {
+    "country": "ID",
+    "name": "Jakarta",
+    "fa": "جاکارتا",
+    "aliases": [],
+    "offsets": [
+      1104621,
+      1107116,
+      1110006
+    ]
+  },
+  {
+    "country": "PH",
+    "name": "Manila",
+    "fa": "مانیل",
+    "aliases": [],
+    "offsets": [
+      1110006,
+      1113610,
+      1117608
+    ]
+  },
+  {
+    "country": "VN",
+    "name": "Ho Chi Minh City",
+    "fa": "هوشی‌مین",
+    "aliases": [
+      "Saigon",
+      "Ho Chi Minh"
+    ],
+    "offsets": [
+      1117608,
+      1121345,
+      1125484
+    ]
+  },
+  {
+    "country": "AU",
+    "name": "Melbourne",
+    "fa": "ملبورن",
+    "aliases": [],
+    "offsets": [
+      1125484,
+      1130220,
+      1135381
+    ]
+  },
+  {
+    "country": "AU",
+    "name": "Perth",
+    "fa": "پرت",
+    "aliases": [],
+    "offsets": [
+      1135381,
+      1140211,
+      1145425
+    ]
+  },
+  {
+    "country": "NZ",
+    "name": "Auckland",
+    "fa": "اوکلند",
+    "aliases": [],
+    "offsets": [
+      1145425,
+      1148788,
+      1152549
+    ]
+  },
+  {
+    "country": "BR",
+    "name": "São Paulo",
+    "fa": "سائو پائولو",
+    "aliases": [],
+    "offsets": [
+      1152549,
+      1156089,
+      1160059
+    ]
+  },
+  {
+    "country": "BR",
+    "name": "Rio de Janeiro",
+    "fa": "ریو دو ژانیرو",
+    "aliases": [],
+    "offsets": [
+      1160059,
+      1163483,
+      1167313
+    ]
+  },
+  {
+    "country": "MX",
+    "name": "Mexico City",
+    "fa": "مکزیکوسیتی",
+    "aliases": [
+      "Ciudad de Mexico"
+    ],
+    "offsets": [
+      1167313,
+      1170060,
+      1173224
+    ]
+  },
+  {
+    "country": "ZA",
+    "name": "Johannesburg",
+    "fa": "ژوهانسبورگ",
+    "aliases": [],
+    "offsets": [
+      1173224,
+      1175920,
+      1179025
+    ]
+  },
+  {
+    "country": "ZA",
+    "name": "Cape Town",
+    "fa": "کیپ تاون",
+    "aliases": [
+      "Kaapstad"
+    ],
+    "offsets": [
+      1179025,
+      1183036,
+      1187463
+    ]
+  },
+  {
+    "country": "NL",
+    "name": "Eindhoven",
+    "fa": "آیندهوون",
+    "aliases": [
+      "Eindhoven City"
+    ],
+    "offsets": [
+      1187463,
+      1189868,
+      1192685
+    ]
+  },
+  {
+    "country": "NL",
+    "name": "Haarlem",
+    "fa": "هارلم",
+    "aliases": [],
+    "offsets": [
+      1192685,
+      1197846,
+      1203393
+    ]
+  },
+  {
+    "country": "NL",
+    "name": "Groningen",
+    "fa": "خرونینگن",
+    "aliases": [],
+    "offsets": [
+      1203393,
+      1207261,
+      1211547
+    ]
+  },
+  {
+    "country": "NL",
+    "name": "Almere",
+    "fa": "آلمیره",
+    "aliases": [],
+    "offsets": [
+      1211547,
+      1215518,
+      1219860
+    ]
+  },
+  {
+    "country": "NL",
+    "name": "Meppel",
+    "fa": "مپل",
+    "aliases": [],
+    "offsets": [
+      1219860,
+      1223858,
+      1228272
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Bordeaux",
+    "fa": "بوردو",
+    "aliases": [],
+    "offsets": [
+      1228272,
+      1233708,
+      1239527
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Toulouse",
+    "fa": "تولوز",
+    "aliases": [],
+    "offsets": [
+      1239527,
+      1244905,
+      1250662
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Lille",
+    "fa": "لیل",
+    "aliases": [],
+    "offsets": [
+      1250662,
+      1255021,
+      1259770
+    ]
+  },
+  {
+    "country": "FR",
+    "name": "Nantes",
+    "fa": "نانت",
+    "aliases": [],
+    "offsets": [
+      1259770,
+      1263246,
+      1267101
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Liverpool",
+    "fa": "لیورپول",
+    "aliases": [],
+    "offsets": [
+      1267101,
+      1272140,
+      1277586
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Leeds",
+    "fa": "لیدز",
+    "aliases": [],
+    "offsets": [
+      1277586,
+      1281711,
+      1286217
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Bristol",
+    "fa": "بریستول",
+    "aliases": [],
+    "offsets": [
+      1286217,
+      1288573,
+      1291322
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Cardiff",
+    "fa": "کاردیف",
+    "aliases": [],
+    "offsets": [
+      1291322,
+      1296059,
+      1301214
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Belfast",
+    "fa": "بلفاست",
+    "aliases": [],
+    "offsets": [
+      1301214,
+      1305132,
+      1309427
+    ]
+  },
+  {
+    "country": "GB",
+    "name": "Cambridge",
+    "fa": "کمبریج",
+    "aliases": [],
+    "offsets": [
+      1309427,
+      1311897,
+      1314752
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Dresden",
+    "fa": "درسدن",
+    "aliases": [],
+    "offsets": [
+      1314752,
+      1320141,
+      1325871
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Hanover",
+    "fa": "هانوفر",
+    "aliases": [
+      "Hannover"
+    ],
+    "offsets": [
+      1325871,
+      1330157,
+      1334827
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Bremen",
+    "fa": "برمن",
+    "aliases": [],
+    "offsets": [
+      1334827,
+      1339296,
+      1344171
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Bonn",
+    "fa": "بن",
+    "aliases": [],
+    "offsets": [
+      1344171,
+      1347212,
+      1350654
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Dortmund",
+    "fa": "دورتموند",
+    "aliases": [],
+    "offsets": [
+      1350654,
+      1352904,
+      1355564
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Essen",
+    "fa": "اسن",
+    "aliases": [],
+    "offsets": [
+      1355564,
+      1358986,
+      1362790
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Mannheim",
+    "fa": "مانهایم",
+    "aliases": [],
+    "offsets": [
+      1362790,
+      1365581,
+      1368761
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Mainz",
+    "fa": "ماینتس",
+    "aliases": [],
+    "offsets": [
+      1368761,
+      1373732,
+      1379068
+    ]
+  },
+  {
+    "country": "DE",
+    "name": "Limburg an der Lahn",
+    "fa": "لیمبورگ",
+    "aliases": [
+      "Limburg"
+    ],
+    "offsets": [
+      1379068,
+      1383221,
+      1387769
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Philadelphia",
+    "fa": "فیلادلفیا",
+    "aliases": [
+      "Philly"
+    ],
+    "offsets": [
+      1387769,
+      1391907,
+      1396445
+    ]
+  },
+  {
+    "country": "US",
+    "name": "San Diego",
+    "fa": "سن‌دیگو",
+    "aliases": [],
+    "offsets": [
+      1396445,
+      1400444,
+      1404783
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Austin",
+    "fa": "آستین",
+    "aliases": [],
+    "offsets": [
+      1404783,
+      1409592,
+      1414821
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Detroit",
+    "fa": "دیترویت",
+    "aliases": [],
+    "offsets": [
+      1414821,
+      1419250,
+      1424017
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Minneapolis",
+    "fa": "مینیاپولیس",
+    "aliases": [],
+    "offsets": [
+      1424017,
+      1428531,
+      1433469
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Charlotte",
+    "fa": "شارلوت",
+    "aliases": [],
+    "offsets": [
+      1433469,
+      1436433,
+      1439766
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Orlando",
+    "fa": "اورلاندو",
+    "aliases": [],
+    "offsets": [
+      1439766,
+      1443861,
+      1448363
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Tampa",
+    "fa": "تمپا",
+    "aliases": [],
+    "offsets": [
+      1448363,
+      1451926,
+      1455889
+    ]
+  },
+  {
+    "country": "US",
+    "name": "St. Louis",
+    "fa": "سنت لوئیس",
+    "aliases": [
+      "Saint Louis"
+    ],
+    "offsets": [
+      1455889,
+      1459186,
+      1462873
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Pittsburgh",
+    "fa": "پیتسبرگ",
+    "aliases": [],
+    "offsets": [
+      1462873,
+      1466522,
+      1470612
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Baltimore",
+    "fa": "بالتیمور",
+    "aliases": [],
+    "offsets": [
+      1470612,
+      1475326,
+      1480451
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Fremont",
+    "fa": "فریمانت",
+    "aliases": [],
+    "offsets": [
+      1480451,
+      1483210,
+      1486359
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Hillsboro",
+    "fa": "هیلزبورو",
+    "aliases": [],
+    "offsets": [
+      1486359,
+      1488642,
+      1491353
+    ]
+  },
+  {
+    "country": "US",
+    "name": "Irvine",
+    "fa": "ارواین",
+    "aliases": [],
+    "offsets": [
+      1491353,
+      1494375,
+      1497794
+    ]
+  },
+  {
+    "country": "CA",
+    "name": "Edmonton",
+    "fa": "ادمونتون",
+    "aliases": [],
+    "offsets": [
+      1497794,
+      1500041,
+      1502675
+    ]
+  },
+  {
+    "country": "CA",
+    "name": "Quebec City",
+    "fa": "کبک",
+    "aliases": [
+      "Québec"
+    ],
+    "offsets": [
+      1502675,
+      1507111,
+      1511892
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Rasht",
+    "fa": "رشت",
+    "aliases": [],
+    "offsets": [
+      1511892,
+      1514910,
+      1518344
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Ahvaz",
+    "fa": "اهواز",
+    "aliases": [
+      "Ahwaz"
+    ],
+    "offsets": [
+      1518344,
+      1522920,
+      1527916
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Yazd",
+    "fa": "یزد",
+    "aliases": [],
+    "offsets": [
+      1527916,
+      1531199,
+      1534878
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Kerman",
+    "fa": "کرمان",
+    "aliases": [],
+    "offsets": [
+      1534878,
+      1538326,
+      1542183
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Qom",
+    "fa": "قم",
+    "aliases": [
+      "Ghom"
+    ],
+    "offsets": [
+      1542183,
+      1545306,
+      1548836
+    ]
+  },
+  {
+    "country": "IR",
+    "name": "Kish",
+    "fa": "کیش",
+    "aliases": [
+      "Kish Island"
+    ],
+    "offsets": [
+      1548836,
+      1552301,
+      1556159
+    ]
+  },
+  {
+    "country": "JP",
+    "name": "Kyoto",
+    "fa": "کیوتو",
+    "aliases": [],
+    "offsets": [
+      1556159,
+      1559047,
+      1562356
+    ]
+  },
+  {
+    "country": "AU",
+    "name": "Brisbane",
+    "fa": "بریزبن",
+    "aliases": [],
+    "offsets": [
+      1562356,
+      1566100,
+      1570190
+    ]
+  },
+  {
+    "country": "IN",
+    "name": "Hyderabad",
+    "fa": "حیدرآباد",
+    "aliases": [],
+    "offsets": [
+      1570190,
+      1574082,
+      1578403
+    ]
+  },
+  {
+    "country": "ES",
+    "name": "Seville",
+    "fa": "سویا",
+    "aliases": [
+      "Sevilla"
+    ],
+    "offsets": [
+      1578403,
+      1582617,
+      1587234
+    ]
+  },
+  {
+    "country": "",
+    "name": "",
+    "fa": "",
+    "aliases": [],
+    "offsets": [
+      1587234,
+      1589431,
+      1591925
+    ]
+  },
+  {
+    "country": "",
+    "name": "",
+    "fa": "",
+    "aliases": [],
+    "offsets": [
+      1591925,
+      1594113,
+      1596639
+    ]
+  },
+  {
+    "country": "",
+    "name": "",
+    "fa": "",
+    "aliases": [],
+    "offsets": [
+      1596639,
+      1598884,
+      1601500
+    ]
+  },
+  {
+    "country": "",
+    "name": "",
+    "fa": "",
+    "aliases": [],
+    "offsets": [
+      1601500,
+      1603864,
+      1606579
+    ]
+  },
+  {
+    "country": "",
+    "name": "",
+    "fa": "",
+    "aliases": [],
+    "offsets": [
+      1606579,
+      1608934,
+      1611646
+    ]
+  },
+  {
+    "country": "",
+    "name": "",
+    "fa": "",
+    "aliases": [],
+    "offsets": [
+      1611646,
+      1613671,
+      1616047
+    ]
+  },
+  {
+    "country": "",
+    "name": "",
+    "fa": "",
+    "aliases": [],
+    "offsets": [
+      1616047,
+      1618237,
+      1620814
+    ]
+  },
+  {
+    "country": "",
+    "name": "",
+    "fa": "",
+    "aliases": [],
+    "offsets": [
+      1620814,
+      1623036,
+      1625606
+    ]
+  }
+]

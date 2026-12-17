@@ -4,6 +4,7 @@ install.sh text eol=lf
 
 # Fonts are binary: autocrlf must never touch the bundled flag font, on any
 # checkout or CI runner (a converted byte makes it a font the browser rejects).
+assets/windows-city.bin binary
 *.woff2 binary
 *.woff binary
 
