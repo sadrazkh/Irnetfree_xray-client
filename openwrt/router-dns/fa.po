@@ -1,0 +1,77 @@
+msgid "Another DNS change is in progress."
+msgstr "تغییر دیگری در تنظیمات DNS در حال اجراست."
+
+msgid "Apply or discard pending DHCP edits in LuCI or SSH first."
+msgstr "ابتدا تغییرات ذخیره‌نشدهٔ DHCP را در پنل یا SSH اعمال یا لغو کنید."
+
+msgid "DNS settings changed. Refresh and review the current settings."
+msgstr "تنظیمات DNS تغییر کرده است. صفحه را تازه کنید و تنظیمات را دوباره بررسی کنید."
+
+msgid "Enter one or two distinct DNS server IP addresses."
+msgstr "یک یا دو نشانی IP متفاوت برای سرور DNS وارد کنید."
+
+msgid "This dnsmasq configuration needs manual administration in Network → DHCP and DNS."
+msgstr "این پیکربندی را باید در بخش «شبکه ← DHCP و DNS» به‌صورت دستی مدیریت کنید."
+
+msgid "Cannot verify the router state. Check DHCP and DNS before retrying."
+msgstr "وضعیت روتر قابل تأیید نیست. پیش از تلاش دوباره، تنظیمات DHCP و DNS را بررسی کنید."
+
+msgid "Change failed. Previous DNS settings restored."
+msgstr "تغییر ناموفق بود. تنظیمات قبلی DNS بازگردانده شد."
+
+msgid "Automatic recovery could not be verified. Check Network → DHCP and DNS now."
+msgstr "بازگردانی خودکار تأیید نشد. همین حالا بخش «شبکه ← DHCP و DNS» را بررسی کنید."
+
+msgid "Router DNS"
+msgstr "دی‌ان‌اس روتر"
+
+msgid "Keep current settings"
+msgstr "حفظ تنظیمات فعلی"
+
+msgid "Automatic (WAN)"
+msgstr "دریافت خودکار از WAN"
+
+msgid "Custom IP addresses"
+msgstr "نشانی‌های دلخواه"
+
+msgid "First DNS server"
+msgstr "سرور اول"
+
+msgid "Second DNS server (optional)"
+msgstr "سرور دوم (اختیاری)"
+
+msgid "Test current DNS"
+msgstr "آزمایش DNS فعلی"
+
+msgid "Apply and test"
+msgstr "اعمال و آزمایش"
+
+msgid "Restore previous settings"
+msgstr "بازگرداندن تنظیمات قبلی"
+
+msgid "Configured upstreams"
+msgstr "سرورهای تنظیم‌شده"
+
+msgid "Restart dnsmasq for all router DNS clients and check the three listed domains?"
+msgstr "سرویس dnsmasq برای همهٔ دستگاه‌هایی که از DNS روتر استفاده می‌کنند دوباره راه‌اندازی شود و سه دامنهٔ فهرست‌شده آزمایش شوند؟"
+
+msgid "Checking router DNS…"
+msgstr "در حال بررسی DNS روتر…"
+
+msgid "All DNS checks passed."
+msgstr "تمام آزمایش‌های DNS موفق بودند."
+
+msgid "DNS checks failed. Missing or non-public IPv4 answer."
+msgstr "آزمایش ناموفق بود. پاسخ IPv4 عمومی دریافت نشد."
+
+msgid "DNS settings saved."
+msgstr "تنظیمات DNS ذخیره شد."
+
+msgid "Previous DNS also failed the checks."
+msgstr "تنظیمات قبلی هم در آزمایش ناموفق بود."
+
+msgid "Changes affect all devices using dnsmasq, including direct users. The VPN core DNS settings stay separate."
+msgstr "تغییرات روی همهٔ دستگاه‌هایی که از dnsmasq استفاده می‌کنند، از جمله کاربران اتصال مستقیم، اثر دارد. تنظیمات DNS هستهٔ VPN جداست."
+
+msgid "Tests send ordinary DNS queries for example.com, i.instagram.com and x.com. Failed changes roll back. An explicit restore keeps the previous settings even if checks fail."
+msgstr "آزمایش با درخواست معمولی DNS برای example.com و i.instagram.com و x.com انجام می‌شود. در صورت شکست، تغییر لغو می‌شود. با انتخاب بازگردانی دستی، تنظیمات قبلی حتی در صورت شکست آزمایش حفظ می‌شود."
