@@ -11,6 +11,7 @@ Scope: all 146 git tags at commit 3e5b74d, summarised from tag messages, merge c
 
 ## Releases
 
+- [v1.50.0-beta.3](releases/v1.50.0-beta.3.md) (2026-12-18, pre-release) publishes the optional TProxy and Router DNS packages alongside OpenWrt Full and Lite from the same commit.
 - [v1.50.0-beta.2](releases/v1.50.0-beta.2.md) (2026-12-17, pre-release) adds City on macOS, Linux and the Full OpenWrt web panel. OpenWrt Lite stays the default for new installs.
 - [v1.50.0-beta.1](releases/v1.50.0-beta.1.md) (2026-12-17, pre-release) brings the City preview to the shared 1.50 release line. Android has a redesigned home and an on-demand IP check, Windows adds City and Mini, and the desktop and router share a fix for Xray version detection.
 - v1.49.0 (2026-12-14): Decoy222, Xray-PattN's SNI spoof (a decoy ClientHello that dies before the server; Linux and Android, no root), in the editor with PattNG's presets, on Android, the router and Linux; refused by name on Windows/macOS and in the combinations the core cannot run (D-050). The `ttl` dialMode; the link keys `dialMode`, `tut`, `cp`, `esr` read and written. Proven on the wire in CI (`probe-decoy222.js`); its effect on a real filter is the owner's test (KI-140). Carries v1.48.1.

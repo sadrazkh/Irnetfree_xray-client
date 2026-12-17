@@ -10,6 +10,18 @@ const { parsePo } = require('../openwrt/lmo');
 // Also exercise the standalone TProxy tests under npm test / CI.
 require('../openwrt/tproxy/gateway.test');
 
+test('both optional packages sort below a final release and retain their opkg revision', () => {
+  const base = require('../package.json').version.replace('-', '~');
+  for (const [factory, pkg, rev] of [[build, 'irnetfree-router-dns', 1],
+    [require('../openwrt/tproxy/build').build, 'irnetfree-tproxy', 8]]) {
+    const raw = untgz(factory(1720000000))[1].data;
+    const ctl = untgz(raw).find(e => e.name.endsWith('/control')).data.toString().split('\n');
+    assert.ok(ctl.includes('Package: ' + pkg));
+    assert.ok(ctl.includes('Version: ' + base + '-' + rev));
+    assert.ok(ctl.includes('Architecture: all'));
+  }
+});
+
 const state = options => snapshot({cfg:{'.type':'dnsmasq', ...options}});
 const initial = state({server:['/corp.test/192.168.9.1'], rebind_protection:'1'});
 const mixed = plan(initial, {mode:'mixed'});

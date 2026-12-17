@@ -261,13 +261,20 @@ test('the release workflow builds and publishes the OpenWrt package', () => {
   assert.match(job, /npm version --no-git-tag-version --allow-same-version "\$\{GITHUB_REF_NAME#v\}"/, 'the ipk carries the tag version');
   assert.match(job, /node openwrt\/build-ipk\.js dist/);
   assert.match(job, /node openwrt\/build-ipk\.js dist --full/);
-  assert.match(job, /sha256sum irnetfree_\*_all\.ipk irnetfree_\*_full\.ipk > SHA256SUMS-openwrt\.txt/);
+  assert.match(job, /sha256sum irnetfree_\*_all\.ipk irnetfree_\*_full\.ipk irnetfree-tproxy_\*_addon\.ipk irnetfree-router-dns_\*_addon\.ipk > SHA256SUMS-openwrt\.txt/);
   assert.match(job, /dist\/irnetfree_\*_full\.ipk/);
   assert.match(job, /name: IRNetFree-OpenWrt\n[\s\S]*dist\/irnetfree_\*_all\.ipk[\s\S]*if-no-files-found: error/, 'no ipk, no green job');
   const publish = releaseJob('publish');
   assert.match(publish, /name: IRNetFree-OpenWrt\n/, 'the publish job takes the package');
   assert.match(publish, /release\/irnetfree_\*_all\.ipk/);
   assert.match(publish, /release\/irnetfree_\*_full\.ipk/);
+  for (const addon of ['tproxy', 'router-dns']) {
+    assert.ok(job.includes('node openwrt/' + addon + '/build.js dist'));
+    const glob = 'irnetfree-' + addon + '_*_addon.ipk';
+    assert.ok(job.includes('dist/' + glob));
+    assert.ok(publish.includes('release/' + glob));
+  }
+  assert.ok(job.includes('${addon%_all.ipk}_addon.ipk'));
   assert.match(publish, /fail_on_unmatched_files: true/, 'no ipk, no release');
 });
 

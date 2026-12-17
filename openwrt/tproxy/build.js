@@ -2,12 +2,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { tgz, untgz } = require('../tar');
+const { sourceDateEpoch, opkgVersion } = require('../build-ipk');
 const { version: base } = require('../../package.json');
-const pkg = 'irnetfree-tproxy', version = base + '-8';
-const archive = entries => tgz(entries, {mtime:1750000000});
+const pkg = 'irnetfree-tproxy', revision = '-8', version = base + revision;
 const file = name => fs.readFileSync(path.join(__dirname,name),'utf8').replace(/\r\n/g,'\n').trimEnd()+'\n';
 
-function build() {
+function build(mtime = sourceDateEpoch()) {
+  const archive = entries => tgz(entries, {mtime});
   const contents = [
     {name:'usr/lib/irnetfree-tproxy',dir:true},
     ...['gateway.js','plan.js','scope.js'].map(name=>({name:'usr/lib/irnetfree-tproxy/'+name,data:file(name)})),
@@ -24,7 +25,7 @@ function build() {
   const head='#!/bin/sh\n[ -n "$IPKG_INSTROOT" ] && exit 0\n';
   const reload='rm -f /tmp/luci-indexcache*\n/etc/init.d/rpcd reload >/dev/null 2>&1\nexit 0\n';
   const scripts = [
-    {name:'control',data:['Package: '+pkg,'Version: '+version,'Depends: irnetfree, kmod-nft-tproxy, ip-full, nftables, node',
+    {name:'control',data:['Package: '+pkg,'Version: '+opkgVersion(base)+revision,'Depends: irnetfree, kmod-nft-tproxy, ip-full, nftables, node',
       'Architecture: all','Section: net','Maintainer: IRNetFree contributors',
       'Installed-Size: '+contents.reduce((s,x)=>s+Buffer.byteLength(x.data||''),0),
       'Description: Optional transparent TCP routing for IRNetFree LAN users',''].join('\n')},
@@ -44,6 +45,7 @@ module.exports={build};
 if(require.main===module) {
   const dest=path.resolve(process.argv[2]||'.',pkg+'_'+version+'_all.ipk');
   const bytes=build();
+  fs.mkdirSync(path.dirname(dest), {recursive:true});
   fs.writeFileSync(dest,bytes);
   console.log(dest,require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
 }

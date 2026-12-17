@@ -344,10 +344,16 @@ jobs:
           echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH (the time of the commit being released)"
           node openwrt/build-ipk.js dist
           node openwrt/build-ipk.js dist --full
+          node openwrt/tproxy/build.js dist
+          node openwrt/router-dns/build.js dist
           cd dist
-          sha256sum irnetfree_*_all.ipk irnetfree_*_full.ipk > SHA256SUMS-openwrt.txt
+          # Old installers take the first *_all.ipk in a release. Only Lite may match.
+          for addon in irnetfree-tproxy_*_all.ipk irnetfree-router-dns_*_all.ipk; do
+            mv -- "$addon" "${addon%_all.ipk}_addon.ipk"
+          done
+          sha256sum irnetfree_*_all.ipk irnetfree_*_full.ipk irnetfree-tproxy_*_addon.ipk irnetfree-router-dns_*_addon.ipk > SHA256SUMS-openwrt.txt
           cat SHA256SUMS-openwrt.txt
-          for file in irnetfree_*_all.ipk irnetfree_*_full.ipk; do
+          for file in irnetfree_*_all.ipk irnetfree_*_full.ipk irnetfree-tproxy_*_addon.ipk irnetfree-router-dns_*_addon.ipk; do
             echo "OpenWrt: $file ($(du -h "$file" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
           done
 
@@ -358,6 +364,8 @@ jobs:
           path: |
             dist/irnetfree_*_all.ipk
             dist/irnetfree_*_full.ipk
+            dist/irnetfree-tproxy_*_addon.ipk
+            dist/irnetfree-router-dns_*_addon.ipk
             dist/SHA256SUMS-openwrt.txt
           if-no-files-found: error
 
@@ -422,5 +430,7 @@ jobs:
             release/IRNetFree-*.apk
             release/irnetfree_*_all.ipk
             release/irnetfree_*_full.ipk
+            release/irnetfree-tproxy_*_addon.ipk
+            release/irnetfree-router-dns_*_addon.ipk
             release/SHA256SUMS-*.txt
           fail_on_unmatched_files: true
