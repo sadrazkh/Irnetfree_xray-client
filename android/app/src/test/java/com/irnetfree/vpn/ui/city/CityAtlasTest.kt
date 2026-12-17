@@ -7,8 +7,15 @@ import java.security.MessageDigest
 
 class CityAtlasTest {
     @Test fun lookupUsesCountryAndNormalizesAliases() {
-        assertEquals(150, CityAtlas.entries.size)
+        assertEquals(200, CityAtlas.entries.size)
         assertEquals(58, CityAtlas.entries.map { it.country }.toSet().size)
+        // A palette, coordinate or scale change alone is not a different view.
+        val skylines = CityAtlas.entries.groupBy { city ->
+            city.motif.split(' ').drop(2).map { it.substringBefore(':') }.sorted()
+        }
+        assertTrue(skylines.values.filter { it.size > 1 }.toString(), skylines.size == 200)
+        assertTrue(CityAtlas.resolve("IT","Milano").motif.startsWith("tram old duomo:"))
+        assertTrue(CityAtlas.resolve("ES","Barcelona").motif.startsWith("mosaic hills familia:"))
         for (city in CityAtlas.entries) {
             assertEquals(city, CityAtlas.resolve(city.country, city.name))
             assertEquals(city, CityAtlas.resolve(city.country, city.persian))
@@ -44,6 +51,11 @@ class CityAtlasTest {
                         digest.update(arg.toString().toByteArray())
                     }
                 }
+                override fun begin(x: Int, height: Int) {
+                    assertTrue(x in 1..389 && height in 1..155)
+                    record(x,height)
+                }
+                override fun end() = Unit
                 override fun gradient(name: String, colors: List<String>) = record(name,colors)
                 override fun rect(x: Number,y: Number,w: Number,h: Number,color: String,radius: Number,opacity: Number) {
                     assertTrue(w.toDouble()>0 && h.toDouble()>0)

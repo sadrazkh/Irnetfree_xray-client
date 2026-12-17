@@ -118,7 +118,7 @@ internal fun CityHero(exit: Diagnostics.IpInfo?, since: Long, status: String, co
     val symbol = if (night) PRIMARY else Color.White
     val action = t(when { busy -> "power.cancel"; connected -> "power.disconnect"; empty -> "btn.add"; else -> "power.connect" })
     Box(Modifier.fillMaxWidth().height(h + if (short) 37.dp else 42.dp)) {
-        CityScene(city,night,connected,Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(29.dp)).clip(skylineClip))
+        CityScene(city,night,connected || exit != null,Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(29.dp)).clip(skylineClip))
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp,vertical = if (short) 10.dp else 16.dp)) {
             Column(Modifier.weight(.46f).clickable(onClickLabel=t("city.details"),onClick=onDetails)) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
@@ -139,7 +139,7 @@ internal fun CityHero(exit: Diagnostics.IpInfo?, since: Long, status: String, co
                         Spacer(Modifier.width(5.dp))
                     }
                     Text(cityName.ifBlank { exit?.country?.take(48)?.takeUnless { it=="null" }?.ifBlank { null }
-                        ?: t(if (connected) "city.unknown" else "city.exit") },
+                        ?: t(if (exit != null || connected) "city.unknown" else "city.current") },
                         color=fg,fontSize=14.sp,lineHeight=22.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
                 LtrBlock {

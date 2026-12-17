@@ -29,6 +29,13 @@ private class ScenePainter(city: City, night: Boolean, private val canvas: Canva
         strokeCap = Paint.Cap.ROUND
     }
 
+    override fun begin(x: Int, height: Int) {
+        canvas.save()
+        canvas.translate(x.toFloat(), 212f - height)
+        canvas.scale(height / 100f, height / 100f)
+    }
+    override fun end() { canvas.restore() }
+
     override fun gradient(name: String, colors: List<String>) { gradients[name] = colors }
 
     private fun paint(color: String, y: Float, h: Float, opacity: Number = 1): Paint {
@@ -62,7 +69,7 @@ private class ScenePainter(city: City, night: Boolean, private val canvas: Canva
 }
 
 @Composable
-internal fun CityScene(city: City, night: Boolean, connected: Boolean, modifier: Modifier) {
+internal fun CityScene(city: City, night: Boolean, colored: Boolean, modifier: Modifier) {
     key(city, night) {
         val image by produceState<Bitmap?>(null) {
             value = withContext(Dispatchers.Default) {
@@ -76,7 +83,7 @@ internal fun CityScene(city: City, night: Boolean, connected: Boolean, modifier:
         val bitmap = image
         if (bitmap == null) Box(modifier.background(androidx.compose.ui.graphics.Color(if (night) 0xFF162E51 else 0xFFCAE6FF)))
         else Image(bitmap.asImageBitmap(), null, modifier, alignment = Alignment.BottomCenter,
-            contentScale = ContentScale.FillBounds, alpha = if (connected) 1f else .62f,
-            colorFilter = if (connected) null else ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(.18f) }))
+            contentScale = ContentScale.FillBounds, alpha = if (colored) 1f else .62f,
+            colorFilter = if (colored) null else ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(.18f) }))
     }
 }

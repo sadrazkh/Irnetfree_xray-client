@@ -28,6 +28,39 @@ class CityExitTest {
         assertFalse(Diagnostics.ipInfo(0).ok)
     }
 
+    @Test fun manualDirectCheckNeedsAVisibleIdleScreenAndTheSameSession() {
+        val visible = VpnState.uiVisible.value
+        val held = VpnState.held.value
+        try {
+            VpnState.set(ConnState.DISCONNECTED)
+            VpnState.setUiVisible(true)
+            VpnState.setHeld(false)
+            val session = VpnState.exit.value.session
+            assertTrue(VpnState.canCheckDirect(session))
+            VpnState.setUiVisible(false)
+            assertFalse(VpnState.canCheckDirect(session))
+            val cancelled = Diagnostics.ipInfo { VpnState.canCheckDirect(session) }
+            assertFalse(cancelled.ok)
+            assertEquals("session changed", cancelled.error)
+            VpnState.setUiVisible(true)
+            VpnState.setHeld(true)
+            assertFalse(VpnState.canCheckDirect(session))
+            VpnState.setHeld(false)
+            for (state in listOf(ConnState.CONNECTING, ConnState.CONNECTED, ConnState.ERROR)) {
+                VpnState.set(state)
+                assertFalse(VpnState.canCheckDirect(VpnState.exit.value.session))
+            }
+            VpnState.set(ConnState.DISCONNECTED)
+            assertFalse(VpnState.canCheckDirect(session))
+            assertTrue(VpnState.canCheckDirect(VpnState.exit.value.session))
+            assertNull(VpnState.exit.value.info)
+        } finally {
+            VpnState.set(ConnState.DISCONNECTED)
+            VpnState.setUiVisible(visible)
+            VpnState.setHeld(held)
+        }
+    }
+
     @Test fun sameLabelRebuildAndDisconnectDiscardLateResults() {
         val first = Diagnostics.IpInfo(true,"203.0.113.1",city="Amsterdam")
         val second = Diagnostics.IpInfo(true,"203.0.113.2",city="Paris")
