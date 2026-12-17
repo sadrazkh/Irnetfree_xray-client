@@ -282,7 +282,7 @@ internal fun HomeScreen(store: Store) {
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        CityHeader(add = { homeSheet = "import" }, scan = { homeSheet = "scan" })
+        CityHeader(version = version, add = { homeSheet = "import" }, scan = { homeSheet = "scan" })
         Column(Modifier.weight(1f).widthIn(max = 490.dp).fillMaxWidth()
             .verticalScroll(rememberScrollState()).padding(horizontal = 17.dp)) home@{
             CityHero(exit, connectedSince, status, on, busy, empty, ::onPower) { details = !details }
@@ -406,7 +406,7 @@ internal fun HomeScreen(store: Store) {
             }
 
             if (details) {
-                Text((if (settings.advancedMode) t("mode.advancedBadge") else t("mode.simpleBadge")) + " · v$version", color = MUTED, fontSize = 11.sp)
+                Text(if (settings.advancedMode) t("mode.advancedBadge") else t("mode.simpleBadge"), color = MUTED, fontSize = 11.sp)
                 if (on && connectedLabel.isNotBlank()) Text(connectedLabel, color = TXT, fontSize = 13.sp)
                 if (health?.ok == true) Text(t("health.working"), color = GOOD, fontSize = 12.sp)
                 Spacer(Modifier.height(12.dp))
