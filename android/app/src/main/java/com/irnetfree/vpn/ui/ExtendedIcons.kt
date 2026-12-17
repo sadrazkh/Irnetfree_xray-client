@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// The 16 icons the app draws that material-icons-core does not have, copied as
+// The 13 icons the app draws that material-icons-core does not have, copied as
 // they are from androidx.compose.material:material-icons-extended 1.6.8 (the
 // version compose-bom 2024.06.00 pins), so they look exactly as before. The
 // whole extended set was a dependency for these alone, and with R8 off
@@ -123,38 +123,6 @@ internal val Icons.Filled.ChevronRight: ImageVector
     }
 
 private var _chevronRight: ImageVector? = null
-
-internal val Icons.Filled.CloudDownload: ImageVector
-    get() {
-        if (_cloudDownload != null) {
-            return _cloudDownload!!
-        }
-        _cloudDownload = materialIcon(name = "Filled.CloudDownload") {
-            materialPath {
-                moveTo(19.35f, 10.04f)
-                curveTo(18.67f, 6.59f, 15.64f, 4.0f, 12.0f, 4.0f)
-                curveTo(9.11f, 4.0f, 6.6f, 5.64f, 5.35f, 8.04f)
-                curveTo(2.34f, 8.36f, 0.0f, 10.91f, 0.0f, 14.0f)
-                curveToRelative(0.0f, 3.31f, 2.69f, 6.0f, 6.0f, 6.0f)
-                horizontalLineToRelative(13.0f)
-                curveToRelative(2.76f, 0.0f, 5.0f, -2.24f, 5.0f, -5.0f)
-                curveToRelative(0.0f, -2.64f, -2.05f, -4.78f, -4.65f, -4.96f)
-                close()
-                moveTo(17.0f, 13.0f)
-                lineToRelative(-5.0f, 5.0f)
-                lineToRelative(-5.0f, -5.0f)
-                horizontalLineToRelative(3.0f)
-                verticalLineTo(9.0f)
-                horizontalLineToRelative(4.0f)
-                verticalLineToRelative(4.0f)
-                horizontalLineToRelative(3.0f)
-                close()
-            }
-        }
-        return _cloudDownload!!
-    }
-
-private var _cloudDownload: ImageVector? = null
 
 internal val Icons.Filled.ContentCopy: ImageVector
     get() {
@@ -320,52 +288,6 @@ internal val Icons.Filled.DeleteSweep: ImageVector
     }
 
 private var _deleteSweep: ImageVector? = null
-
-internal val Icons.Filled.Dns: ImageVector
-    get() {
-        if (_dns != null) {
-            return _dns!!
-        }
-        _dns = materialIcon(name = "Filled.Dns") {
-            materialPath {
-                moveTo(20.0f, 13.0f)
-                horizontalLineTo(4.0f)
-                curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
-                verticalLineToRelative(6.0f)
-                curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
-                horizontalLineToRelative(16.0f)
-                curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
-                verticalLineToRelative(-6.0f)
-                curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
-                close()
-                moveTo(7.0f, 19.0f)
-                curveToRelative(-1.1f, 0.0f, -2.0f, -0.9f, -2.0f, -2.0f)
-                reflectiveCurveToRelative(0.9f, -2.0f, 2.0f, -2.0f)
-                reflectiveCurveToRelative(2.0f, 0.9f, 2.0f, 2.0f)
-                reflectiveCurveToRelative(-0.9f, 2.0f, -2.0f, 2.0f)
-                close()
-                moveTo(20.0f, 3.0f)
-                horizontalLineTo(4.0f)
-                curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
-                verticalLineToRelative(6.0f)
-                curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
-                horizontalLineToRelative(16.0f)
-                curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
-                verticalLineTo(4.0f)
-                curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
-                close()
-                moveTo(7.0f, 9.0f)
-                curveToRelative(-1.1f, 0.0f, -2.0f, -0.9f, -2.0f, -2.0f)
-                reflectiveCurveToRelative(0.9f, -2.0f, 2.0f, -2.0f)
-                reflectiveCurveToRelative(2.0f, 0.9f, 2.0f, 2.0f)
-                reflectiveCurveToRelative(-0.9f, 2.0f, -2.0f, 2.0f)
-                close()
-            }
-        }
-        return _dns!!
-    }
-
-private var _dns: ImageVector? = null
 
 internal val Icons.Filled.Extension: ImageVector
     get() {
@@ -568,38 +490,6 @@ internal val Icons.Filled.Link: ImageVector
     }
 
 private var _link: ImageVector? = null
-
-internal val Icons.Filled.PowerSettingsNew: ImageVector
-    get() {
-        if (_powerSettingsNew != null) {
-            return _powerSettingsNew!!
-        }
-        _powerSettingsNew = materialIcon(name = "Filled.PowerSettingsNew") {
-            materialPath {
-                moveTo(13.0f, 3.0f)
-                horizontalLineToRelative(-2.0f)
-                verticalLineToRelative(10.0f)
-                horizontalLineToRelative(2.0f)
-                lineTo(13.0f, 3.0f)
-                close()
-                moveTo(17.83f, 5.17f)
-                lineToRelative(-1.42f, 1.42f)
-                curveTo(17.99f, 7.86f, 19.0f, 9.81f, 19.0f, 12.0f)
-                curveToRelative(0.0f, 3.87f, -3.13f, 7.0f, -7.0f, 7.0f)
-                reflectiveCurveToRelative(-7.0f, -3.13f, -7.0f, -7.0f)
-                curveToRelative(0.0f, -2.19f, 1.01f, -4.14f, 2.58f, -5.42f)
-                lineTo(6.17f, 5.17f)
-                curveTo(4.23f, 6.82f, 3.0f, 9.26f, 3.0f, 12.0f)
-                curveToRelative(0.0f, 4.97f, 4.03f, 9.0f, 9.0f, 9.0f)
-                reflectiveCurveToRelative(9.0f, -4.03f, 9.0f, -9.0f)
-                curveToRelative(0.0f, -2.74f, -1.23f, -5.18f, -3.17f, -6.83f)
-                close()
-            }
-        }
-        return _powerSettingsNew!!
-    }
-
-private var _powerSettingsNew: ImageVector? = null
 
 internal val Icons.Filled.QrCodeScanner: ImageVector
     get() {
