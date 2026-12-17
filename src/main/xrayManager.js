@@ -434,19 +434,26 @@ class XrayManager {
       const proc = spawn(bin, ['version'], { cwd: path.dirname(bin), windowsHide: true, env: this.spawnEnv() });
       proc.stdout.on('data', d => { out += d.toString('utf8'); });
       proc.stderr.on('data', d => { out += d.toString('utf8'); });
+      // On slow guests the child can exit before Node delivers its version
+      // banner. An empty version would select flat SOCKS settings on an old
+      // core ("0 target server"). Wait until both pipes have drained.
       let done = false;
-      const finish = () => {
-        if (done) return; done = true;
-        // first line looks like: "Xray 26.9.1 (Xray, Penetrates Everything.) ..."
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (!ok) return resolve('');
         const m = out.match(/Xray[^\d]*(\d+\.\d+\.\d+)/i);
-        this._versions[engineId] = m ? m[1] : (out.split(/\r?\n/)[0] || '').trim();
-        resolve(this._versions[engineId]);
+        const version = m ? m[1] : (out.split(/\r?\n/)[0] || '').trim();
+        if (version) this._versions[engineId] = version;
+        resolve(version);
       };
-      // mark done so the 4s timeout below can't run finish() after this and
-      // cache a version parsed from output the failed spawn never produced
-      proc.on('error', () => { done = true; resolve(''); });
-      proc.on('exit', finish);
-      setTimeout(() => { try { proc.kill(); } catch {} finish(); }, 4000);
+      const timer = setTimeout(() => {
+        finish(false);
+        try { proc.kill(); } catch {}
+      }, process.arch === 'arm' || process.arch === 'arm64' ? 12000 : 4000);
+      proc.once('error', () => finish(false));
+      proc.once('close', code => finish(code === 0));
     });
   }
 
@@ -507,7 +514,19 @@ class XrayManager {
 
   validate(config, engineId) {
     if (!needsCoreVersion(config)) return this._validate(config, engineId);
-    return this.forCore(config, engineId).then(c => this._validate(c, engineId));
+    return this.forCore(config, engineId).then(async c => {
+      const result = await this._validate(c, engineId);
+      // An old feed core rejects flat SOCKS when its version probe timed
+      // out. Retry only if a fresh version probe actually changes the shape.
+      if (!result.ok && /proxy\/socks:\s*0 target server/i.test(result.error || '')) {
+        const { id } = this.resolveEngine(engineId, { quiet: true });
+        if (engineFormat(id) === 'xray' && !this._versions[id]) {
+          const retry = await this.forCore(config, id);
+          if (JSON.stringify(retry) !== JSON.stringify(c)) return this._validate(retry, id);
+        }
+      }
+      return result;
+    });
   }
 
   _validate(config, engineId) {

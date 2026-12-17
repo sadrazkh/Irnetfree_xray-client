@@ -172,7 +172,7 @@ function acceptingCore(ver, spawned) {
     const out = args.includes('version')
       ? `Xray ${ver} (Xray, Penetrates Everything.) Custom (go1.23.4 linux/arm)\nA unified platform for anti-censorship.\n`
       : `Xray ${ver} (Xray, Penetrates Everything.)\nConfiguration OK.\n`;
-    setImmediate(() => { child.stdout.emit('data', Buffer.from(out)); child.emit('exit', 0); });
+    setImmediate(() => { child.stdout.emit('data', Buffer.from(out)); child.emit('exit', 0); child.emit('close', 0); });
     return child;
   };
 }
@@ -513,6 +513,40 @@ test('startTest resolves quietly — a batch ping must not repeat the fallback w
   });
 });
 
+test('version(): drain the banner after exit before choosing a SOCKS format', async () => {
+  await withBin([exe('xray')], async (xm) => {
+    const child = stubChild();
+    fakeSpawn = () => child;
+    try {
+      const cfg = { outbounds: [{ protocol: 'socks', settings: { address: '192.0.2.5', port: 1081 } }] };
+      const pending = xm.forCore(cfg, 'xray');
+      child.emit('exit', 0);
+      child.stdout.emit('data', Buffer.from('Xray 24.12.31 (linux/arm)\n'));
+      child.emit('close', 0);
+      const adapted = await pending;
+      assert.equal(xm._versions.xray, '24.12.31');
+      assert.deepEqual(adapted.outbounds[0].settings.servers, [{ address: '192.0.2.5', port: 1081 }]);
+    } finally { fakeSpawn = null; }
+  });
+});
+
+test('validate: a missing version and a legacy SOCKS rejection get one verified retry', async () => {
+  await withBin([exe('xray')], async (xm) => {
+    const cfg = { outbounds: [{ protocol: 'socks', settings: { address: '192.0.2.5', port: 1081 } }] };
+    const probes = ['', '24.12.31'];
+    const checks = [];
+    xm.version = async (id) => (xm._versions[id] = probes.shift());
+    xm._validate = async c => {
+      checks.push(c);
+      return c.outbounds[0].settings.servers ? { ok: true } : { ok: false, error: 'proxy/socks: 0 target server' };
+    };
+    assert.equal((await xm.validate(cfg, 'xray')).ok, true);
+    assert.equal(checks.length, 2);
+    assert.deepEqual(xm.forCoreNow(cfg, 'xray'), checks[1]);
+    assert.equal(xm._versions.xray, '24.12.31');
+  });
+});
+
 test('version(): a spawn error is final — the timeout can not overwrite it', async (t) => {
   await withBin([exe('xray')], async (xm) => {
     const child = stubChild();
@@ -521,10 +555,9 @@ test('version(): a spawn error is final — the timeout can not overwrite it', a
       const p = xm.version('xray');
       child.emit('error', new Error('spawn ENOENT'));
       assert.equal(await p, '');
-      // 'exit' and the 4s timeout call the SAME guarded finish(), so proving the
-      // guard against 'exit' proves it for the timeout too — no fake clock needed
-      // (t.mock.timers is experimental and prints a warning into the test output).
-      child.emit('exit', 1);
+      // A delayed banner and close cannot override the spawn error.
+      child.stdout.emit('data', Buffer.from('Xray 24.12.31'));
+      child.emit('close', 0);
       assert.deepEqual(xm._versions, {}, 'nothing may be cached after an error');
     } finally {
       fakeSpawn = null;
