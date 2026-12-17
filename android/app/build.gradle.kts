@@ -147,9 +147,9 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    // icons-core only: the 16 icons the app draws that it lacks are copied into
+    // icons-core only: the 13 icons the app draws that it lacks are copied into
     // ui/ExtendedIcons.kt. With R8 off (KI-022), icons-extended put its whole
-    // icon set into every APK for those 16 (plan 07 of the 2026-12-03 audit, B16c).
+    // icon set into every APK (plan 07 of the 2026-12-03 audit, B16c).
     implementation("androidx.compose.material:material-icons-core")
     // StateFlow used by VpnState — make sure coroutines is on the compile classpath.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
