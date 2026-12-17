@@ -3607,7 +3607,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('win:city', (e, code, name, night) => {
-    if (process.platform !== 'win32' || !mainWindow || e.sender !== mainWindow.webContents) return null;
+    if (!mainWindow || e.sender !== mainWindow.webContents) return null;
     return require('./windowsCity').cityArt(code, name, night === true);
   });
   ipcMain.on('win:mini', (e, enabled) => {

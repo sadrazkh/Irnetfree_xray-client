@@ -1,4 +1,4 @@
-/* Only the Electron Windows bridge opts into City. No router selectors. */
+/* Shared City illustration. Compact controls and chart changes are Windows-only. */
 #cityModes {
   position: fixed; z-index: 410; padding: 5px; min-width: 146px;
   background: var(--panel); border: 1px solid var(--softline); border-radius: 12px;
@@ -8,7 +8,7 @@
 #cityModes button:hover { background: var(--soft); }
 #cityModes [aria-pressed=true] { background: var(--accentSoft); color: var(--accentInk); }
 #cityModes [aria-pressed=true]::after { content: "✓"; margin-inline-start: 12px; }
-body[data-city=windows] {
+body[data-city] {
   & .connect-hero { gap: 16px; }
   & .connect-hero .sec { margin: 0; }
   & .connect-panel {
@@ -21,7 +21,7 @@ body[data-city=windows] {
   }
   & #cityPicture { width: 100%; height: 100%; object-fit: fill; display: block; }
   & #cityScene:not(.located) img { filter: saturate(.25); opacity: .67; }
-  & .power-btn {
+  & :where(#cityScene:not([hidden])) ~ .power-btn {
     position: relative; width: 90px; height: 90px; border-radius: 50%; flex-shrink: 0;
     margin-block: -50px 6px; box-shadow: 0 0 0 7px var(--panel);
   }
@@ -36,9 +36,9 @@ body[data-city=windows] {
   & #modeCard { grid-column: 2; grid-row: 3; }
   & .power-btn.connected ~ .connect-state { color: var(--ok); }
   & .city-top { display: none; }
-  &[data-ui-mode=simple] .traffic-chart { display: none; }
+  &[data-city=windows][data-ui-mode=simple] .traffic-chart { display: none; }
   &[data-ui-mode=advanced] .connect-panel { gap: 14px; }
-  &[data-ui-mode=advanced] .power-btn { width: 108px; height: 108px; margin-top: -58px; }
+  &[data-ui-mode=advanced] #cityScene:not([hidden]) ~ .power-btn { width: 108px; height: 108px; margin-top: -58px; }
 }
 
 /* Compact is a layout of Home. In particular the power button, the cancel
@@ -140,20 +140,20 @@ html[dir=ltr] body[data-city=windows][data-ui-mode=mini] #sessionCard { justify-
   }
 }
 @media (max-height: 800px) {
-  body[data-city=windows][data-ui-mode=simple] {
+  body[data-city][data-ui-mode=simple] {
     & .content { padding: 16px 24px; }
     & .connect-hero { gap: 11px; }
     & .connect-panel { gap: 6px; padding-bottom: 10px; }
     & #cityScene { height: 160px; }
     & #cityPicture { object-fit: cover; object-position: center 58%; }
-    & .power-btn { width: 78px; height: 78px; margin: -44px 0 4px; }
+    & :where(#cityScene:not([hidden])) ~ .power-btn { width: 78px; height: 78px; margin: -44px 0 4px; }
     & .connect-meta { white-space: normal; }
     & .path-panel { padding-block: 10px; }
   }
 }
 
 @media (max-height: 1000px) {
-  body[data-city=windows][data-ui-mode=advanced] {
+  body[data-city][data-ui-mode=advanced] {
     & .content { padding-block: 18px; }
     & .connect-hero { gap: 12px; }
     & .traffic-chart .spark { block-size: 88px; }

@@ -394,7 +394,7 @@ function windowHarness({ lang = 'en', platform = 'win32', flavor = null, api = {
     setConnUI: (s) => { calls.push(['ui', s]); ctx.renderConnIssues(s); },
     appendLog: (line) => calls.push(['log', line]),
     renderServers: () => {}, refreshActive: () => {}, renderPicker: () => {}, renderPendingBanner: () => {}, setPending: () => {}, setModeWidget: () => {},
-    updateLanInfo: () => {}, hideGeo: () => {}, resetTraffic: () => {}, checkIp: () => {}, quickPing: () => {},
+    updateLanInfo: () => {}, hideGeo: () => {}, resetTraffic: () => {}, windowCity: { enabled: false }, checkIp: () => {}, quickPing: () => {},
     updateAdminBtn: (on) => calls.push(['admin', on]),
     reconnectingKey: () => 'state.reconnecting', failedKey: () => 'net.failed',
     attemptText: (kind, n) => `${kind} ${n}`, showErrorReason: (m) => calls.push(['error', m]),

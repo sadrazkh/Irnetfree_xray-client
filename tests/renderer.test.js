@@ -563,7 +563,7 @@ function snapshotHarness(flavor = 'openwrt') {
     setConnUI: (s) => calls.push('ui:' + s),
     appendLog: (line) => calls.push('log:' + line),
     renderServers: () => {}, refreshActive: () => {}, renderPicker: () => {}, renderPendingBanner: () => {}, setPending: () => {}, setModeWidget: () => {},
-    updateLanInfo: () => {}, hideGeo: () => {}, resetTraffic: () => {}, checkIp: () => {}, quickPing: (id) => calls.push('quickPing:' + id), updateAdminBtn: () => {},
+    updateLanInfo: () => {}, hideGeo: () => {}, resetTraffic: () => {}, windowCity: { enabled: false }, checkIp: () => {}, quickPing: (id) => calls.push('quickPing:' + id), updateAdminBtn: () => {},
     reconnectingKey: () => 'state.reconnecting', failedKey: () => 'net.failed',
     // timers run at once, so what a handler defers (the quick ping, the IP check) is seen
     setInterval: () => 1, clearInterval: () => {}, setTimeout: (fn) => { try { fn(); } catch {} return 1; }, clearTimeout: () => {}, Date,
@@ -634,6 +634,17 @@ test('S4: on the router a reconnecting status shows the attempt, a waiting statu
   const d = snapshotHarness(null);
   d.ctx.onStatus({ state: 'reconnecting', serverId: 's1', reason: 'interfaces', attempt: 1 });
   assert.equal(d.el('connState').textContent, 'state.reconnecting');
+});
+
+test('City schedules the session-aware IP check on desktop and Full OpenWrt', () => {
+  for (const flavor of [null, 'openwrt']) {
+    const h = snapshotHarness(flavor);
+    h.ctx.windowCity = { enabled: true, schedule: () => h.calls.push('city') };
+    h.ctx.checkIp = () => h.calls.push('legacy');
+    h.ctx.onStatus({ state: 'connected', serverId: 's1', engine: 'xray', tun: true });
+    assert.equal(h.calls.filter(c => c === 'city').length, 1);
+    assert.ok(!h.calls.includes('legacy'));
+  }
 });
 
 test('S6: the router does not start a test core for the quick ping after every connect; the desktop still does', () => {

@@ -227,6 +227,9 @@ function createService(opts = {}) {
   // OpenWrt: `opkg install xray-core sing-box` puts the official cores in
   // /usr/bin. Searched LAST — a core downloaded into userBinDir still wins.
   const OPENWRT = isOpenwrt();
+  // Only Full ships both files. Lite never loads the atlas or requests art.
+  const cityAvailable = OPENWRT && ['json', 'bin'].every(ext =>
+    fs.existsSync(path.join(__dirname, '../../assets/windows-city.' + ext)));
   // Raw JSON mode (configBuilder.rawApplies): never on a router, whose LAN
   // lives on the app's port-53 answer — there a raw server runs its full form.
   const RAW_OPTS = { openwrt: OPENWRT };
@@ -3563,6 +3566,7 @@ function createService(opts = {}) {
       // the router flavour of Linux, and the backend a connect would build (the
       // renderer shows the device list and hides the desktop-only rows on it)
       flavor: OPENWRT ? 'openwrt' : null,
+      cityAvailable,
       tunBackendId: makeTun(getSettings(), { quiet: true }).backendId,
       version: appVersion,
       // a headless server has no desktop theme, so theme: 'system' behaves as
@@ -3906,6 +3910,8 @@ function createService(opts = {}) {
       }
       return out;
     },
+    'city:art': arg => cityAvailable
+      ? require('../main/windowsCity').cityArt(arg?.code, arg?.name, arg?.night === true) : null,
     'ip:check': async (viaProxy) => { if (viaProxy) { const s = getSettings(); return ipInfo(s.socksPort); } return ipInfo(null); },
 
     'assets:status': () => assetStatus(),

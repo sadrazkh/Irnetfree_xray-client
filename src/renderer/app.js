@@ -352,7 +352,10 @@ async function init() {
   state.platform = data.platform || (data.assets && data.assets.platform) || 'win32';
   // the router flavour of Linux: the device list shows, the desktop-only rows go
   state.flavor = data.flavor || null;
-  if (state.platform === 'win32' && !state.flavor && window.api.cityArt && window.api.setMini) windowCity.install();
+  const desktopCity = !state.flavor && window.api.setMini && ['win32', 'darwin', 'linux'].includes(state.platform);
+  if (window.api.cityArt && (desktopCity || data.cityAvailable === true)) {
+    windowCity.install(!!desktopCity && state.platform === 'win32');
+  }
   // main only reports pending keys while something is actually connected, so a
   // fresh launch always starts empty
   state.pendingReconnect = data.pendingReconnect || [];
@@ -1222,7 +1225,7 @@ window.api.onStatus((d) => {
     }
     // proxy only / the leak guard, the geo files, main's notices about this PC — one after another
     toastSeries(connectToasts(d));
-    if (state.platform === 'win32' && window.api.cityArt) windowCity.schedule();
+    if (windowCity.enabled) windowCity.schedule();
     else setTimeout(() => checkIp(3, true), 1200);
     // auto-measure TCP ping + real delay for the active config so the home
     // cards show real numbers (real delay = proof the config actually works)

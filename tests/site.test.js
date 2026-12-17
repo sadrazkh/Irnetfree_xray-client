@@ -114,7 +114,11 @@ test('every download button finds its file among a release\'s asset names', () =
     ipk: 'irnetfree_1.47.4_all.ipk',
   };
   for (const [slot, name] of Object.entries(want)) assert.equal(slots[slot] && slots[slot].name, name, slot);
-  for (const slot of new Set(attrs(read('index.html'), 'data-asset'))) assert.ok(want[slot], `button ${slot} has no file pattern`);
+  assert.equal(slots['ipk-full'], undefined);
+  const both = page.slotsOf([{ name: 'irnetfree_1.50.0_full.ipk' }, { name: 'irnetfree_1.50.0_all.ipk' }]);
+  assert.equal(both.ipk.name, 'irnetfree_1.50.0_all.ipk');
+  assert.equal(both['ipk-full'].name, 'irnetfree_1.50.0_full.ipk');
+  for (const slot of new Set(attrs(read('index.html'), 'data-asset'))) assert.ok(want[slot] || slot === 'ipk-full', `button ${slot} has no file pattern`);
   for (const slot of Object.values(page.HERO_SLOT)) assert.ok(want[slot], `the hero's ${slot} has no file pattern`);
 });
 
