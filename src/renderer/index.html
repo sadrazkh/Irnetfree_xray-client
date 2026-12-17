@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="settings.css" />
   <link rel="stylesheet" href="lanUsersExtra.css" />
   <link rel="stylesheet" href="skins.css" />
+  <link rel="stylesheet" href="windowsCity.css" />
   <!-- Applies the remembered theme before the first paint, so a light-theme user
        does not see a dark flash while app:init is still in flight. -->
   <script src="theme-boot.js"></script>
@@ -47,11 +48,19 @@
     <div class="tb-right">
       <button class="tb-mode" id="btnUiMode" data-i18n-title="ui.modeHint">MODE: ADVANCED</button>
       <button class="tb-btn lang-btn" id="btnLang" title="Language">EN</button>
+      <button class="tb-btn" id="miniTheme" hidden data-i18n-title="city.theme">☼</button>
+      <button class="tb-btn" id="miniExpand" hidden data-i18n-title="city.expand">⛶</button>
       <button class="tb-btn" id="btnMin" data-i18n-title="tb.min">&#x2013;</button>
       <button class="tb-btn" id="btnMax" data-i18n-title="tb.max">&#x25A1;</button>
       <button class="tb-btn tb-close" id="btnClose" data-i18n-title="tb.close">&#x2715;</button>
     </div>
   </header>
+
+  <div id="cityModes" hidden>
+    <button data-choice="simple" data-i18n="ui.simple"></button>
+    <button data-choice="advanced" data-i18n="ui.advanced"></button>
+    <button data-choice="mini" data-i18n="ui.mini"></button>
+  </div>
 
   <div class="layout">
     <!-- sidebar -->
@@ -132,10 +141,20 @@
 
           <div class="connect-row">
             <div class="connect-panel">
+              <div id="cityScene" hidden>
+                <img id="cityPicture" alt="" />
+                <div class="city-top">
+                  <div><b id="miniStatus"></b><bdi id="miniTime" dir="ltr"></bdi></div>
+                  <button id="miniLocation" data-i18n-title="btn.checkIp">
+                    <strong id="miniPlace"></strong><bdi id="miniIp" dir="ltr"></bdi>
+                  </button>
+                </div>
+              </div>
               <!-- while a connect is in flight this is its Cancel (app.js connect()):
                    the word shows under the icon, the tooltip and aria-label say it too -->
               <button class="power-btn" id="powerBtn" aria-label="connect">
                 <svg viewBox="0 0 24 24" class="power-ico"><path d="M12 3v9" /><path d="M7 6.5a8 8 0 1 0 10 0" /></svg>
+                <span id="miniAction" hidden></span>
                 <span class="power-cancel" data-i18n="power.cancel">لغو</span>
               </button>
               <div class="connect-state" id="connState" data-i18n="state.disconnected">قطع شده</div>
@@ -151,6 +170,12 @@
               </div>
             </div>
 
+            <div id="miniQuick" hidden>
+              <button id="miniAuto"><svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 10-12h-8z"/></svg><span data-i18n="city.fast"></span></button>
+              <button id="miniPing"><svg viewBox="0 0 24 24"><path d="M2 12h6l3-8 3 16 3-8h5"/></svg><span data-i18n="btn.quickPing"></span></button>
+              <button id="miniAgain"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg><span data-i18n="btn.reconnect"></span></button>
+              <button id="miniServers"><svg viewBox="0 0 24 24"><path d="M3 3h18v6H3zM3 15h18v6H3zM7 6h1M7 18h1"/></svg><span data-i18n="nav.servers"></span></button>
+            </div>
             <div class="readouts">
               <div class="stat-row">
                 <div class="stat-card readout rd-down">
@@ -193,6 +218,7 @@
 
               <!-- session usage totals -->
               <div class="session-card" id="sessionCard">
+                <span id="miniCore" hidden dir="ltr"></span>
                 <div class="session-title" data-i18n="session.title">مصرف این نشست</div>
                 <div class="session-grid">
                   <div><div class="session-label" data-i18n="session.down">دانلود کل</div><div class="session-val" id="sessDown">0 B</div></div>
@@ -1517,6 +1543,7 @@
   <script src="homeFlow.js"></script>
   <script src="settingsPage.js"></script>
   <script src="serversPage.js"></script>
+  <script src="windowsCity.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

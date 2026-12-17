@@ -170,6 +170,7 @@ test('data: the app under /usr/lib/irnetfree, the service files, the LuCI files 
     './usr/share/luci/menu.d/luci-app-irnetfree.json', './usr/share/rpcd/acl.d/luci-app-irnetfree.json',
     ...LUCI_PAGES
   ]) assert.ok(files.includes(must), `${must} is not in the package`);
+  assert.ok(!files.some(n => n.includes('/assets/windows-city.')), 'Windows art stays off the router');
   assert.ok(!files.includes('./www/luci-static/resources/view/irnetfree.js'), 'the old link page is gone (opkg removes it on upgrade)');
   assert.equal(data['./etc/init.d/irnetfree'].mode, 0o755);
   assert.equal(data['./etc/uci-defaults/99-irnetfree'].mode, 0o755);

@@ -1474,10 +1474,15 @@ $('#btnQuickPing').onclick = () => {
 /* IP check + geo description. `retries` re-tries on failure because a freshly
    connected proxy/chain may need a moment before traffic flows. */
 async function checkIp(retries = 0, quiet = false) {
+  const current = windowCity.beginCheck();
+  if (!current()) return { ok: false };
   $('#statIp').textContent = '...';
   let info = { ok: false };
   for (let i = 0; i <= retries; i++) {
-    info = await window.api.checkIp(state.connected);
+    if (!current()) return { ok: false };
+    try { info = await window.api.checkIp(state.connected); }
+    catch { info = { ok: false }; }
+    if (!current()) return { ok: false };
     if (info.ok) break;
     if (i < retries) await new Promise(r => setTimeout(r, 1300));
   }
@@ -1497,10 +1502,14 @@ $('#btnDiagnostics').onclick = () => window.IRNFDiagnostics.open();
 $('#btnCheckIp').onclick = () => checkIp(1);
 
 function showGeo(info) {
+  if (windowCity.enabled) return windowCity.show(info);
   const box = $('#connGeo');
   const parts = [info.country, info.city, info.isp].filter(Boolean);
   $('#geoFlag').textContent = flagEmoji(info.countryCode);
   $('#geoText').textContent = parts.length ? parts.join(' • ') : t('geo.unknown');
   box.hidden = false;
 }
-function hideGeo() { $('#connGeo').hidden = true; }
+function hideGeo() {
+  $('#connGeo').hidden = true;
+  if (windowCity.enabled) windowCity.show(null);
+}

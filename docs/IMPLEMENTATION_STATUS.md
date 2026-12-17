@@ -11,6 +11,7 @@ Labels: **[V]** Verified (evidence named), **[A]** Assumption, **[R]** Recommend
 
 | Platform | Compile / test gate | Real-world record | Status |
 |---|---|---|---|
+| Windows City preview | Windows renderer with sample data, `tests/windowsCity.test.js` | Simple and Advanced share a city card. Mini restores the previous full view. Real Windows VPN and multi-monitor checks pending. | Partial |
 | Windows desktop | `npm test`, core gates | Owner's reports appear in the notes; recent rounds say "not run in the real app under TUN" (v1.45.1, v1.45.3) | Partial |
 | macOS desktop | CI build, `native-macos.yml`, `scripts/mac-selfcheck.sh` | Device checks owed since v1.7.1 and v1.14.0; `tunSingbox.js` header: "macOS is written blind" | Partial |
 | Linux desktop | CI build (AppImage, deb) | No acceptance record found | Partial |

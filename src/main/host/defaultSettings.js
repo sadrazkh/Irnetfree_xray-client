@@ -112,7 +112,8 @@ const DEFAULT_SETTINGS = {
   // which surfaces the window shows: 'simple' hides chains, the pool, the log
   // page and the custom-rule editor. A view preference only — renderer-owned,
   // never baked into a config, so it needs no reconnect.
-  uiMode: '',
+  uiMode: '',   // Windows also offers 'mini', a compact view of Home
+  cityFullMode: '',   // the full view to restore when leaving Mini
   // which of the three looks the window wears (renderer-only, like theme)
   skin: 'console',
   theme: 'dark',

@@ -1,0 +1,161 @@
+/* Only the Electron Windows bridge opts into City. No router selectors. */
+#cityModes {
+  position: fixed; z-index: 410; padding: 5px; min-width: 146px;
+  background: var(--panel); border: 1px solid var(--softline); border-radius: 12px;
+  box-shadow: var(--shadow); -webkit-app-region: no-drag;
+}
+#cityModes button { display: block; width: 100%; padding: 9px 13px; text-align: start; border-radius: 8px; }
+#cityModes button:hover { background: var(--soft); }
+#cityModes [aria-pressed=true] { background: var(--accentSoft); color: var(--accentInk); }
+#cityModes [aria-pressed=true]::after { content: "✓"; margin-inline-start: 12px; }
+body[data-city=windows] {
+  & .connect-hero { gap: 16px; }
+  & .connect-hero .sec { margin: 0; }
+  & .connect-panel {
+    position: relative; padding: 0 0 16px; gap: 9px;
+    overflow: hidden; justify-content: flex-start; border-radius: 12px;
+  }
+  & #cityScene {
+    width: 100%; height: 188px; flex-shrink: 0; position: relative;
+    background: linear-gradient(var(--infoSoft), var(--soft)); overflow: hidden;
+  }
+  & #cityPicture { width: 100%; height: 100%; object-fit: fill; display: block; }
+  & #cityScene:not(.located) img { filter: saturate(.25); opacity: .67; }
+  & .power-btn {
+    position: relative; width: 90px; height: 90px; border-radius: 50%; flex-shrink: 0;
+    margin-block: -50px 6px; box-shadow: 0 0 0 7px var(--panel);
+  }
+  & .power-ico { width: 36px; height: 36px; }
+  & .connect-geo, & .connect-server, & .conn-issues { padding-inline: 12px; text-align: center; overflow-wrap: anywhere; }
+  & .connect-geo { font-weight: 600; font-size: 13px; }
+  & .connect-meta { white-space: pre-line; }
+  & .picker-ping, & .rd-sub { direction: ltr; unicode-bidi: isolate; }
+  & .readouts { align-content: stretch; }
+  & .readout { align-items: center; }
+  & .stat-row .readout > div:last-child:not(.rd-val) { direction: ltr; }
+  & #modeCard { grid-column: 2; grid-row: 3; }
+  & .power-btn.connected ~ .connect-state { color: var(--ok); }
+  & .city-top { display: none; }
+  &[data-ui-mode=simple] .traffic-chart { display: none; }
+  &[data-ui-mode=advanced] .connect-panel { gap: 14px; }
+  &[data-ui-mode=advanced] .power-btn { width: 108px; height: 108px; margin-top: -58px; }
+}
+
+/* Compact is a layout of Home. In particular the power button, the cancel
+   affordance and all guard warnings are still the application's own. */
+body[data-city=windows][data-ui-mode=mini] {
+  & .sidebar, & .inspector, & .tb-sep, & .tb-status, & #btnMax, & .pro-only,
+  & .hero-actions, & .connect-hero > .sec, & .path-panel, & .traffic-chart,
+  & .connect-panel :is(#connState,#connMeta,#connServer,#connGeo),
+  & .stat-card:not(.rd-up,.rd-down), & .rd-sub, & .session-title,
+  & .session-grid > div:not(:last-child), & .session-label, & .mode-card-caret, & .traffic-ico,
+  & .power-btn.connecting #miniAction { display: none; }
+  & .titlebar { padding-inline: 14px; gap: 3px; direction: ltr; }
+  & .tb-left { gap: 5px; }
+  & .tb-title { font-size: 12px; letter-spacing: 0; }
+  & .tb-right { gap: 5px; }
+  & .tb-mode { padding: 6px 8px; letter-spacing: 0; }
+  & .tb-btn { padding-inline: 4px; font-size: 14px; }
+  & #btnLang { font-size: 11px; width: 28px; }
+  & .content { padding: 9px 14px 12px; }
+  & #view-home { max-width: 440px; margin: auto; }
+  & .connect-hero { gap: 12px; }
+  & .connect-row { display: contents; }
+  & .connect-panel { order: -1; background: transparent; border: 0; padding: 0; flex: none; overflow: visible; }
+  & #cityScene { height: clamp(174px, 39vh, 260px); border-radius: 20px; clip-path: ellipse(98% 94% at 50% 6%); }
+  & .city-top {
+    position: absolute; inset: 0 0 auto; padding: 14px 15px 27px;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;
+    color: #fff; font-size: 13px; background: linear-gradient(#061e3b8a,transparent);
+  }
+  & #miniLocation { max-width: 62%; text-align: end; font-size: 13px; }
+  & #miniPlace { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  & .city-top bdi { display: block; font: 12px var(--mono); margin-top: 5px; overflow-wrap: anywhere; }
+  & #miniStatus::before {
+    content: ''; display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px;
+    background: var(--ink3); border-radius: 50%;
+  }
+  &:has(.power-btn.connected) #miniStatus::before { background: var(--ok); }
+  & .power-btn {
+    margin: -74px 0 0; width: 97px; height: 97px; box-shadow: 0 0 0 7px var(--bg);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    font-size: 12px; font-weight: 700;
+  }
+  & .picker-current { min-height: 58px; border-radius: 13px; gap: 8px; padding: 10px 12px; }
+  & .picker-menu { inset-block-start: auto; inset-block-end: calc(100% + 5px); max-height: min(280px, 47vh); }
+  & #miniQuick { display: flex; justify-content: space-between; }
+  & #miniQuick button {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 0;
+    font-size: 12px; color: var(--ink2);
+  }
+  & #miniQuick svg {
+    width: 39px; height: 39px; padding: 9px; border-radius: 13px; fill: none; stroke: var(--accent);
+    stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+    background: var(--soft); border: 1px solid var(--softline);
+  }
+  & #miniQuick button:hover svg { background: var(--accentSoft); }
+  & #miniQuick button:disabled { opacity: .46; }
+  & .readouts { flex: none; gap: 10px 0; min-width: 0; }
+  & .stat-row { display: flex; grid-column: 1 / -1; padding: 10px 0; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 13px; }
+  & .readout, & #modeCard, & .session-card {
+    flex: 1; padding: 0; background: transparent; border: none; border-radius: 0;
+    display: flex; flex-direction: column; justify-content: center; gap: 3px;
+  }
+  & .rd-up { border-inline-start: 1px solid var(--line); }
+  & .stat-value { font-size: 17px; }
+  & .rd-down .stat-label::before { content: "↓ "; color: var(--ok); }
+  & .rd-up .stat-label::before { content: "↑ "; color: var(--info); }
+  & #modeCard, & #sessionCard {
+    grid-row: 2; grid-column: 1; flex-direction: row; align-items: center; justify-content: flex-start;
+    border-top: 1px solid var(--line); padding-top: 8px; gap: 7px;
+  }
+  & #sessionCard { grid-column: 2; justify-content: flex-end; }
+  & .session-grid { display: block; }
+  & #modeLabel, & #modeSub, & #sessSum { font-size: 12px; color: var(--ink2); }
+  & .home-empty { padding-inline: 12px; }
+  & .modal, & .modal-card { max-width: 96vw; min-width: 0; max-height: 92vh; overflow: auto; }
+}
+[data-theme=light] body[data-city=windows] .city-top {
+  background: linear-gradient(#f4fbffbd,transparent); color: #102b50;
+}
+
+body[data-city=windows][data-ui-mode=mini] #miniCore {
+  font: 12px var(--mono); color: var(--ink2);
+}
+body[data-city=windows][data-ui-mode=mini] #miniCore:not(:empty)::after { content: " ·"; }
+body[data-city=windows][data-ui-mode=mini] #miniLocation bdi { font-size: 11px; }
+body[data-city=windows][data-ui-mode=mini] .power-btn { font-family: var(--ui); }
+body[data-city=windows][data-ui-mode=mini] #sessionCard { direction: ltr; justify-content: flex-start; }
+html[dir=ltr] body[data-city=windows][data-ui-mode=mini] #sessionCard { justify-content: flex-end; }
+@media (max-height: 580px) {
+  body[data-city=windows][data-ui-mode=mini] {
+    & .connect-hero { gap: 7px; }
+    & #cityScene { height: clamp(143px, calc(100vh - 358px), 207px); }
+    & .picker-current { min-height: 46px; padding-block: 7px; }
+    & .power-btn { width: 80px; height: 80px; margin-top: -59px; }
+    & .power-ico { width: 28px; height: 28px; }
+    & #miniQuick svg { width: 34px; height: 34px; padding: 7px; }
+    & .picker-menu { max-height: 40vh; }
+  }
+}
+@media (max-height: 800px) {
+  body[data-city=windows][data-ui-mode=simple] {
+    & .content { padding: 16px 24px; }
+    & .connect-hero { gap: 11px; }
+    & .connect-panel { gap: 6px; padding-bottom: 10px; }
+    & #cityScene { height: 160px; }
+    & #cityPicture { object-fit: cover; object-position: center 58%; }
+    & .power-btn { width: 78px; height: 78px; margin: -44px 0 4px; }
+    & .connect-meta { white-space: normal; }
+    & .path-panel { padding-block: 10px; }
+  }
+}
+
+@media (max-height: 1000px) {
+  body[data-city=windows][data-ui-mode=advanced] {
+    & .content { padding-block: 18px; }
+    & .connect-hero { gap: 12px; }
+    & .traffic-chart .spark { block-size: 88px; }
+  }
+}
