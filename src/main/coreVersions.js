@@ -344,7 +344,15 @@ async function keepsNewerCore(id, currentVersion) {
   return `${CORE_NAMES[id] || id} ${cur} is newer than ${suggested}, the version this release of the app was tested with: Update leaves it as it is. To change it, choose a version under Required files.`;
 }
 
+/**
+ * The last Xray-PattN of Decoy222's first grammar (26.12.14–26.12.15; D-051):
+ * the `decoy222` CI job holds dialMode.js's old reading against it
+ * (scripts/decoy-grammar.js). Never installed by the app; here so the job's
+ * cache key (this file's hash) sees it.
+ */
+const PATTN_DECOY_OLD_GRAMMAR = '26.12.15';
+
 module.exports = {
-  CORE_IDS, CORE_NAMES, SUGGESTED, STABLE_COUNT, PRERELEASE_COUNT, TAG_RE,
+  CORE_IDS, CORE_NAMES, SUGGESTED, PATTN_DECOY_OLD_GRAMMAR, STABLE_COUNT, PRERELEASE_COUNT, TAG_RE,
   fullVersion, isPrerelease, latestOf, buildCards, createCoreVersionsApi, keepsNewerCore
 };
