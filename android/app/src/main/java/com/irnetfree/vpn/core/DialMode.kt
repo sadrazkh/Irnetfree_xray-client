@@ -5,8 +5,8 @@ import org.json.JSONObject
 
 /**
  * Xray-PattN's `streamSettings.sockopt.dialMode`, read the way the core reads
- * it (patterniha/Xray-core v26.12.15: transport/internet/dialmode.go
- * parseDialMode, transport/internet/decoy/decoy.go Parse) — the desktop's
+ * it (patterniha/Xray-core: transport/internet/dialmode.go parseDialMode,
+ * transport/internet/decoy/decoy.go Parse) — the desktop's
  * src/renderer/dialMode.js and src/main/dialModeGate.js on the phone. A
  * ";"-separated list of options for the first writes of a dialed TCP
  * connection:
@@ -15,22 +15,40 @@ import org.json.JSONObject
  *                         of the first writes (Xray-PattN 26.10.27 and newer)
  *   ttl[4|6].<v>[,<v>…]   each of the first writes with that IP TTL / hop limit,
  *                         1–255 (26.11.30 and newer)
- *   Decoy222.[strict.][<method>.]<drop>.<name>
- *                         before the TLS ClientHello a decoy hello whose SNI is
- *                         <name> goes out and dies before the server; the
- *                         kernel's retransmission carries the real one
- *                         (26.12.14 and newer; Linux and Android only, no root)
+ *   Decoy222.…            before the TLS ClientHello a decoy naming another host
+ *                         goes out and dies before the server; the kernel's
+ *                         retransmission carries the real one (26.12.14 and
+ *                         newer; Android is Linux: every method runs here, no root)
  *
  * `_` in a list leaves that write as it is. `oob` (`ttl`) cannot be combined
  * with `oob4`/`oob6` (`ttl4`/`ttl6`), each at most once; Decoy222 stands alone
- * and at most once. Decoy222's parts: `strict.` closes a connection that cannot
- * send the decoy instead of sending it plain; <method> clienthello (the
- * default), fullhello, hellostart, hostname or hex (then <name> is the decoy's
- * own bytes in hex, 6 bytes or more); <drop> auto, auto-ipopt, ipopt, md5 or a
- * TTL 1–255 written without a sign or a leading zero; <name> a host name —
- * never an IP literal, letters, digits, `-` and `.` only, no empty label.
+ * and at most once.
  *
- * The APK bundles Xray-PattN 26.12.15 (fetch-libs.sh), so every family runs on
+ * Decoy222 has two grammars (the desktop's D-051):
+ *
+ *   26.12.14–26.12.15  Decoy222.[strict.][<method>.]<drop>.<name>
+ *       method clienthello (the default), fullhello, hellostart, hostname, hex;
+ *       drop auto, auto-ipopt, ipopt, md5 or a TTL 1–255 — always said.
+ *   26.12.20 and newer Decoy222.[strict.][transmitfile.][<method>.][<drop>.]<name>
+ *       method hello (= clienthello, the default), swap (= fullhello), hex, get,
+ *       post, embed; drop auto (the default), ipopt, md5 or a TTL 1–255 written
+ *       without a sign or a leading zero — when it is left out the name must
+ *       hold a dot. hellostart, hostname and auto-ipopt are gone (the core
+ *       refuses them). embed takes auto or a TTL only. transmitfile is Windows'
+ *       (the core reads it anywhere and does nothing with it here). A hex decoy
+ *       may start with 0x.
+ *
+ * A value either grammar takes is taken here ([parse]), and [forVersion] writes
+ * it the way the core that runs reads it, at the last step (CoreCompat): a
+ * 26.12.15-style value on 26.12.20 (hellostart / hostname → swap, auto-ipopt →
+ * auto), a 26.12.20-style one on 26.12.15 where it can be said there (hello →
+ * clienthello, swap → fullhello, the default drop said, transmitfile and 0x left
+ * out). get, post and embed have no older form: they need 26.12.20
+ * ([decoyNeed]). <name> is a host name — never an IP literal, letters, digits,
+ * `-` and `.` only, no empty label; the hex method's is the decoy's own bytes,
+ * 6 bytes or more.
+ *
+ * The APK bundles Xray-PattN 26.12.20 (fetch-libs.sh), so every family runs on
  * it; any dialMode moves a connection onto it (EngineChoice.needsPattn). What
  * the core would refuse, or silently not do, is refused here by name instead:
  * in the editor ([draftRefusal], ServerFields.validate), at a connect
@@ -44,6 +62,11 @@ import org.json.JSONObject
  *    outbound with a dialMode (HelloCut.takesCut);
  *  - only a TLS ClientHello over TCP (TLS or REALITY over tcp, ws, grpc,
  *    httpupgrade, xhttp — not mKCP, not XHTTP over HTTP/3);
+ *  - embed (the decoy inside the real hello's own uTLS ClientHello) only on
+ *    REALITY, or TLS with a uTLS fingerprint — not `hellogolang` or `unsafe`
+ *    (an empty one is Chrome's); and under no TCP finalmask at all (`tcp`,
+ *    `tcp4`, `tcp6`): the core loads either and only warns, then sends no decoy
+ *    (transport_internet.go);
  *  - on an outbound with a dialerProxy it does nothing (the core only warns):
  *    the decoy acts on the socket the outbound dials itself — a chain's FIRST
  *    hop, never a later one, nor a target riding a base. Read off the config
@@ -56,16 +79,49 @@ import org.json.JSONObject
  */
 object DialMode {
     const val DECOY = "Decoy222"
-    /** Decoy222's methods (decoy.go methodNames); the first is the default. */
-    val METHODS: List<String> = listOf("clienthello", "fullhello", "hellostart", "hostname", "hex")
-    /** Decoy222's drops by name (decoy.go dropNames); a TTL 1–255 is the other kind. */
-    val DROPS: List<String> = listOf("auto", "auto-ipopt", "ipopt", "md5")
+    /** The first Xray-PattN that takes each family (the fork's release notes). */
+    const val SINCE_OOB = "26.10.27"
+    const val SINCE_TTL = "26.11.30"
+    const val SINCE_DECOY = "26.12.14"
+    /** Decoy222's second grammar, and get / post / embed. */
+    const val SINCE_DECOY2 = "26.12.20"
+    /** The same by family, as the desktop's SINCE names them. */
+    val SINCE: Map<String, String> = mapOf("oob" to SINCE_OOB, "ttl" to SINCE_TTL, "decoy" to SINCE_DECOY, "decoy2" to SINCE_DECOY2)
+    /** Decoy222's methods from 26.12.20 (decoy.go methods); the first is the default. */
+    val METHODS: List<String> = listOf("hello", "swap", "hex", "get", "post", "embed")
+    /** 26.12.15's names that 26.12.20 still reads (decoy.go methods' `old`). */
+    val ALIASES: Map<String, String> = mapOf("clienthello" to "hello", "fullhello" to "swap")
+    /** 26.12.15's methods that 26.12.20 refuses, and what is written for them there. */
+    val GONE_METHODS: Map<String, String> = mapOf("hellostart" to "swap", "hostname" to "swap")
+    /** Decoy222's drops by name from 26.12.20 (decoy.go dropWords); a TTL 1–255 is the other kind. */
+    val DROPS: List<String> = listOf("auto", "ipopt", "md5")
+    /** 26.12.15's drop that 26.12.20 refuses: its `auto` falls back to ipopt and md5 itself. */
+    val GONE_DROPS: Map<String, String> = mapOf("auto-ipopt" to "auto")
+    /** 26.12.15's grammar: its methods (clienthello the default) and drops (decoy.go methodNames / dropNames). */
+    val OLD_METHODS: List<String> = listOf("clienthello", "fullhello", "hellostart", "hostname", "hex")
+    val OLD_DROPS: List<String> = listOf("auto", "auto-ipopt", "ipopt", "md5")
+    /** The methods with no 26.12.15 form: they need [SINCE_DECOY2]. */
+    val NEW_ONLY: List<String> = listOf("get", "post", "embed")
+    /** The uTLS fingerprints that are no uTLS hello (tls.GetFingerprint: Go's own, or none): embed sends no decoy under them. */
+    private val NO_UTLS = setOf("hellogolang", "unsafe")
 
     /** One oob / ttl option: its IP family ("", "4" or "6") and a value per leading write (null: `_`, left as it is). */
     data class Steps(val family: String, val steps: List<Int?>)
 
-    /** Decoy222's parts: [drop] one of [DROPS] or "ttl" ([ttl]); [name] the decoy SNI, or [hex] its bytes. */
-    data class Decoy(val strict: Boolean, val method: String, val drop: String, val ttl: Int = 0, val name: String = "", val hex: String = "")
+    /** A Decoy222 as it was written: its method and drop words ("" when left out) and what follows them (the name or the hex, as written). */
+    data class Said(val method: String = "", val drop: String = "", val text: String = "")
+
+    /**
+     * Decoy222's parts: [method] in 26.12.20's words (hello, swap, hex, get,
+     * post, embed; hellostart and hostname kept as they are); [drop] auto,
+     * ipopt, md5, auto-ipopt or "ttl" ([ttl]); [name] the decoy SNI, lower-cased,
+     * or [hex] its bytes; [grammar] "both", "new" (26.12.20 only) or "old"
+     * (26.12.15 only: hellostart, hostname, auto-ipopt); [said] the words as written.
+     */
+    data class Decoy(
+        val strict: Boolean, val method: String, val drop: String, val ttl: Int = 0, val name: String = "", val hex: String = "",
+        val transmitFile: Boolean = false, val grammar: String = "both", val said: Said = Said()
+    )
 
     /**
      * A dialMode as the core reads it: its options — or [bad], why the core
@@ -120,35 +176,161 @@ object DialMode {
         return steps
     }
 
-    /** What follows `Decoy222.` (decoy.Parse), or null when the core refuses it. */
-    fun parseDecoy(spec: String): Decoy? {
+    /** A decoy's own bytes as hex.DecodeString reads them, more than a TLS record header (5 bytes); lower-cased, or null. */
+    private fun hexBytes(s: String): String? = if (HEX.matches(s) && s.length / 2 > 5) s.lowercase() else null
+
+    /**
+     * strconv.Atoi on a drop word: an int64 (a sign allowed, leading zeros too), else null —
+     * a number past int64 is no number to Go, so the word is part of the name. ASCII digits
+     * only (Kotlin's own toLongOrNull takes other scripts' digits too).
+     */
+    private fun atoi64(s: String): Long? = if (ATOI.matches(s)) s.toLongOrNull() else null
+
+    /** What follows `Decoy222.` as 26.12.15's decoy.Parse reads it, or null ([Decoy.grammar] left as "both"). */
+    fun parseOld(spec: String): Decoy? {
         var (word, rest) = cut(spec)
         var strict = false
-        var method = METHODS[0]
+        var method = OLD_METHODS[0]
+        var methodWord = ""
         if (word == "strict") {
             strict = true
             val c = cut(rest); word = c.first; rest = c.second
         }
-        if (word in METHODS) {
-            method = word
+        if (word in OLD_METHODS) {
+            method = word; methodWord = word
             val c = cut(rest); word = c.first; rest = c.second
         }
         val drop: String
         var ttl = 0
-        if (word in DROPS) {
+        if (word in OLD_DROPS) {
             drop = word
         } else if (DROP_TTL.matches(word) && word.toInt() <= 255) {
             drop = "ttl"; ttl = word.toInt()
         } else {
             return null
         }
+        val said = Said(methodWord, word, rest)
         if (method == "hex") {
-            // hex.DecodeString, and more than a TLS record header (5 bytes)
-            if (!HEX.matches(rest) || rest.length / 2 <= 5) return null
-            return Decoy(strict, method, drop, ttl, hex = rest.lowercase())
+            val h = hexBytes(rest) ?: return null
+            return Decoy(strict, method, drop, ttl, hex = h, said = said)
         }
         if (!validName(rest)) return null
-        return Decoy(strict, method, drop, ttl, name = rest.lowercase())
+        return Decoy(strict, method, drop, ttl, name = rest.lowercase(), said = said)
+    }
+
+    /** What follows `Decoy222.` as 26.12.20's decoy.Parse reads it, step for step, or null ([Decoy.grammar] left as "both"). */
+    fun parseNew(spec: String): Decoy? {
+        var (word, rest) = cut(spec)
+        var strict = false
+        var transmitFile = false
+        var method = METHODS[0]
+        var drop = "auto"
+        var ttl = 0
+        var methodWord = ""
+        var dropWord = ""
+        if (word == "strict") {
+            strict = true
+            val c = cut(rest); word = c.first; rest = c.second
+        }
+        if (word == "transmitfile" && rest.contains('.')) {
+            transmitFile = true
+            val c = cut(rest); word = c.first; rest = c.second
+        }
+        if ((word == "hellostart" || word == "hostname") && rest.contains('.')) return null
+        val m = if (word in METHODS) word else ALIASES[word]
+        if (m != null && (m == "hex" || rest.contains('.'))) {
+            method = m; methodWord = word
+            val c = cut(rest); word = c.first; rest = c.second
+        }
+        var name = word
+        var explicitDrop = false
+        if (rest.isNotEmpty()) {
+            name = "$word.$rest"
+            if (word == "auto-ipopt") return null
+            if (word in DROPS) {
+                drop = word; explicitDrop = true
+            } else {
+                val n = atoi64(word)
+                if (n != null) {
+                    if (n < 1 || n > 255 || n.toString() != word) return null
+                    drop = "ttl"; ttl = n.toInt(); explicitDrop = true
+                }
+            }
+            if (explicitDrop) { name = rest; dropWord = word }
+        }
+        if (method == "embed" && drop != "auto" && drop != "ttl") return null
+        val said = Said(methodWord, dropWord, name)
+        if (method == "hex") {
+            val h = hexBytes(if (name.startsWith("0x")) name.substring(2) else name) ?: return null
+            return Decoy(strict, method, drop, ttl, hex = h, transmitFile = transmitFile, said = said)
+        }
+        if (!validName(name) || (!explicitDrop && !name.contains('.'))) return null
+        return Decoy(strict, method, drop, ttl, name = name.lowercase(), transmitFile = transmitFile, said = said)
+    }
+
+    /**
+     * What follows `Decoy222.`, read by either grammar — 26.12.20's first — or
+     * null when neither core takes it. [Decoy.method] in 26.12.20's words where
+     * it has one (an old-only value keeps hellostart / hostname).
+     */
+    fun parseDecoy(spec: String): Decoy? {
+        val n = parseNew(spec)
+        val o = parseOld(spec)
+        if (n == null && o == null) return null
+        val grammar = if (n != null && o != null) "both" else if (n != null) "new" else "old"
+        if (n != null) return n.copy(grammar = grammar)
+        val old = o ?: return null
+        return old.copy(method = ALIASES[old.method] ?: old.method, grammar = grammar)
+    }
+
+    /** The Xray-PattN a parsed Decoy222 needs, on any OS: [SINCE_DECOY2] for get, post and embed, else [SINCE_DECOY]. */
+    fun decoyNeed(d: Decoy?): String = if (d != null && d.method in NEW_ONLY) SINCE_DECOY2 else SINCE_DECOY
+
+    /** Does this text name Decoy222 at all (the core's own test before it parses: CheckDialMode)? */
+    fun namesDecoy(v: String?): Boolean = (v ?: "").lowercase().contains(DECOY.lowercase())
+
+    /** A parsed decoy in 26.12.20's grammar, its gone words replaced. */
+    private fun writeNew(d: Decoy): String {
+        val method = GONE_METHODS[d.said.method] ?: d.said.method
+        val drop = GONE_DROPS[d.said.drop] ?: d.said.drop
+        return listOf(DECOY, if (d.strict) "strict" else "", method, drop, d.said.text).filter { p: String -> p.isNotEmpty() }.joinToString(".")
+    }
+
+    /** A parsed 26.12.20 decoy in 26.12.15's grammar, or null when it has none (get, post, embed). */
+    private fun writeOld(d: Decoy): String? {
+        if (d.method in NEW_ONLY) return null
+        val method = when (d.method) {
+            "hello" -> if (d.said.method.isNotEmpty()) "clienthello" else ""
+            "swap" -> "fullhello"
+            else -> d.method
+        }
+        val drop = if (d.drop == "ttl") d.ttl.toString() else d.drop
+        val name = if (d.method == "hex") d.hex else d.said.text
+        return listOf(DECOY, if (d.strict) "strict" else "", method, drop, name).filter { p: String -> p.isNotEmpty() }.joinToString(".")
+    }
+
+    private val VERSION_NUMBER = Regex("\\d+\\.\\d+\\.\\d+")
+
+    /**
+     * A dialMode written the way Xray-PattN [version] reads it: its Decoy222
+     * part in that core's grammar where the other one wrote it (see the top);
+     * anything else, a value neither grammar reads, a version not read or one
+     * older than [SINCE_DECOY] — as it is. A part with no form there (get, post
+     * or embed below 26.12.20) is left as it is too. Only what reads back in the
+     * target grammar is written.
+     */
+    fun forVersion(v: String?, version: String?): String {
+        val s = v ?: ""
+        if (s.isBlank() || !namesDecoy(s) || !VERSION_NUMBER.containsMatchIn(version ?: "") || CoreCompat.below(version, SINCE_DECOY)) return s
+        val p = parse(s) ?: return s
+        if (p.bad != null) return s
+        val d = p.decoy ?: return s
+        val neu = !CoreCompat.below(version, SINCE_DECOY2)
+        if (if (neu) d.grammar != "old" else d.grammar != "new") return s
+        val said = (if (neu) writeNew(d) else writeOld(d)) ?: return s
+        val back = said.substring(DECOY.length + 1)
+        val ok = if (neu) parseNew(back) else parseOld(back)
+        return if (ok != null) s.split(";").joinToString(";") { e: String -> if (e.startsWith("$DECOY.")) said else e } else s
     }
 
     /**
@@ -237,6 +419,22 @@ object DialMode {
         return (0 until tcp.length()).any { i: Int -> tcp.optJSONObject(i)?.optString("type")?.lowercase() == "fragment" }
     }
 
+    /** A finalmask with any TCP mask (`tcp`, `tcp4` or `tcp6` not empty): embed sends no decoy under one. */
+    private fun masksTcp(fm: JSONObject?): Boolean =
+        fm != null && listOf("tcp", "tcp4", "tcp6").any { k: String -> (fm.optJSONArray(k)?.length() ?: 0) > 0 }
+
+    /**
+     * Does a stream's own TLS hello come from uTLS, where embed puts its decoy
+     * (transport_internet.go)? REALITY, or TLS whose fingerprint is not Go's own
+     * hello or none ([NO_UTLS]); an empty fingerprint is Chrome's.
+     */
+    private fun utlsHello(ss: JSONObject): Boolean {
+        val sec = ss.optString("security", "none").lowercase()
+        if (sec == "reality") return true
+        if (sec != "tls") return false
+        return (ss.optJSONObject("tlsSettings")?.optString("fingerprint") ?: "").lowercase() !in NO_UTLS
+    }
+
     /** Does this outbound send a TLS ClientHello over TCP on its own socket? */
     private fun tlsOverTcp(o: JSONObject): Boolean {
         val ss = o.optJSONObject("streamSettings") ?: JSONObject()
@@ -261,9 +459,9 @@ object DialMode {
     /**
      * What is wrong with one outbound's dialMode, or null: why one of "syntax"
      * (detail: the value; bad: [Parsed.bad]), "tfo", "fragment", "noise",
-     * "tls", "dialer" (detail: the outbound it dials through). [structural]:
-     * the built config's own outbound, so a dialerProxy counts (a record has
-     * none of its own but a JSON server's).
+     * "tls", "embedTls", "embedMask", "dialer" (detail: the outbound it dials
+     * through). [structural]: the built config's own outbound, so a dialerProxy
+     * counts (a record has none of its own but a JSON server's).
      */
     fun outboundProblem(o: JSONObject, structural: Boolean): Problem? {
         val dm = dialModeOf(o)
@@ -271,13 +469,18 @@ object DialMode {
         val p = parse(dm) ?: return null
         val bad = p.bad
         if (bad != null) return Problem("syntax", dm.trim(), bad)
-        if (p.decoy == null) return null
+        val decoy = p.decoy ?: return null
         val ss = o.optJSONObject("streamSettings") ?: JSONObject()
         val so = ss.optJSONObject("sockopt") ?: JSONObject()
         if (tfoOn(so.opt("tcpFastOpen")) || so.opt("tcpMptcp") == true) return Problem("tfo")
         if (o.optString("_fragment").isNotEmpty() || cutsHello(ss.optJSONObject("finalmask")) || cutsHello(ss.optJSONObject("finalMask"))) return Problem("fragment")
         if (o.optString("_noise").isNotEmpty()) return Problem("noise")
         if (o.optString("protocol") in PROXY_PROTOCOLS && !tlsOverTcp(o)) return Problem("tls")
+        // embed: loaded, warned about, and no decoy sent (transport_internet.go) — said here instead
+        if (decoy.method == "embed") {
+            if (!utlsHello(ss)) return Problem("embedTls")
+            if (masksTcp(ss.optJSONObject("finalmask")) || masksTcp(ss.optJSONObject("finalMask"))) return Problem("embedMask")
+        }
         val via = so.opt("dialerProxy")
         if (structural && via is String && via.isNotEmpty()) return Problem("dialer", via)
         return null
@@ -355,6 +558,8 @@ object DialMode {
             "fragment" -> words.of("plan.dmFragment", "name" to n)
             "noise" -> words.of("plan.dmNoise", "name" to n)
             "tls" -> words.of("plan.dmTls", "name" to n)
+            "embedTls" -> words.of("plan.dmEmbedTls", "name" to n)
+            "embedMask" -> words.of("plan.dmEmbedMask", "name" to n)
             else -> words.of("plan.dmDialer", "name" to n, "via" to pr.detail.ifEmpty { "a dialer" })
         }
     }
@@ -365,11 +570,13 @@ object DialMode {
      * ClientHello sent over TCP (TLS or REALITY; not mKCP, not XHTTP over
      * HTTP/3); not with TCP Fast Open or Multipath TCP; not with a fragment that
      * cuts the hello (the Fragment field, a finalmask fragment) or the Noise
-     * field. [d]: the form's values (ServerEditor.toDraft).
+     * field; embed only on REALITY or a uTLS fingerprint, and under no TCP
+     * finalmask. [d]: the form's values (ServerEditor.toDraft).
      */
     fun draftRefusal(protocol: String, d: Map<String, String>): String? {
         val r = parse((d["dialMode"] ?: "").trim()) ?: return null
-        if (r.bad != null || r.decoy == null) return null
+        if (r.bad != null) return null
+        val decoy = r.decoy ?: return null
         val sec = (d["security"] ?: "none").ifEmpty { "none" }
         val net = (d["network"] ?: "tcp").ifEmpty { "tcp" }
         val alpn = (d["alpn"] ?: "").split(LIST_SEP).filter { a: String -> a.isNotEmpty() }
@@ -377,8 +584,12 @@ object DialMode {
         if (!ServerFields.hasTransport(protocol) || (sec != "tls" && sec != "reality") || net !in EDITOR_NETWORKS || quic) return "dm.err.tls"
         if (d["tcpFastOpen"] == "true" || d["tcpMptcp"] == "true") return "dm.err.tfo"
         val fmText = (d["finalMask"] ?: "").trim()
-        val cuts = fmText.isNotEmpty() && cutsHello(LinkParser.parseFinalMask(fmText))
-        if ((d["fragment"] ?: "").isNotBlank() || (d["noise"] ?: "").isNotBlank() || cuts) return "dm.err.fragment"
+        val fm = if (fmText.isNotEmpty()) LinkParser.parseFinalMask(fmText) else null
+        if ((d["fragment"] ?: "").isNotBlank() || (d["noise"] ?: "").isNotBlank() || cutsHello(fm)) return "dm.err.fragment"
+        if (decoy.method == "embed") {
+            if (sec != "reality" && (d["fp"] ?: "").trim().lowercase() in NO_UTLS) return "dm.err.embedTls"
+            if (masksTcp(fm)) return "dm.err.embedMask"
+        }
         return null
     }
 }
