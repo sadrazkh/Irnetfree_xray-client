@@ -126,11 +126,13 @@ fetch_pattn() {
 
 echo "==> Fetching Xray-PattN (the second Xray-format core)"
 # Pinned like the others so a shared CI runner never hits the rate-limited API.
-# v26.12.15 is the fork's latest stable release (published 2026-12-14). It reads only the flat
+# v26.12.20 is the fork's latest stable release (published 2026-12-21). It reads only the flat
 # outbound form and settings.multiplex, which CoreCompat.kt writes for it by its version
-# (v1.48.1); its release still carries Xray-android-arm64-v8a.zip. Kept equal to the
-# desktop's ⭐ (SUGGESTED['xray-pattn']) by tests/corePins.test.js.
-PATTN_TAG="${PATTN_TAG:-v26.12.15}"
+# (v1.48.1), and Decoy222's second grammar (hello/swap/get/post/embed, the drop optional;
+# hellostart, hostname and auto-ipopt refused), which CoreCompat.kt writes for it by its version
+# too (DialMode.forVersion); its release still carries Xray-android-arm64-v8a.zip. Kept equal
+# to the desktop's ⭐ (SUGGESTED['xray-pattn']) by tests/corePins.test.js.
+PATTN_TAG="${PATTN_TAG:-v26.12.20}"
 echo "    Xray-PattN $PATTN_TAG"
 for pair in ${PATTN_ABIS:-"arm64-v8a:Xray-android-arm64-v8a.zip"}; do
   fetch_pattn "${pair%%:*}" "${pair##*:}" "$PATTN_TAG"

@@ -97,6 +97,51 @@ class CoreCompatTest {
         assertEquals(fb, Canon.of(f))
     }
 
+    /* ------------------- Xray-PattN's Decoy222: each core's own grammar (DialMode.forVersion) ------------------- */
+
+    private fun dial(v: String) = cfg("""{"network":"ws","security":"tls","wsSettings":{"path":"/"},"sockopt":{"dialMode":"$v"}}""")
+    private fun dialOf(c: JSONObject): String = ss(c).getJSONObject("sockopt").getString("dialMode")
+
+    @Test fun decoy222IsWrittenInTheGrammarOfTheCoreThatRuns() {
+        // any Decoy222 asks the core's version; OOB bytes and TTLs do not
+        assertTrue(CoreCompat.needsCoreVersion(dial("Decoy222.www.example.com")))
+        assertTrue(CoreCompat.needsCoreVersion(dial("decoy222.anything")))
+        assertFalse(CoreCompat.needsCoreVersion(dial("oob.0;ttl.1,10")))
+        // 26.12.15's words on 26.12.20 (and on an unread version: the APK's, the newest)
+        for (v in listOf("26.12.20", "v26.12.21", "")) {
+            assertEquals(v, "Decoy222.swap.auto.www.example.com", dialOf(CoreCompat.adaptForCore(dial("Decoy222.hostname.auto.www.example.com"), v)))
+            assertEquals(v, "Decoy222.strict.swap.md5.www.example.com", dialOf(CoreCompat.adaptForCore(dial("Decoy222.strict.hellostart.md5.www.example.com"), v)))
+            assertEquals(v, "Decoy222.auto.www.example.com", dialOf(CoreCompat.adaptForCore(dial("Decoy222.auto-ipopt.www.example.com"), v)))
+        }
+        // 26.12.20's on 26.12.14–15, where they can be said there
+        assertEquals("Decoy222.auto.chatgpt.com", dialOf(CoreCompat.adaptForCore(dial("Decoy222.chatgpt.com"), "26.12.15")))
+        assertEquals("Decoy222.strict.clienthello.auto.www.example.com",
+            dialOf(CoreCompat.adaptForCore(dial("Decoy222.strict.transmitfile.hello.www.example.com"), "26.12.14")))
+        assertEquals("Decoy222.hex.auto.160301000102", dialOf(CoreCompat.adaptForCore(dial("Decoy222.hex.0x160301000102"), "26.12.15")))
+        // the same object when there is nothing to write: what both read, what has no older form, a core before Decoy222
+        for ((v, version) in listOf("Decoy222.auto.www.example.com" to "26.12.15", "Decoy222.chatgpt.com" to "26.12.20",
+            "Decoy222.embed.www.example.com" to "26.12.15", "Decoy222.hostname.auto.www.example.com" to "26.12.15",
+            "Decoy222.hostname.auto.www.example.com" to "26.11.30", "Decoy222.017.www.example.com" to "26.12.20")) {
+            val c = dial(v)
+            assertSame("$v on $version", c, CoreCompat.adaptForCore(c, version))
+        }
+        // never its input; the text form too
+        val c = dial("Decoy222.hostname.auto.www.example.com"); val before = c.toString()
+        CoreCompat.adaptForCore(c, "26.12.20")
+        assertEquals(before, c.toString())
+        assertTrue(CoreCompat.adaptForCore(before, "26.12.20").contains("Decoy222.swap.auto.www.example.com"))
+        // the log says what was rewritten, and nothing when nothing was
+        val notes = CoreCompat.compatNotes(c, "26.12.20")
+        assertEquals(notes.toString(), 1, notes.size)
+        assertTrue(notes[0], notes[0].startsWith("dialMode of proxy is sent as \"Decoy222.swap.auto.www.example.com\" (saved as \"Decoy222.hostname.auto.www.example.com\")"))
+        assertTrue(CoreCompat.compatNotes(dial("Decoy222.chatgpt.com"), "26.12.20").isEmpty())
+        // beside the server's own shape, both are written
+        val nested = outs(VLESS_NESTED); first(nested).getJSONObject("streamSettings").put("sockopt", JSONObject().put("dialMode", "Decoy222.hostname.auto.www.example.com"))
+        val both = first(CoreCompat.adaptForCore(nested, "26.12.20"))
+        assertEquals("a.example", both.getJSONObject("settings").getString("address"))
+        assertEquals("Decoy222.swap.auto.www.example.com", both.getJSONObject("streamSettings").getJSONObject("sockopt").getString("dialMode"))
+    }
+
     /* ------------------- the outbound's own shape (v1.48.1): flat servers, settings.multiplex ------------------- */
 
     private val UUID = "00000000-0000-4000-8000-000000000001"

@@ -183,7 +183,8 @@ object TunnelSetup {
         DialMode.configRefusal(config, planTargets(plan))?.let { why: String -> throw IllegalStateException(why) }
         // Every outbound in the form THIS core's version takes (CoreCompat): where a
         // server sits (nested or flat), where its Mux is said, mKCP's, Hysteria's
-        // and XDNS's settings — its version is asked only for a config that has any
+        // and XDNS's settings, Decoy222's grammar — its version is asked only for a
+        // config that has any
         if (!CoreCompat.needsCoreVersion(config)) return CoreConfig(e, config.toString(), built.groups)
         val version = coreVersion(e)
         CoreCompat.compatNotes(config, version).forEach { line: String -> log(line) }
