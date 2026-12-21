@@ -20,7 +20,7 @@
  *    WinDivert driver the core carries (x86 and x64 only), unless
  *    `transmitfile` keeps it on TransmitFile; md5 needs the driver.
  *  - embed (the decoy inside the real hello's own uTLS ClientHello) needs a
- *    uTLS hello — REALITY or TLS not on `hellogolang` — and no TCP finalmask:
+ *    uTLS hello — REALITY or TLS not on `hellogolang` / `unsafe` — and no TCP finalmask:
  *    the core only warns and the decoy does nothing, so both are refused here.
  *  - not with tcpFastOpen or tcpMptcp (refused at load);
  *  - not with oob or ttl in the same dialMode (refused at load; dialMode.js);
@@ -126,14 +126,14 @@ function anyTcpMask(fm) {
 /**
  * Does embed have a uTLS hello to put its decoy in? REALITY, or TLS with a
  * uTLS fingerprint — none written is Chrome (tls.GetFingerprint); Go's own
- * hello (`hellogolang`) has none to carry it.
+ * hello (`hellogolang`, and `unsafe`, which is no uTLS at all) has none to carry it.
  */
 function embedHello(ss) {
   const sec = String(ss.security || 'none').toLowerCase();
   if (sec === 'reality') return true;
   if (sec !== 'tls') return false;
   const fp = String((isObj(ss.tlsSettings) && ss.tlsSettings.fingerprint) || '').toLowerCase();
-  return fp !== 'hellogolang';
+  return fp !== 'hellogolang' && fp !== 'unsafe';
 }
 
 /**
@@ -294,8 +294,8 @@ function decoyError(server, why, lang, detail, bad) {
         : `«${name}»: ردشدنِ md5ِ Decoy222 روی ویندوز درایور WinDivert را لازم دارد که Xray-PattN با خودش دارد — ${detail === 'transmitfile' ? 'و transmitfile آن را کنار می‌گذارد' : 'که فقط برای x86 و x64 هست، نه ' + detail}. این‌جا auto، یک TTL یا ipopt بگذار.`;
     case 'embedTls':
       return en
-        ? `"${name}": Decoy222’s embed puts the decoy inside a uTLS ClientHello — it needs REALITY, or TLS with a fingerprint other than hellogolang. Change the fingerprint (Security) or the method.`
-        : `«${name}»: روشِ embedِ Decoy222 فریب را داخل یک ClientHelloِ uTLS می‌گذارد — REALITY یا TLS با اثرانگشتی غیر از hellogolang لازم دارد. اثرانگشت (امنیت) یا روش را عوض کن.`;
+        ? `"${name}": Decoy222’s embed puts the decoy inside a uTLS ClientHello — it needs REALITY, or TLS with a fingerprint other than hellogolang or unsafe. Change the fingerprint (Security) or the method.`
+        : `«${name}»: روشِ embedِ Decoy222 فریب را داخل یک ClientHelloِ uTLS می‌گذارد — REALITY یا TLS با اثرانگشتی غیر از hellogolang و unsafe لازم دارد. اثرانگشت (امنیت) یا روش را عوض کن.`;
     case 'embedMask':
       return en
         ? `"${name}": Decoy222’s embed does not work under a TCP finalmask — remove the mask or use another method.`

@@ -524,7 +524,7 @@
    * fragment) or the Noise field (both dial through another outbound, where
    * the decoy is ignored); not beside the sing-box SNI spoof on the same
    * config. embed (Xray-PattN 26.12.20) puts the decoy inside the real hello's
-   * uTLS ClientHello: REALITY, or TLS on a fingerprint other than hellogolang,
+   * uTLS ClientHello: REALITY, or TLS on a fingerprint other than hellogolang / unsafe,
    * and no TCP finalmask at all — the core only warns, and the decoy does
    * nothing. `ctx` as contextOf; `d` the form's values (dialMode, tcpFastOpen,
    * tcpMptcp, fragment, noise, finalMask, alpn, fp, sniSpoof, sniSpoofNames —
@@ -548,7 +548,7 @@
     if (filled(d.fragment) || filled(d.noise) || cuts) return { id: 'dialMode', why: 'edit.err.decoyFragment' };
     if (on(d.sniSpoof) && String(d.sniSpoofNames == null ? '' : d.sniSpoofNames).split(/[,\s]+/).some(Boolean)) return { id: 'dialMode', why: 'edit.err.decoySniSpoof' };
     if (r.decoy.method === 'embed') {
-      if (sec === 'tls' && String(d.fp == null ? '' : d.fp).trim().toLowerCase() === 'hellogolang') return { id: 'dialMode', why: 'edit.err.decoyEmbedTls' };
+      if (sec === 'tls' && ['hellogolang', 'unsafe'].includes(String(d.fp == null ? '' : d.fp).trim().toLowerCase())) return { id: 'dialMode', why: 'edit.err.decoyEmbedTls' };
       if (!!fm && ['tcp', 'tcp4', 'tcp6'].some((k) => Array.isArray(fm[k]) && fm[k].length > 0)) return { id: 'dialMode', why: 'edit.err.decoyEmbedMask' };
     }
     return null;

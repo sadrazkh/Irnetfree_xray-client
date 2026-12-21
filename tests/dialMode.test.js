@@ -244,6 +244,7 @@ test('serverFields.dialModeRefusal: a Decoy222 needs a TLS hello over TCP on its
   assert.equal(SF.dialModeRefusal(ctx, e({ fp: 'chrome' })), null);
   assert.equal(SF.dialModeRefusal(ctx, e({ fp: '' })), null, 'none written is Chrome');
   assert.deepEqual(SF.dialModeRefusal(ctx, e({ fp: 'HelloGolang' })), { id: 'dialMode', why: 'edit.err.decoyEmbedTls' });
+  assert.deepEqual(SF.dialModeRefusal(ctx, e({ fp: 'unsafe' })), { id: 'dialMode', why: 'edit.err.decoyEmbedTls' }, 'unsafe is Go’s own hello');
   assert.equal(SF.dialModeRefusal({ protocol: 'vless', network: 'tcp', security: 'reality' }, e({ fp: 'hellogolang' })), null, 'REALITY is always uTLS');
   assert.deepEqual(SF.dialModeRefusal(ctx, e({ finalMask: '{"tcp":[{"type":"merge"}]}' })), { id: 'dialMode', why: 'edit.err.decoyEmbedMask' });
   assert.deepEqual(SF.dialModeRefusal(ctx, e({ finalMask: '{"tcp6":[{"type":"merge"}]}' })), { id: 'dialMode', why: 'edit.err.decoyEmbedMask' });
@@ -277,6 +278,7 @@ test('decoyPlanRefusal: Decoy222 runs on Linux, the router and (26.12.20) Window
   const onLinux = (sv) => G.decoyPlanRefusal({ mode: 'single', server: sv }, { lang: 'en' }, { platform: 'linux' });
   assert.match(onLinux(server('g', embed, '&fp=hellogolang')), /^"g": Decoy222’s embed puts the decoy inside a uTLS ClientHello/);
   assert.equal(onLinux(server('c', embed, '&fp=firefox')), null);
+  assert.match(onLinux(server('u', embed, '&fp=unsafe')) || '', /other than hellogolang or unsafe/);
   assert.match(onLinux(server('k', embed, '&fm=' + encodeURIComponent('{"tcp":[{"type":"merge"}]}'))), /^"k": Decoy222’s embed does not work under a TCP finalmask/);
   assert.equal(onLinux(server('k2', DECOY, '&fm=' + encodeURIComponent('{"tcp":[{"type":"merge"}]}'))), null, 'only embed minds a mask that cuts nothing');
   const reality = parseLink(`vless://${UUID}@r.example.com:443?type=tcp&security=reality&sni=r.example.com&pbk=${'A'.repeat(43)}&sid=ab&fp=chrome&dialMode=${embed}#r`);
