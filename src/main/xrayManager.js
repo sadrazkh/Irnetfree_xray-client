@@ -473,10 +473,11 @@ class XrayManager {
         if (version) this._versions[engineId] = version;
         resolve(version);
       };
+      // 12 s off x86: a router's arm and mips CPUs (OpenWrt) start a 30 MB core slowly
       const timer = setTimeout(() => {
         finish(false);
         try { proc.kill(); } catch {}
-      }, process.arch === 'arm' || process.arch === 'arm64' ? 12000 : 4000);
+      }, process.arch === 'x64' || process.arch === 'ia32' ? 4000 : 12000);
       proc.once('error', () => finish(false));
       proc.once('close', code => finish(code === 0));
     });

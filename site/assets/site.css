@@ -407,6 +407,9 @@ ul { margin: 0; padding: 0; }
 .platform .more a { font-weight: 600; }
 .platform.router { grid-column: span 2; }
 .platform.router .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 18px; align-items: start; }
+/* the Lite package and, once a release carries it, the Full one: one cell of the split */
+.dl-stack { display: grid; gap: 10px; min-width: 0; }
+.dl[hidden] { display: none; }
 .installs { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 18px; margin-top: 18px; }
 .install { padding: 22px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
 .sums { margin-top: 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--ink-3); font-size: .9rem; }
