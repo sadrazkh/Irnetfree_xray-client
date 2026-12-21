@@ -2,6 +2,7 @@
 # IRNetFree on OpenWrt — the one-line installer.
 #
 #   sh -c "$(wget -q -O - https://raw.githubusercontent.com/sadrazkh/Irnetfree_xray-client/main/openwrt/install.sh)"
+#   sh install.sh --full   (with City) or sh install.sh --lite (without artwork)
 #   sh install.sh /tmp/irnetfree_1.13.1_all.ipk        (a package you already have)
 #
 # Installs what IRNetFree depends on, the newest release's package (or the one
@@ -10,6 +11,15 @@
 set -eu
 REPO=sadrazkh/Irnetfree_xray-client
 IPK="${1:-}"
+# Upgrades keep the installed edition. A fresh install defaults to Lite.
+installed=lite
+if [ -f /usr/lib/irnetfree/assets/windows-city.bin ]; then installed=full; fi
+edition="$installed"
+case "$IPK" in
+	--lite|--full) edition="${IPK#--}"; IPK="" ;;
+	*_full.ipk) edition=full ;;
+	*_all.ipk) edition=lite ;;
+esac
 say() { echo; echo "== $*"; }
 
 [ "$(id -u)" = 0 ] || { echo "run this as root"; exit 1; }
@@ -45,7 +55,10 @@ echo "node $(node -v)"
 
 if [ -z "$IPK" ]; then
 	say "the newest release"
-	URL="$(wget -q -O - "https://api.github.com/repos/$REPO/releases/latest" | grep -o 'https://[^"]*_all\.ipk' | head -n 1)"
+	suffix=all
+	if [ "$edition" = full ]; then suffix=full; fi
+	say "OpenWrt $edition"
+	URL="$(wget -q -O - "https://api.github.com/repos/$REPO/releases/latest" | grep -o "https://github.com/$REPO/releases/download/[^\"]*/irnetfree_[^/\"]*_${suffix}\\.ipk" | head -n 1)"
 	[ -n "$URL" ] || { echo "could not find the package in the latest release (no internet from the router, or GitHub unreachable) — download the ipk on a PC and run: sh install.sh /tmp/<file>.ipk"; exit 1; }
 	IPK=/tmp/irnetfree.ipk
 	echo "$URL"
@@ -53,7 +66,13 @@ if [ -z "$IPK" ]; then
 fi
 
 say "install"
-opkg install "$IPK"
+# The two editions have the same opkg name and version. An explicit edition
+# switch must also work within one release. Keep opkg's downgrade protection.
+if [ "$edition" != "$installed" ] && [ -f /usr/lib/irnetfree/package.json ]; then
+	opkg --force-reinstall install "$IPK"
+else
+	opkg install "$IPK"
+fi
 
 say "service"
 i=0

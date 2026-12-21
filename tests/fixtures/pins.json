@@ -1,7 +1,7 @@
 {
   "_about": "The core versions this release pins, in one place (plan 06 task F4). tests/corePins.test.js holds them against SUGGESTED in src/main/coreVersions.js, the tags in android/scripts/fetch-libs.sh and the sing-box matrix of .github/workflows/test.yml. Bump a core here and in every one of those, in the same change. Versions are written without the leading v; the Android tags carry it.",
   "xray": "26.11.9",
-  "xray-pattn": "26.12.15",
+  "xray-pattn": "26.12.20",
   "sing-box": "1.14.9",
   "_geoTag": "Loyalsoldier/v2ray-rules-dat release bundled in the APK (fetch-libs.sh GEO_TAG). The desktop has no pin: it downloads releases/latest. The owner's OQ-30 (D-045): bumped every release, no in-app geo updater. geoMaxAgeDays: how much older than the newest release in docs/CHANGELOG.md the tag may be (corePins.test.js) — the agreed age, a recommendation, not measured.",
   "geoTag": "202612032204",

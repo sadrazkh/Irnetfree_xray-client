@@ -1,5 +1,7 @@
 package com.irnetfree.vpn.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -138,12 +140,25 @@ internal fun ServersScreen(store: Store) {
     // Everything the list is built from: the store's lists move storeRev when they
     // change. (A pin learnt on connect does not; no line of
     // the list shows one, and what dials a server looks it up by id below.)
-    val groups = remember(storeRev, q, collapsed, selectedId, sortKey) { ServerGroups.build(store.servers, store.subs, q, collapsed, selectedId, sortKey) }
-    val entries = remember(groups, searching) { ServerGroups.entries(groups, searching) }
+    val groups = remember(storeRev, q, collapsed, selectedId, sortKey, I18n.lang) { ServerGroups.build(store.servers, store.subs, q, collapsed, selectedId, sortKey) }
+    var filter by rememberSaveable { mutableStateOf("") }
+    val sources = remember(storeRev, I18n.lang) {
+        ServerGroups.build(store.servers, store.subs, "", emptySet(), "").map { it.key to it.title }
+    }
+    val activeSource = filter.takeIf { f -> sources.any { it.first == f } }.orEmpty()
+    val entries = remember(groups, searching, activeSource) {
+        val visible = if (activeSource.isEmpty()) groups else groups.filter { it.key == activeSource }
+        ServerGroups.entries(visible, searching)
+    }
     val now = remember(storeRev) { System.currentTimeMillis() }
     // Open at the server in use — not at the top of a list of hundreds.
     val openAt = remember { ServerGroups.scrollTarget(entries, store.selection).let { i: Int -> if (i > 1) i - 1 else 0 } }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = openAt)
+    var previousSource by remember { mutableStateOf(activeSource) }
+    LaunchedEffect(activeSource) {
+        if (previousSource != activeSource) listState.scrollToItem(0)
+        previousSource = activeSource
+    }
     val pull = rememberPullToRefreshState()
     if (pull.isRefreshing) LaunchedEffect(true) {
         refreshAllSubs(ctx, store)
@@ -159,7 +174,7 @@ internal fun ServersScreen(store: Store) {
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(t("servers.title"), color = TXT, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(t("servers.title"), color = TXT, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             // by ping / the panel's order — lit while it sorts
             if (store.servers.isNotEmpty()) IconButton(onClick = {
                 sortByPing = !sortByPing
@@ -188,9 +203,9 @@ internal fun ServersScreen(store: Store) {
             Box {
                 IconButton(onClick = { addMenu = true }) {
                     Box(
-                        Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(PRIMARY),
+                        Modifier.size(37.dp).clip(RoundedCornerShape(50)).background(PRIMARY_TINT),
                         contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Filled.Add, t("srv.addA11y"), tint = ON_PRIMARY, modifier = Modifier.size(22.dp)) }
+                    ) { Icon(Icons.Filled.Add, t("srv.addA11y"), tint = PRIMARY, modifier = Modifier.size(22.dp)) }
                 }
                 DropdownMenu(addMenu, { addMenu = false }, modifier = Modifier.background(CARD)) {
                     // + WARP is the warp extension's (Modules.kt)
@@ -216,9 +231,24 @@ internal fun ServersScreen(store: Store) {
             placeholder = { Text(t("srv.search"), fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Filled.Search, null, Modifier.size(18.dp)) },
             trailingIcon = clearSearch,
-            singleLine = true, shape = RoundedCornerShape(14.dp), colors = tfColors()
+            singleLine = true, shape = RoundedCornerShape(19.dp), colors = tfColors()
         )
 
+        if (sources.size > 1) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                .fillMaxWidth().background(CARD2, RoundedCornerShape(16.dp))
+                .horizontalScroll(rememberScrollState()).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                for ((id, title) in listOf("" to t("city.sources")) + sources) {
+                    val active = activeSource == id
+                    Text(title, color = if (active) PRIMARY else MUTED, maxLines = 1,
+                        fontSize = 13.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.clip(RoundedCornerShape(13.dp))
+                            .background(if (active) CARD else CARD2)
+                            .clickable { filter = id; openId = "" }.padding(horizontal = 15.dp, vertical = 9.dp))
+                }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().nestedScroll(pull.nestedScrollConnection)) {
             LazyColumn(
                 Modifier.fillMaxSize().imePadding(), state = listState,
@@ -469,12 +499,12 @@ internal fun ServersScreen(store: Store) {
 
     Column(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(if (open) 16.dp else 14.dp))
+            .clip(RoundedCornerShape(19.dp))
             .background(if (selected) CARD_SEL else CARD)
             .border(
                 if (selected) 1.5.dp else 1.dp,
                 if (selected) PRIMARY else STROKE,
-                RoundedCornerShape(if (open) 16.dp else 14.dp)
+                RoundedCornerShape(19.dp)
             )
     ) {
         /* ---- the row itself: identical whether or not it is open ---- */
@@ -520,6 +550,10 @@ internal fun ServersScreen(store: Store) {
             }
             Spacer(Modifier.width(8.dp))
             val r = result
+            if (r?.error == null && r?.phase.isNullOrEmpty()) (r?.tcp ?: r?.down)?.let { ms ->
+                CityIcon("bars", latColor(ms), 15)
+                Spacer(Modifier.width(5.dp))
+            }
             when {
                 r?.phase?.isNotEmpty() == true -> Text("…", color = AMBER, fontSize = 12.sp, fontFamily = MONO)
                 r?.error != null -> Text("×", color = BAD, fontSize = 12.sp, fontFamily = MONO)

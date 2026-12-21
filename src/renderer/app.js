@@ -96,6 +96,7 @@ function sparkTokens() { spark.colors = null; }
 function drawSpark() {
   const c = $('#speedSpark');
   if (!c || !c.getContext) return;
+  if (document.body?.dataset?.city === 'windows' && document.body.dataset.uiMode !== 'advanced') return;
   // nobody to draw for: a hidden window or tab, or Home not on screen — the
   // next tick draws it, and Home shown again resizes the canvas (the observer)
   if (document.hidden || !$('#view-home').classList.contains('active')) return;
@@ -174,6 +175,7 @@ function applyTheme(pref, systemDark) {
 /* ----------------------------- navigation ----------------------------- */
 let logsTabNow = 'log';   // the Logs page's tab on show: 'log' | 'conns' | 'sites' (logsTab)
 function showView(view) {
+  if (view !== 'home' && document.body.dataset.uiMode === 'mini') windowCity.expand();
   const btn = document.querySelector(`.nav-item[data-view="${view}"]`);
   if (!btn) return;
   // the page of an extension not installed (modules.js) is not opened — not by a link from elsewhere either
@@ -350,6 +352,10 @@ async function init() {
   state.platform = data.platform || (data.assets && data.assets.platform) || 'win32';
   // the router flavour of Linux: the device list shows, the desktop-only rows go
   state.flavor = data.flavor || null;
+  const desktopCity = !state.flavor && window.api.setMini && ['win32', 'darwin', 'linux'].includes(state.platform);
+  if (window.api.cityArt && (desktopCity || data.cityAvailable === true)) {
+    windowCity.install(!!desktopCity && state.platform === 'win32');
+  }
   // main only reports pending keys while something is actually connected, so a
   // fresh launch always starts empty
   state.pendingReconnect = data.pendingReconnect || [];
@@ -415,6 +421,7 @@ async function init() {
   // starts connected, with the real uptime — not on "disconnected" until an
   // event that never comes on a stable tunnel.
   if (data.conn) applyConnSnapshot(data.conn);
+  if (windowCity.enabled && state.connected) windowCity.schedule();
 
   // app version (Settings → About, and small under the logo) + xray-core version
   $('#appVersion').textContent = 'v' + (state.version || '?');
@@ -791,6 +798,7 @@ function refreshConnLabels() {
 }
 
 function setConnUI(stateStr, id) {
+  if (windowCity.enabled) windowCity.status(stateStr, id);
   const power = $('#powerBtn');
   const pill = $('#connPill');
   const pillText = $('#connPillText');
@@ -1217,7 +1225,8 @@ window.api.onStatus((d) => {
     }
     // proxy only / the leak guard, the geo files, main's notices about this PC — one after another
     toastSeries(connectToasts(d));
-    setTimeout(() => checkIp(3, true), 1200);
+    if (windowCity.enabled) windowCity.schedule();
+    else setTimeout(() => checkIp(3, true), 1200);
     // auto-measure TCP ping + real delay for the active config so the home
     // cards show real numbers (real delay = proof the config actually works)
     // — not on a router: a test core beside the live one on every connect

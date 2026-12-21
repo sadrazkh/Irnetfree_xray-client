@@ -34,6 +34,12 @@ import org.json.JSONObject
  * The app's records stay nested, with an outbound `mux` ([nestOutbound] puts one
  * that arrives flat back so); only the finished config is reshaped, here.
  *
+ * And Xray-PattN's Decoy222 (`sockopt.dialMode`), whose grammar changed in
+ * 26.12.20 (DialMode.kt): a value written for the other grammar is written in
+ * this core's ([DialMode.forVersion]) — hellostart / hostname / auto-ipopt are
+ * refused from 26.12.20, hello / swap / a left-out drop are not read before it.
+ * The record keeps what the user wrote.
+ *
  * The record keeps a link's own terms (kcp) or the newest core's form (hysteria);
  * this writes the form of the core about to run — the in-process libv2ray
  * (Libv2ray.checkVersionX: "Lib v…, Xray-core v26.7.11") or the bundled
@@ -520,8 +526,31 @@ object CoreCompat {
         return net == "kcp" || net == "mkcp" || net == "hysteria" || hasXdns(ss)
     }
 
+    /* ------------------------- Xray-PattN's Decoy222 ------------------------- */
+
+    /** Does this outbound's dialMode name Decoy222 (whose grammar depends on the core)? */
+    private fun decoyDial(o: JSONObject?): Boolean = DialMode.namesDecoy(DialMode.dialModeOf(o))
+
+    /**
+     * The version [DialMode.forVersion] is given: the core's, or — unknown —
+     * the newest grammar's first core, as everything else here takes an
+     * unknown version for the newest (the APK bundles that core).
+     */
+    private fun decoyVersion(version: String?): String = if (parse(version) != null) version ?: "" else DialMode.SINCE_DECOY2
+
+    /** Decoy222 in this core's grammar. Mutates [o]; true when it changed. */
+    private fun adaptDialMode(o: JSONObject, version: String?): Boolean {
+        val so = o.optJSONObject("streamSettings")?.optJSONObject("sockopt") ?: return false
+        val v = so.opt("dialMode") as? String ?: return false
+        val w = DialMode.forVersion(v, decoyVersion(version))
+        if (w == v) return false
+        so.put("dialMode", w)
+        return true
+    }
+
     /** Does this config hold anything [adaptForCore] may rewrite? (The core's version is asked only then.) */
-    fun needsCoreVersion(config: JSONObject): Boolean = objects(config.optJSONArray("outbounds")).any { o: JSONObject? -> shaped(o) || touches(o) }
+    fun needsCoreVersion(config: JSONObject): Boolean =
+        objects(config.optJSONArray("outbounds")).any { o: JSONObject? -> shaped(o) || touches(o) || decoyDial(o) }
 
     /** The config in the form the core of [version] takes; the same object when there is nothing to do. */
     fun adaptForCore(config: JSONObject, version: String?): JSONObject {
@@ -532,6 +561,7 @@ object CoreCompat {
         for (i in 0 until obs.length()) {
             val o = obs.optJSONObject(i) ?: continue
             if (shaped(o)) changed = adaptShape(o, version) || changed
+            if (decoyDial(o)) changed = adaptDialMode(o, version) || changed
             if (!touches(o)) continue
             val ss = o.getJSONObject("streamSettings")
             val net = ss.optString("network").lowercase()
@@ -543,17 +573,30 @@ object CoreCompat {
     }
 
     /**
-     * What [adaptForCore] takes away that the user would otherwise miss, as lines
-     * for the log: a Mux on an outbound the core of [version] has none for
-     * (Trojan, Shadowsocks — from [MULTIPLEX_SINCE] on). Empty when there is nothing.
+     * What [adaptForCore] takes away or rewords that the user would otherwise
+     * miss, as lines for the log: a Mux on an outbound the core of [version] has
+     * none for (Trojan, Shadowsocks — from [MULTIPLEX_SINCE] on); a Decoy222
+     * written in this core's grammar instead of the one it was saved in. Empty
+     * when there is nothing.
      */
     fun compatNotes(config: JSONObject, version: String?): List<String> {
-        if (below(version, MULTIPLEX_SINCE)) return emptyList()
-        val lost = objects(config.optJSONArray("outbounds")).filterNotNull().filter { o: JSONObject -> muxOn(o) && protocolOf(o) !in MULTIPLEX }
-        if (lost.isEmpty()) return emptyList()
-        val names = lost.map { o: JSONObject -> "${o.optString("tag").ifEmpty { "?" }} (${o.optString("protocol")})" }.distinct()
+        val out = ArrayList<String>()
         val v = if (parse(version) != null) " $version" else ""
-        return listOf("Mux is left off for ${names.joinToString(", ")}: this core$v has Mux for VLESS and VMess only (Xray $MULTIPLEX_SINCE and later)")
+        val obs = objects(config.optJSONArray("outbounds")).filterNotNull()
+        if (!below(version, MULTIPLEX_SINCE)) {
+            val lost = obs.filter { o: JSONObject -> muxOn(o) && protocolOf(o) !in MULTIPLEX }
+            if (lost.isNotEmpty()) {
+                val names = lost.map { o: JSONObject -> "${o.optString("tag").ifEmpty { "?" }} (${o.optString("protocol")})" }.distinct()
+                out.add("Mux is left off for ${names.joinToString(", ")}: this core$v has Mux for VLESS and VMess only (Xray $MULTIPLEX_SINCE and later)")
+            }
+        }
+        for (o in obs) {
+            if (!decoyDial(o)) continue
+            val dm = DialMode.dialModeOf(o)
+            val w = DialMode.forVersion(dm, decoyVersion(version))
+            if (w != dm) out.add("dialMode of ${o.optString("tag").ifEmpty { "?" }} is sent as \"$w\" (saved as \"$dm\"): Xray-PattN ${DialMode.SINCE_DECOY2} changed Decoy222's words, and this core$v reads these")
+        }
+        return out
     }
 
     /** The same for a config as text (TunnelSetup / XrayTester hand the cores strings). */

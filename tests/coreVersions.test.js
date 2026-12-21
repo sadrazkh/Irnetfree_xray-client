@@ -28,7 +28,7 @@ test('one suggested version per core, each a plain x.y.z, for exactly the three 
   assert.deepEqual(Object.keys(SUGGESTED).sort(), [...CORE_IDS].sort());
   for (const id of CORE_IDS) assert.match(SUGGESTED[id], /^\d+\.\d+\.\d+$/, id);
   assert.equal(SUGGESTED.xray, '26.11.9');
-  assert.equal(SUGGESTED['xray-pattn'], '26.12.15');
+  assert.equal(SUGGESTED['xray-pattn'], '26.12.20');
   assert.equal(SUGGESTED['sing-box'], '1.14.9');
   assert.equal(STABLE_COUNT, 6);
   assert.equal(PRERELEASE_COUNT, 4);
@@ -77,20 +77,20 @@ test('a pre-release is GitHub’s flag, or a semver pre-release tag GitHub was n
 /* ------------------------------ the cards ------------------------------ */
 
 test('Xray-PattN, stable: the 6 newest with this platform’s build, newest first, each with its action', () => {
-  // the suggested 26.12.15 installed — GitHub's latest too: one card with all three marks
-  const cards = buildCards({ releases: rel.pattn(), matchAsset: xrayWin, installed: '26.12.15', latestTag: 'v26.12.15', suggested: SUGGESTED['xray-pattn'], prerelease: false });
-  assert.deepEqual(versions(cards), ['26.12.15', '26.10.9', '26.10.8', '26.10.7', '26.10.3', '26.9.27']);
+  // the suggested 26.12.20 installed — GitHub's latest too: one card with all three marks
+  const cards = buildCards({ releases: rel.pattn(), matchAsset: xrayWin, installed: '26.12.20', latestTag: 'v26.12.20', suggested: SUGGESTED['xray-pattn'], prerelease: false });
+  assert.deepEqual(versions(cards), ['26.12.20', '26.10.9', '26.10.8', '26.10.7', '26.10.3', '26.9.27']);
   assert.deepEqual(cards.map((c) => c.action), ['reinstall', 'downgrade', 'downgrade', 'downgrade', 'downgrade', 'downgrade']);
   const [here, , , , , older] = cards;
   assert.deepEqual(here, {
-    version: '26.12.15', tag: 'v26.12.15', date: '2026-11-01T09:30:00Z', size: 20594290, asset: 'Xray-windows-64.zip',
+    version: '26.12.20', tag: 'v26.12.20', date: '2026-11-01T09:30:00Z', size: 20594290, asset: 'Xray-windows-64.zip',
     prerelease: false, isInstalled: true, isSuggested: true, isLatest: true, action: 'reinstall', olderThanSuggested: false, newerThanSuggested: false
   });
-  assert.equal(older.olderThanSuggested, true, 'older than the suggested 26.12.15');
+  assert.equal(older.olderThanSuggested, true, 'older than the suggested 26.12.20');
   assert.equal(cards.filter((c) => c.isLatest).length, 1);
   // the previous suggested, 26.9.22, installed: listed below the six, every newer card an upgrade
-  const prev = buildCards({ releases: rel.pattn(), matchAsset: xrayWin, installed: '26.9.22', latestTag: 'v26.12.15', suggested: SUGGESTED['xray-pattn'], prerelease: false });
-  assert.deepEqual(versions(prev), ['26.12.15', '26.10.9', '26.10.8', '26.10.7', '26.10.3', '26.9.27', '26.9.22']);
+  const prev = buildCards({ releases: rel.pattn(), matchAsset: xrayWin, installed: '26.9.22', latestTag: 'v26.12.20', suggested: SUGGESTED['xray-pattn'], prerelease: false });
+  assert.deepEqual(versions(prev), ['26.12.20', '26.10.9', '26.10.8', '26.10.7', '26.10.3', '26.9.27', '26.9.22']);
   assert.deepEqual(prev.map((c) => c.action), ['upgrade', 'upgrade', 'upgrade', 'upgrade', 'upgrade', 'upgrade', 'reinstall']);
   assert.deepEqual([prev[0].isSuggested, prev[0].isLatest, prev[0].isInstalled], [true, true, false]);
   assert.equal(prev.at(-1).isInstalled && !prev.at(-1).isSuggested && prev.at(-1).olderThanSuggested, true);
@@ -108,9 +108,9 @@ test('Xray (official), stable: 26.3.27 is GitHub’s latest, the suggested 26.11
 
 test('a release newer than the suggested version is offered, never blocked, and marked: this app was not tested with it (D-048)', () => {
   // GitHub's latest has moved past what this release of the app was tested with
-  const list = [...rel.releases('patterniha/Xray-core', [['v26.12.20', '2026-12-20'], ['v26.12.16', '2026-12-16']], (tag) => rel.xrayAssets('patterniha/Xray-core', tag)), ...rel.pattn()];
-  const cards = buildCards({ releases: list, matchAsset: xrayWin, installed: '26.12.15', latestTag: 'v26.12.20', suggested: SUGGESTED['xray-pattn'], prerelease: false });
-  assert.deepEqual(versions(cards).slice(0, 3), ['26.12.20', '26.12.16', '26.12.15']);
+  const list = [...rel.releases('patterniha/Xray-core', [['v26.12.30', '2026-12-20'], ['v26.12.21', '2026-12-16']], (tag) => rel.xrayAssets('patterniha/Xray-core', tag)), ...rel.pattn()];
+  const cards = buildCards({ releases: list, matchAsset: xrayWin, installed: '26.12.20', latestTag: 'v26.12.30', suggested: SUGGESTED['xray-pattn'], prerelease: false });
+  assert.deepEqual(versions(cards).slice(0, 3), ['26.12.30', '26.12.21', '26.12.20']);
   assert.deepEqual(cards.map((c) => c.newerThanSuggested), [true, true, false, false, false, false]);
   assert.deepEqual([cards[0].isLatest, cards[0].isSuggested, cards[0].olderThanSuggested, cards[0].action], [true, false, false, 'upgrade']);
   assert.deepEqual([cards[2].isSuggested, cards[2].isInstalled, cards[2].newerThanSuggested], [true, true, false]);
@@ -162,7 +162,7 @@ test('the installed version is always a card — a pre-release in the stable lis
 
 test('nothing installed (or a version that cannot be read): every card installs', () => {
   for (const installed of ['', null, undefined]) {
-    const cards = buildCards({ releases: rel.pattn(), matchAsset: xrayWin, installed, latestTag: 'v26.12.15', suggested: SUGGESTED['xray-pattn'], prerelease: false });
+    const cards = buildCards({ releases: rel.pattn(), matchAsset: xrayWin, installed, latestTag: 'v26.12.20', suggested: SUGGESTED['xray-pattn'], prerelease: false });
     assert.equal(cards.length, STABLE_COUNT);
     assert.ok(cards.every((c) => c.action === 'install' && !c.isInstalled), String(installed));
   }
@@ -170,7 +170,7 @@ test('nothing installed (or a version that cannot be read): every card installs'
 
 test('never a draft, never a release without this platform’s build, never a tag with no version', () => {
   const releases = rel.pattn();
-  releases[0].draft = true;                                                         // 26.12.15
+  releases[0].draft = true;                                                         // 26.12.20
   releases[1].assets = releases[1].assets.filter((a) => !/windows/.test(a.name));  // 26.10.9: no Windows build
   releases.push({ tag_name: 'nightly', prerelease: false, draft: false, published_at: '2026-10-01T00:00:00Z', assets: rel.xrayAssets('patterniha/Xray-core', 'nightly') });
   releases.push(Object.assign({}, releases.find((r) => r.tag_name === 'v26.9.22'), { tag_name: '26.9.22' }));   // the same version twice
@@ -199,7 +199,7 @@ function fakeDownloader(over = {}) {
     calls,
     target: (id) => ({ platform: 'linux', arch: 'arm', asset: id === 'sing-box' ? 'sing-box-*-linux-armv7.tar.gz' : 'Xray-linux-arm32-v7a.zip' }),
     assetMatcher: () => xrayRouter,
-    listReleases: async (id, opts) => { calls.push(['list', id, opts]); return { releases: rel.pattn(), latestTag: 'v26.12.15' }; },
+    listReleases: async (id, opts) => { calls.push(['list', id, opts]); return { releases: rel.pattn(), latestTag: 'v26.12.20' }; },
     installVersion: async (id, tag, opts) => { calls.push(['install', id, tag]); if (opts && opts.beforePlace) await opts.beforePlace(); return { ok: true, component: id, tag, version: tag.replace(/^v/, '') }; }
   }, over);
   return d;
@@ -227,13 +227,13 @@ test('cores:versions — the installed, suggested and latest versions, the platf
   assert.equal(res.ok, true);
   assert.equal(res.component, 'xray-pattn');
   assert.equal(res.installed, '26.9.22', 'read out of `xray-pattn version`');
-  assert.equal(res.suggested, '26.12.15');
-  assert.equal(res.latest, '26.12.15');
+  assert.equal(res.suggested, '26.12.20');
+  assert.equal(res.latest, '26.12.20');
   assert.deepEqual(res.platform, { platform: 'linux', arch: 'arm', asset: 'Xray-linux-arm32-v7a.zip' });
   assert.equal(res.busy, false);
   assert.equal(res.installing, null);
   // the 6 newest, and the installed 26.9.22 below them
-  assert.deepEqual(versions(res.cards), ['26.12.15', '26.10.9', '26.10.8', '26.10.7', '26.10.3', '26.9.27', '26.9.22']);
+  assert.deepEqual(versions(res.cards), ['26.12.20', '26.10.9', '26.10.8', '26.10.7', '26.10.3', '26.9.27', '26.9.22']);
   assert.deepEqual(h.downloader.calls, [['list', 'xray-pattn', { force: false }]]);
   // Retry asks GitHub again
   await h.api.versions({ component: 'xray-pattn', prerelease: true, force: true });

@@ -71,30 +71,44 @@ const PATTN_OOB_SINCE = '26.10.27';
  * its Decoy222 SNI spoof 26.12.14 (src/renderer/dialMode.js SINCE). An older
  * PattN passes a config with either — Decoy222 is checked at load only from
  * 26.12.14 — and fails every dial of it ("unsupported dialMode").
+ * Decoy222's get, post and embed ('Decoy222+') and Decoy222 on Windows
+ * ('Decoy222@win32', refused at load before it) need 26.12.20 (D-051).
  */
-const PATTN_NEED_SINCE = { dialMode: PATTN_OOB_SINCE, ttl: DialMode.SINCE.ttl, Decoy222: DialMode.SINCE.decoy, merge: PATTN_OOB_SINCE };
+const PATTN_NEED_SINCE = {
+  dialMode: PATTN_OOB_SINCE, ttl: DialMode.SINCE.ttl, Decoy222: DialMode.SINCE.decoy,
+  'Decoy222+': DialMode.SINCE.decoy2, 'Decoy222@win32': DialMode.SINCE.decoy2, merge: PATTN_OOB_SINCE
+};
 
 /**
  * What of Xray-PattN's own a config uses, any outbound, in this order:
  * 'dialMode' (a sockopt.dialMode with OOB bytes — or one it cannot read,
  * asked of PattN as before; dialModeGate.js refuses that by name at the
- * connect), 'ttl' (one with TTLs), 'Decoy222' (one with the SNI spoof),
- * 'merge' (a finalmask TCP mask of that type); [] for none.
+ * connect), 'ttl' (one with TTLs), the SNI spoof — 'Decoy222+' (get, post or
+ * embed), else 'Decoy222@win32' (on Windows), else 'Decoy222' — and 'merge'
+ * (a finalmask TCP mask of that type); [] for none. `platform`:
+ * process.platform when not given.
  */
-function pattnOobNeeds(config) {
+function pattnOobNeeds(config, platform = process.platform) {
   const streams = ((config && config.outbounds) || []).map((o) => o && o.streamSettings).filter((ss) => !!ss && typeof ss === 'object');
   const fams = new Set();
+  let decoy = '';
   for (const ss of streams) {
     const dm = ss.sockopt && typeof ss.sockopt.dialMode === 'string' ? ss.sockopt.dialMode : '';
     if (!dm.trim()) continue;
-    const f = DialMode.families(DialMode.parse(dm));
+    const p = DialMode.parse(dm);
+    const f = DialMode.families(p);
     if (!f.length) fams.add('oob');
     for (const x of f) fams.add(x);
+    if (p && !p.bad && p.decoy) {
+      const key = DialMode.decoyNeed(p.decoy) === DialMode.SINCE.decoy2 ? 'Decoy222+' : (platform === 'win32' ? 'Decoy222@win32' : 'Decoy222');
+      // the one that asks the most: get/post/embed, then Windows, then any
+      if (!decoy || key === 'Decoy222+' || (decoy === 'Decoy222' && key === 'Decoy222@win32')) decoy = key;
+    }
   }
   const out = [];
   if (fams.has('oob')) out.push('dialMode');
   if (fams.has('ttl')) out.push('ttl');
-  if (fams.has('decoy')) out.push('Decoy222');
+  if (fams.has('decoy')) out.push(decoy || 'Decoy222');
   if (streams.some((ss) => !!ss.finalmask && Array.isArray(ss.finalmask.tcp) && ss.finalmask.tcp.some((m) => !!m && m.type === 'merge'))) out.push('merge');
   return out;
 }
@@ -105,10 +119,19 @@ function pattnNeedOf(needs) {
     .reduce((a, b) => (versionBelow(a, b) ? b : a), PATTN_OOB_SINCE);
 }
 
-/** pattnOobNeeds in words, English or Persian: "dialMode oob", "dialMode ttl", "dialMode Decoy222", "the merge mask". */
+/**
+ * pattnOobNeeds in words, English or Persian: "dialMode oob", "dialMode ttl", "dialMode Decoy222",
+ * "dialMode Decoy222 get/post/embed", "dialMode Decoy222 on Windows", "the merge mask".
+ */
 function pattnOobWhat(needs, lang = 'en') {
   const fa = lang === 'fa';
-  const words = [].concat(needs || []).map((n) => (n === 'merge' ? (fa ? 'ماسک merge' : 'the merge mask') : 'dialMode ' + (n === 'dialMode' ? 'oob' : n)));
+  const say = (n) => {
+    if (n === 'merge') return fa ? 'ماسک merge' : 'the merge mask';
+    if (n === 'Decoy222+') return 'dialMode Decoy222 get/post/embed';
+    if (n === 'Decoy222@win32') return fa ? 'dialMode Decoy222 روی ویندوز' : 'dialMode Decoy222 on Windows';
+    return 'dialMode ' + (n === 'dialMode' ? 'oob' : n);
+  };
+  const words = [].concat(needs || []).map(say);
   return words.join(fa ? ' و ' : ' and ');
 }
 
@@ -296,6 +319,8 @@ class XrayManager {
     // user can download/update xray + geo files without rebuilding the app.
     this.extraBinDirs = (opts.extraBinDirs || []).filter(Boolean);
     this.onLog = opts.onLog || (() => {}); // (line, level)
+    // the OS a config runs on (Decoy222 on Windows asks for a newer Xray-PattN); tests set it
+    this.platform = opts.platform || process.platform;
     this.onStatus = opts.onStatus || (() => {}); // ('running'|'stopped'|'error', info)
     // How long `-test` may take before the config counts as UNVERIFIED (and
     // starts anyway). 6 s on a desktop; the router asks for ~30 s — on a
@@ -434,19 +459,27 @@ class XrayManager {
       const proc = spawn(bin, ['version'], { cwd: path.dirname(bin), windowsHide: true, env: this.spawnEnv() });
       proc.stdout.on('data', d => { out += d.toString('utf8'); });
       proc.stderr.on('data', d => { out += d.toString('utf8'); });
+      // On slow guests the child can exit before Node delivers its version
+      // banner. An empty version would select flat SOCKS settings on an old
+      // core ("0 target server"). Wait until both pipes have drained.
       let done = false;
-      const finish = () => {
-        if (done) return; done = true;
-        // first line looks like: "Xray 26.9.1 (Xray, Penetrates Everything.) ..."
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (!ok) return resolve('');
         const m = out.match(/Xray[^\d]*(\d+\.\d+\.\d+)/i);
-        this._versions[engineId] = m ? m[1] : (out.split(/\r?\n/)[0] || '').trim();
-        resolve(this._versions[engineId]);
+        const version = m ? m[1] : (out.split(/\r?\n/)[0] || '').trim();
+        if (version) this._versions[engineId] = version;
+        resolve(version);
       };
-      // mark done so the 4s timeout below can't run finish() after this and
-      // cache a version parsed from output the failed spawn never produced
-      proc.on('error', () => { done = true; resolve(''); });
-      proc.on('exit', finish);
-      setTimeout(() => { try { proc.kill(); } catch {} finish(); }, 4000);
+      // 12 s off x86: a router's arm and mips CPUs (OpenWrt) start a 30 MB core slowly
+      const timer = setTimeout(() => {
+        finish(false);
+        try { proc.kill(); } catch {}
+      }, process.arch === 'x64' || process.arch === 'ia32' ? 4000 : 12000);
+      proc.once('error', () => finish(false));
+      proc.once('close', code => finish(code === 0));
     });
   }
 
@@ -507,7 +540,19 @@ class XrayManager {
 
   validate(config, engineId) {
     if (!needsCoreVersion(config)) return this._validate(config, engineId);
-    return this.forCore(config, engineId).then(c => this._validate(c, engineId));
+    return this.forCore(config, engineId).then(async c => {
+      const result = await this._validate(c, engineId);
+      // An old feed core rejects flat SOCKS when its version probe timed
+      // out. Retry only if a fresh version probe actually changes the shape.
+      if (!result.ok && /proxy\/socks:\s*0 target server/i.test(result.error || '')) {
+        const { id } = this.resolveEngine(engineId, { quiet: true });
+        if (engineFormat(id) === 'xray' && !this._versions[id]) {
+          const retry = await this.forCore(config, id);
+          if (JSON.stringify(retry) !== JSON.stringify(c)) return this._validate(retry, id);
+        }
+      }
+      return result;
+    });
   }
 
   _validate(config, engineId) {
@@ -616,7 +661,7 @@ class XrayManager {
     // the other checks do.
     // A dialMode's TTLs (26.11.30) and Decoy222 (26.12.14) ask for a newer PattN than its OOB bytes:
     // the version said is what this config needs, and an old one is told only what it lacks.
-    const oob = engineFormat(first.id) === 'xray' ? pattnOobNeeds(config) : [];
+    const oob = engineFormat(first.id) === 'xray' ? pattnOobNeeds(config, this.platform) : [];
     if (oob.length) {
       const what = pattnOobWhat(oob);
       const need = pattnNeedOf(oob);

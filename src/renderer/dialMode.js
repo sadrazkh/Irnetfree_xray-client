@@ -1,28 +1,46 @@
 'use strict';
 /**
  * Xray-PattN's `streamSettings.sockopt.dialMode`, read the way the core reads
- * it (patterniha/Xray-core v26.12.15: transport/internet/dialmode.go
- * parseDialMode, transport/internet/decoy/decoy.go Parse). A ";"-separated
- * list of options for the first writes of a dialed TCP connection:
+ * it (patterniha/Xray-core: transport/internet/dialmode.go parseDialMode,
+ * transport/internet/decoy/decoy.go Parse). A ";"-separated list of options
+ * for the first writes of a dialed TCP connection:
  *
  *   oob[4|6].<v>[,<v>…]   each value 0–255 sent as an urgent (OOB) byte with one
  *                         of the first writes (Xray-PattN 26.10.27 and newer)
  *   ttl[4|6].<v>[,<v>…]   each of the first writes with that IP TTL / hop limit,
  *                         1–255 (26.11.30 and newer)
- *   Decoy222.[strict.][<method>.]<drop>.<name>
- *                         before the TLS ClientHello a decoy hello whose SNI is
- *                         <name> goes out and dies before the server; the
- *                         kernel's retransmission carries the real one
- *                         (26.12.14 and newer; Linux and Android only)
+ *   Decoy222.…            before the TLS ClientHello a decoy naming another host
+ *                         goes out and dies before the server; the kernel's
+ *                         retransmission carries the real one (26.12.14 and newer)
  *
  * `_` in a list leaves that write as it is. `oob` (`ttl`) cannot be combined
  * with `oob4`/`oob6` (`ttl4`/`ttl6`), each at most once; Decoy222 stands alone
- * and at most once. Decoy222's parts: `strict.` closes a connection that
- * cannot send the decoy instead of sending it plain; <method> clienthello (the
- * default), fullhello, hellostart, hostname or hex (then <name> is the decoy's
- * own bytes in hex, 6 bytes or more); <drop> auto, auto-ipopt, ipopt, md5 or
- * a TTL 1–255 written without a sign or a leading zero; <name> a host name —
- * never an IP literal, letters, digits, `-` and `.` only, no empty label.
+ * and at most once.
+ *
+ * Decoy222 has two grammars (D-051):
+ *
+ *   26.12.14–26.12.15  Decoy222.[strict.][<method>.]<drop>.<name>
+ *       method clienthello (the default), fullhello, hellostart, hostname, hex;
+ *       drop auto, auto-ipopt, ipopt, md5 or a TTL 1–255 — always said.
+ *   26.12.20 and newer Decoy222.[strict.][transmitfile.][<method>.][<drop>.]<name>
+ *       method hello (= clienthello, the default), swap (= fullhello), hex, get,
+ *       post, embed; drop auto (the default), ipopt, md5 or a TTL 1–255 — when
+ *       it is left out the name must hold a dot. hellostart, hostname and
+ *       auto-ipopt are gone (the core refuses them); `auto` falls back to ipopt
+ *       and md5 itself now. embed takes auto or a TTL only. transmitfile: on
+ *       Windows the TransmitFile path even as administrator (no WinDivert).
+ *       A hex decoy may start with 0x. Windows joins Linux and Android; embed
+ *       (the decoy inside the real hello's own uTLS ClientHello) runs anywhere.
+ *
+ * A value either grammar takes is taken here (`parse`), and `forVersion`
+ * writes it the way the installed core reads it at the last step (coreCompat):
+ * a 26.12.15-style value on 26.12.20 (hellostart/hostname → swap, auto-ipopt →
+ * auto), a 26.12.20-style one on 26.12.15 where it can be said there (hello →
+ * clienthello, swap → fullhello, the default drop said, transmitfile and 0x
+ * left out). get, post and embed have no older form: they need 26.12.20
+ * (`decoyNeed`). <name> is a host name — never an IP literal, letters, digits,
+ * `-` and `.` only, no empty label; the hex method's is the decoy's own bytes,
+ * 6 bytes or more.
  *
  * A value the core would refuse is refused here by name: the editor shows it
  * (serverFields.validate, serverEditor.js), the connect refuses it
@@ -37,12 +55,27 @@
   else root.DialMode = factory();
 }(typeof self !== 'undefined' ? self : this, function () {
   const DECOY = 'Decoy222';
-  /** The first Xray-PattN that takes each family (the fork's release notes; xrayManager asks the installed one). */
-  const SINCE = { oob: '26.10.27', ttl: '26.11.30', decoy: '26.12.14' };
-  /** Decoy222's methods (decoy.go methodNames); the first is the default. */
-  const METHODS = ['clienthello', 'fullhello', 'hellostart', 'hostname', 'hex'];
-  /** Decoy222's drops by name (decoy.go dropNames); a TTL 1–255 is the other kind. */
-  const DROPS = ['auto', 'auto-ipopt', 'ipopt', 'md5'];
+  /**
+   * The first Xray-PattN that takes each family (the fork's release notes; xrayManager asks the
+   * installed one): `decoy2` is Decoy222's second grammar, Windows, and get / post / embed.
+   */
+  const SINCE = { oob: '26.10.27', ttl: '26.11.30', decoy: '26.12.14', decoy2: '26.12.20' };
+  /** Decoy222's methods from 26.12.20 (decoy.go methods); the first is the default. */
+  const METHODS = ['hello', 'swap', 'hex', 'get', 'post', 'embed'];
+  /** 26.12.15's names that 26.12.20 still reads (decoy.go methods' `old`). */
+  const ALIASES = { clienthello: 'hello', fullhello: 'swap' };
+  /** 26.12.15's methods that 26.12.20 refuses, and what is written for them there. */
+  const GONE_METHODS = { hellostart: 'swap', hostname: 'swap' };
+  /** Decoy222's drops by name from 26.12.20 (decoy.go dropWords); a TTL 1–255 is the other kind. */
+  const DROPS = ['auto', 'ipopt', 'md5'];
+  /** 26.12.15's drop that 26.12.20 refuses: its `auto` falls back to ipopt and md5 itself. */
+  const GONE_DROPS = { 'auto-ipopt': 'auto' };
+  /** 26.12.15's grammar: its methods (clienthello the default) and drops (decoy.go methodNames / dropNames). */
+  const OLD = { methods: ['clienthello', 'fullhello', 'hellostart', 'hostname', 'hex'], drops: ['auto', 'auto-ipopt', 'ipopt', 'md5'] };
+  /** The methods with no 26.12.15 form: they need SINCE.decoy2. */
+  const NEW_ONLY = ['get', 'post', 'embed'];
+  /** map[k] for the map's own keys only: a label such as "constructor" is a name's first label, never an alias (Go's switch). */
+  const own = (map, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : undefined);
 
   /** strings.Cut(s, '.'): what is before the first dot and after it ('' when there is none). */
   function cut(s) {
@@ -82,27 +115,160 @@
     return steps;
   }
 
+  /** A decoy's own bytes as hex.DecodeString reads them, more than a TLS record header (5 bytes); lower-cased, or null. */
+  function hexBytes(s) {
+    return /^([0-9A-Fa-f]{2})+$/.test(s) && s.length / 2 > 5 ? s.toLowerCase() : null;
+  }
+
   /**
-   * What follows `Decoy222.`: { strict, method, drop, ttl?, name?, hex? }, or
-   * null when the core refuses it.
+   * strconv.Atoi on a drop word: an int64 (a sign allowed, leading zeros too), else null —
+   * a number past int64 is no number to Go, so the word is part of the name.
    */
-  function parseDecoy(spec) {
+  function atoi64(s) {
+    if (!/^[+-]?\d+$/.test(s)) return null;
+    const n = BigInt(s);
+    return n > 9223372036854775807n || n < -9223372036854775808n ? null : Number(n);
+  }
+
+  /**
+   * What follows `Decoy222.` as 26.12.15's decoy.Parse reads it:
+   * { strict, method, drop, ttl?, name?, hex?, words } or null. `words`: as written.
+   */
+  function parseOld(spec) {
     let [word, rest] = cut(spec);
-    const out = { strict: false, method: METHODS[0], drop: '' };
+    const out = { strict: false, transmitFile: false, method: 'clienthello', drop: '' };
+    const words = { method: '', drop: '' };
     if (word === 'strict') { out.strict = true; [word, rest] = cut(rest); }
-    if (METHODS.includes(word)) { out.method = word; [word, rest] = cut(rest); }
-    if (DROPS.includes(word)) out.drop = word;
+    if (OLD.methods.includes(word)) { out.method = words.method = word; [word, rest] = cut(rest); }
+    if (OLD.drops.includes(word)) out.drop = word;
     else if (/^[1-9]\d{0,2}$/.test(word) && Number(word) <= 255) { out.drop = 'ttl'; out.ttl = Number(word); }
     else return null;
+    words.drop = word;
     if (out.method === 'hex') {
-      // hex.DecodeString, and more than a TLS record header (5 bytes)
-      if (!/^([0-9A-Fa-f]{2})+$/.test(rest) || rest.length / 2 <= 5) return null;
-      out.hex = rest.toLowerCase();
-      return out;
+      const h = hexBytes(rest);
+      if (!h) return null;
+      out.hex = h;
+    } else {
+      if (!validName(rest)) return null;
+      out.name = rest.toLowerCase();
     }
-    if (!validName(rest)) return null;
-    out.name = rest.toLowerCase();
+    out.words = Object.assign(words, { text: rest });
     return out;
+  }
+
+  /**
+   * What follows `Decoy222.` as 26.12.20's decoy.Parse reads it, step for step:
+   * { strict, transmitFile, method, drop, ttl?, name?, hex?, words } or null.
+   */
+  function parseNew(spec) {
+    let [word, rest] = cut(spec);
+    const out = { strict: false, transmitFile: false, method: 'hello', drop: 'auto' };
+    const words = { method: '', drop: '' };
+    if (word === 'strict') { out.strict = true; [word, rest] = cut(rest); }
+    if (word === 'transmitfile' && rest.includes('.')) { out.transmitFile = true; [word, rest] = cut(rest); }
+    if ((word === 'hellostart' || word === 'hostname') && rest.includes('.')) return null;
+    const m = METHODS.includes(word) ? word : own(ALIASES, word);
+    if (m && (m === 'hex' || rest.includes('.'))) { out.method = m; words.method = word; [word, rest] = cut(rest); }
+    let name = word;
+    let said = false;
+    if (rest !== '') {
+      name = word + '.' + rest;
+      if (word === 'auto-ipopt') return null;
+      const n = DROPS.includes(word) ? null : atoi64(word);
+      if (DROPS.includes(word)) { out.drop = word; said = true; }
+      else if (n !== null) {
+        if (n < 1 || n > 255 || String(n) !== word) return null;
+        out.drop = 'ttl'; out.ttl = n; said = true;
+      }
+      if (said) { name = rest; words.drop = word; }
+    }
+    if (out.method === 'embed' && out.drop !== 'auto' && out.drop !== 'ttl') return null;
+    if (out.method === 'hex') {
+      const h = hexBytes(name.indexOf('0x') === 0 ? name.slice(2) : name);
+      if (!h) return null;
+      out.hex = h;
+    } else {
+      if (!validName(name) || (!said && !name.includes('.'))) return null;
+      out.name = name.toLowerCase();
+    }
+    out.words = Object.assign(words, { text: name });
+    return out;
+  }
+
+  /**
+   * What follows `Decoy222.`, read by either grammar — 26.12.20's first:
+   * { strict, transmitFile, method, drop, ttl?, name?, hex?, grammar, words } or
+   * null when neither core takes it. `grammar`: 'both', 'new' (26.12.20 only)
+   * or 'old' (26.12.15 only: hellostart, hostname, auto-ipopt). `method` in
+   * 26.12.20's words (hello, swap, …) where it has one — hellostart and
+   * hostname are kept; `drop` 'auto', 'ipopt', 'md5', 'ttl' or 'auto-ipopt'.
+   */
+  function parseDecoy(spec) {
+    const s = String(spec == null ? '' : spec);
+    const n = parseNew(s);
+    const o = parseOld(s);
+    if (!n && !o) return null;
+    const out = n || o;
+    if (!n) out.method = own(ALIASES, out.method) || out.method;
+    out.grammar = n && o ? 'both' : (n ? 'new' : 'old');
+    return out;
+  }
+
+  /** The Xray-PattN a parsed Decoy222 needs, on any OS: SINCE.decoy2 for get, post and embed, else SINCE.decoy. */
+  function decoyNeed(d) {
+    return d && NEW_ONLY.includes(d.method) ? SINCE.decoy2 : SINCE.decoy;
+  }
+
+  /** a < b for x.y.z versions ('' or anything unread: not below). */
+  function below(a, b) {
+    const pa = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(a || ''));
+    const pb = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(b || ''));
+    if (!pa || !pb) return false;
+    for (let i = 1; i <= 3; i++) if (Number(pa[i]) !== Number(pb[i])) return Number(pa[i]) < Number(pb[i]);
+    return false;
+  }
+
+  /** A parsed decoy written in 26.12.20's grammar, its gone words replaced; null when there is nothing to change. */
+  function writeNew(d) {
+    const method = own(GONE_METHODS, d.words.method) || d.words.method;
+    const drop = own(GONE_DROPS, d.words.drop) || d.words.drop;
+    const parts = [DECOY, d.strict ? 'strict' : '', method, drop, d.words.text].filter(Boolean);
+    return parts.join('.');
+  }
+
+  /** A parsed 26.12.20 decoy in 26.12.15's grammar, or null when it has none (get, post, embed). */
+  function writeOld(d) {
+    if (NEW_ONLY.includes(d.method)) return null;
+    const method = d.method === 'hello' ? (d.words.method ? 'clienthello' : '') : (d.method === 'swap' ? 'fullhello' : d.method);
+    const drop = d.drop === 'ttl' ? String(d.ttl) : d.drop;
+    const name = d.method === 'hex' ? d.hex : d.words.text;
+    return [DECOY, d.strict ? 'strict' : '', method, drop, name].filter(Boolean).join('.');
+  }
+
+  /**
+   * A dialMode written the way Xray-PattN `version` reads it: its Decoy222
+   * part in that core's grammar where the other one wrote it (see the top);
+   * anything else, a value neither grammar reads, a version not read or one
+   * older than SINCE.decoy — as it is. A part with no form there (get, post or
+   * embed below 26.12.20) is left as it is too: the connect asks for the newer
+   * core first (xrayManager, decoyNeed).
+   */
+  function forVersion(v, version) {
+    const s = v == null ? '' : String(v);
+    // the x.y.z wherever the version string has it ("Xray 26.12.20 (…)", "v26.12.20"), as below() then reads it
+    const at = /\d+\.\d+\.\d+/.exec(String(version || ''));
+    if (!at) return s;
+    version = at[0];
+    if (!s.trim() || !namesDecoy(s) || below(version, SINCE.decoy)) return s;
+    const p = parse(s);
+    if (!p || p.bad || !p.decoy) return s;
+    const d = p.decoy;
+    const neu = !below(version, SINCE.decoy2);
+    if (neu ? d.grammar !== 'old' : d.grammar !== 'new') return s;
+    const said = neu ? writeNew(d) : writeOld(d);
+    if (!said) return s;
+    const ok = neu ? parseNew(said.slice(DECOY.length + 1)) : parseOld(said.slice(DECOY.length + 1));
+    return ok ? s.split(';').map((e) => (e.indexOf(DECOY + '.') === 0 ? said : e)).join(';') : s;
   }
 
   /**
@@ -164,5 +330,8 @@
     return String(v == null ? '' : v).toLowerCase().indexOf(DECOY.toLowerCase()) !== -1;
   }
 
-  return { DECOY, SINCE, METHODS, DROPS, parse, parseDecoy, validName, families, reasonKey, namesDecoy };
+  return {
+    DECOY, SINCE, METHODS, ALIASES, GONE_METHODS, DROPS, GONE_DROPS, NEW_ONLY,
+    parse, parseDecoy, parseOld, parseNew, decoyNeed, forVersion, validName, families, reasonKey, namesDecoy
+  };
 }));

@@ -2,12 +2,6 @@ package com.irnetfree.vpn.ui
 
 import android.content.Context
 import android.content.Intent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,15 +20,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -64,21 +56,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/* Home: the power ring, the exit chip, the figures and the selection sheet (plan 05, the MainActivity.kt split, step 13). */
-
-/* ================================ CONNECT ================================ */
-/**
- * Connect, in the shape the Android design doc gives it: one ring, then the
- * numbers, then the facts.
- *
- * The "protection strip" is the desktop Inspector rail folded into a row of
- * chips — but it says what this app can actually see on a phone. The desktop's
- * kill switch and leak guard are Windows adapter work with no Android
- * equivalent (a phone's equivalent is the system's own "Always-on VPN /Block
- * connections without VPN", which is not ours to report), so the chips here are
- * the tunnel's real scope, the real resolver mode, IPv6, and the core that is
- * really running — every one of them read from the store or from the device.
- */
+/** Live connection controls, exit illustration and diagnostics. */
 @Composable
 internal fun HomeScreen(store: Store) {
     val ctx = LocalContext.current
@@ -91,9 +69,8 @@ internal fun HomeScreen(store: Store) {
     val held by VpnState.held.collectAsState()
     // What the running tunnel was started on — not whatever is selected now.
     val connectedLabel by VpnState.label.collectAsState()
-    var ip by remember { mutableStateOf("—") }
-    var latency by remember { mutableStateOf<Long?>(null) }
-    var measuring by remember { mutableStateOf("") }
+    var details by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+
     var pickerOpen by remember { mutableStateOf(false) }
     var homeSheet by remember { mutableStateOf<String?>(null) }
     // "Auto (fastest)": what it is measuring right now, and the line that says
@@ -104,6 +81,27 @@ internal fun HomeScreen(store: Store) {
     val haptic = LocalHapticFeedback.current
     val connectedSince by VpnState.connectedSince.collectAsState()
     val health by VpnState.health.collectAsState()
+    val on = state == ConnState.CONNECTED
+    val snapshot by VpnState.exit.collectAsState()
+    val session = snapshot.session
+    var latency by remember(session) { mutableStateOf<Long?>(null) }
+    var measuring by remember(session) { mutableStateOf("") }
+    // A manual, untunnelled observation belongs to this visible screen only.
+    // Never publish it to the VPN exit, session log, snackbar or saved state.
+    val visible by VpnState.uiVisible.collectAsState()
+    var direct by remember(session, visible) { mutableStateOf<Diagnostics.IpInfo?>(null) }
+    var checking by remember(session, visible) { mutableStateOf(false) }
+    val exit = when (state) {
+        ConnState.CONNECTED -> snapshot.info
+        ConnState.DISCONNECTED -> direct
+        else -> null
+    }
+    LaunchedEffect(direct) {
+        if (direct != null) {
+            delay(60_000)
+            direct = null
+        }
+    }
     val settings = store.settings
     val version = remember { appVersion(ctx) }
     // The per-app list's apps this phone has — the tunnel's scope line counts those (installedCount), off the main thread
@@ -127,9 +125,9 @@ internal fun HomeScreen(store: Store) {
     // this is the only screen that wants one. Cleared when the tunnel goes down.
     // Collected here and not read as state: a reading must not recompose all of Home.
     val spark = remember { mutableStateListOf<Pair<Long, Long>>() }
-    LaunchedEffect(state) {
-        if (state != ConnState.CONNECTED) spark.clear()
-        else VpnState.traffic.collect { tr -> spark.add(tr.rxSpeed to tr.txSpeed); while (spark.size > 60) spark.removeAt(0) }
+    LaunchedEffect(state, session) {
+        spark.clear()
+        if (state == ConnState.CONNECTED) VpnState.traffic.collect { tr -> spark.add(tr.rxSpeed to tr.txSpeed); while (spark.size > 60) spark.removeAt(0) }
     }
 
     // What to do once Android has said yes (rememberConsent): "fastest", the
@@ -269,72 +267,67 @@ internal fun HomeScreen(store: Store) {
         withConsent("fastest")
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        /* ---- header: brand (and the version under it), mode, uptime ---- */
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            LtrBlock { Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(18.dp).clip(RoundedCornerShape(5.dp)).background(PRIMARY))
-                    Spacer(Modifier.width(8.dp))
-                    Text("IR", color = TXT, fontWeight = FontWeight.Bold, fontSize = 14.sp, letterSpacing = 0.06.em)
-                    Text("NETFREE", color = PRIMARY, fontWeight = FontWeight.Bold, fontSize = 14.sp, letterSpacing = 0.06.em)
+    val core = remember(rev, settings.defaultEngine, store.selection) {
+        EngineChoice.chooseEngine(runCatching { store.buildPlan() }.getOrNull(), settings.defaultEngine)
+    }
+    val empty = store.servers.isEmpty() && !store.selectionResolves() && !busy && !on && !held
+    val status = when {
+        busy && cancelAsked -> t("state.cancelling")
+        on && cancelAsked -> t("state.disconnecting")
+        on -> t("state.connected")
+        state == ConnState.CONNECTING -> t("state.connecting")
+        autoPhase.isNotEmpty() -> t("home.findingFastest")
+        state == ConnState.ERROR -> t("state.notConnected")
+        else -> t("state.notProtected")
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        CityHeader(version = version, add = { homeSheet = "import" }, scan = { homeSheet = "scan" })
+        Column(Modifier.weight(1f).widthIn(max = 490.dp).fillMaxWidth()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 17.dp)) home@{
+            CityHero(exit, connectedSince, status, on, busy, empty, ::onPower) { details = !details }
+            Spacer(Modifier.height(12.dp))
+            if (state == ConnState.DISCONNECTED && !busy && !held) {
+                val country = direct?.let { info ->
+                    val code = info.countryCode
+                    val name = java.util.Locale.forLanguageTag("und-$code")
+                        .getDisplayCountry(java.util.Locale.forLanguageTag(I18n.lang))
+                    name.takeUnless { it.isBlank() || it == code } ?: info.country.ifBlank { code }
+                }.orEmpty()
+                OutlinedButton(
+                    enabled = visible && !checking,
+                    onClick = {
+                        if (!checking && VpnState.canCheckDirect(session)) {
+                            checking = true
+                            direct = null
+                            scope.launch {
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        Diagnostics.ipInfo { VpnState.canCheckDirect(session) }
+                                    }
+                                    if (VpnState.canCheckDirect(session)) {
+                                        if (result.ok) direct = result
+                                        else AppWork.snack(t("home.ipCheckFailed"))
+                                    }
+                                } finally { checking = false }
+                            }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (checking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text(t("home.checkIp"), maxLines = 1)
+                    if (country.isNotBlank()) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(country, color = TXT, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                // Which build this is, where a screenshot will show it.
-                if (version.isNotEmpty()) Text(
-                    "v$version", color = MUTED2, fontSize = 9.sp, fontFamily = MONO,
-                    modifier = Modifier.padding(start = 26.dp)
-                )
-            } }
-            Spacer(Modifier.weight(1f))
-            Text(
-                if (settings.advancedMode) t("mode.advancedBadge") else t("mode.simpleBadge"),
-                color = MUTED, fontSize = 9.sp, fontFamily = MONO, letterSpacing = 0.1.em,
-                modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, STROKE, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-            if (connectedSince > 0) { Spacer(Modifier.width(8.dp)); Uptime(connectedSince, MUTED) }
-            IconButton(onClick = { homeSheet = "import" }) { Icon(Icons.Filled.AddCircle, t("home.addConfig"), tint = PRIMARY) }
-        }
-        HorizontalDivider(color = STROKE)
-
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp)) {
-            /* ---- a newer IRNetFree: on a phone, the way newer cores arrive ---- */
-            if (update.isNotEmpty()) {
-                UpdateCard(update, onDownload = { openUpdate(ctx, store) }, onLater = { AppWork.dismissUpdate(store) })
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
             }
-
-            /* ---- the ring ---- */
-            PowerRing(state, busy, ::onPower)
-            Spacer(Modifier.height(14.dp))
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    when {
-                        busy && cancelAsked -> t("state.cancelling")
-                        state == ConnState.CONNECTED && cancelAsked -> t("state.disconnecting")
-                        state == ConnState.CONNECTED -> t("state.connected")
-                        state == ConnState.CONNECTING -> t("state.connecting")
-                        autoPhase.isNotEmpty() -> t("home.findingFastest")
-                        state == ConnState.ERROR -> t("state.notConnected")
-                        else -> t("state.notProtected")
-                    },
-                    color = TXT, fontSize = 19.sp, fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    when {
-                        // ⚡ says what it is measuring, even over a tunnel still up
-                        autoPhase.isNotEmpty() -> tf("home.phaseCancel", "phase" to autoPhase)
-                        // the server carrying traffic; picking another one only
-                        // changes what the NEXT connect uses
-                        state == ConnState.CONNECTED -> connectedLabel.ifBlank { selectionWord(store) }
-                        state == ConnState.CONNECTING -> t("home.starting")
-                        // a refusal in the app's language (PlanWords, plan 05 A12); anything else as the service said it
-                        state == ConnState.ERROR -> PlanWords.shown(err, Words.SHOWN).ifBlank { t("home.seeLogs") }
-                        else -> t("home.tapToConnect")
-                    },
-                    color = if (state == ConnState.ERROR && !busy) BAD else MUTED,
-                    fontSize = 11.sp, fontFamily = MONO, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
+            if (autoPhase.isNotEmpty() || state == ConnState.ERROR) {
+                Text(if (autoPhase.isNotEmpty()) tf("home.phaseCancel", "phase" to autoPhase)
+                    else PlanWords.shown(err, Words.SHOWN).ifBlank { t("home.seeLogs") },
+                    color = if (busy) MUTED else BAD, fontSize = 12.sp, maxLines = 4,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 8.dp))
             }
 
             /* ---- a failed connect: the next config, one tap away (NextConfig) ---- */
@@ -358,7 +351,7 @@ internal fun HomeScreen(store: Store) {
             }
 
             /* ---- post-connect verdict: does traffic really work ---- */
-            health?.let { h ->
+            health?.takeUnless { it.ok }?.let { h ->
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .background((if (h.ok) PRIMARY else BAD).copy(alpha = 0.10f)).padding(horizontal = 12.dp, vertical = 9.dp),
@@ -369,36 +362,40 @@ internal fun HomeScreen(store: Store) {
                 }
             }
 
-            /* ---- Android may stop a VPN in the background: said once ---- */
-            BatteryCard(store)
-
-            /* ---- let the app choose the exit (Windows: the picker's ⚡ row) ----
-                   On the front screen and not only inside the picker, because on
-                   a phone this is the shortest honest answer to "which one do I
-                   pick?" — one tap, and it tells you what it picked. The exit
-                   itself sits at the bottom now, under the thumb. */
-            if (store.servers.size >= 2) {
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    val running = autoPhase.isNotEmpty()
-                    Box(
-                        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50))
-                            .border(1.dp, if (running) AMBER.copy(alpha = 0.5f) else PRIMARY_DIM, RoundedCornerShape(50))
-                            // while it runs the same chip stops it
-                            .clickable(onClickLabel = if (running) t("power.cancel") else t("home.fastestA11y")) {
-                                if (running) { cancelAsked = true; AppWork.cancelFastest() } else connectFastest()
-                            }
-                            .padding(horizontal = 18.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            if (running) t("home.stopTesting") else t("home.fastest"),
-                            color = if (running) AMBER else PRIMARY,
-                            fontSize = 13.sp, fontFamily = MONO, maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+            if (empty) {
+                EmptyState(t("home.noServer"), t("home.noServerHint"), t("home.addServerOrSub")) { homeSheet = "import" }
+                if (update.isNotEmpty()) UpdateCard(update, onDownload = { openUpdate(ctx, store) }, onLater = { AppWork.dismissUpdate(store) })
+                return@home
+            } else {
+                ExitChip(store, selTest, pinging, Modifier.fillMaxWidth(), onPick = { pickerOpen = true }, onPing = { pingSelected() })
             }
+            CityRates(spark) { details = !details }
+            CityActions(autoPhase.isNotEmpty(),
+                fastest = when {
+                    autoPhase.isNotEmpty() -> ({ cancelAsked = true; AppWork.cancelFastest() })
+                    store.servers.size >= 2 && !busy -> ::connectFastest
+                    else -> null
+                },
+                ping = ::pingSelected,
+                reconnect = if (!busy && (on || (state == ConnState.ERROR && held))) {
+                    { AppWork.reconnect(ctx, store) }
+                } else null)
+            Row(Modifier.fillMaxWidth().heightIn(min = 49.dp).clickable { details = !details },
+                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                CityIcon("check", MUTED, 16)
+                val apps = when {
+                    settings.perAppMode == "allow" && perAppN > 0 -> tf("home.onlyApps", "n" to perAppN)
+                    settings.perAppMode == "disallow" && perAppN > 0 -> tf("home.allAppsBut", "n" to perAppN)
+                    else -> t("city.all")
+                }
+                Text(apps, color = MUTED, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
+                Text("·", color = MUTED)
+                Text(core, color = MUTED, fontSize = 11.sp)
+                Text("·", color = MUTED)
+                Text(t("city.details"), color = if (details) PRIMARY else MUTED, fontSize = 11.sp)
+            }
+            if (settings.advancedMode) ApplyBar(store, settings)
             if (autoNote.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -408,140 +405,105 @@ internal fun HomeScreen(store: Store) {
                 )
             }
 
-            /* ---- the numbers: advanced mode only (the design's simple mode is
-                   one ring and one decision) ---- */
-            if (settings.advancedMode) {
-            Spacer(Modifier.height(12.dp))
-            TrafficMetrics()
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Metric(Modifier.weight(1f), if (selUdp) t("metric.udp") else t("metric.tcp"), if (pinging) "…" else fmtLat(selTest?.tcp), if (selUdp) t("metric.throughTestCore") else t("metric.toServer"), if (pinging) AMBER else latColor(selTest?.tcp))
-                Metric(Modifier.weight(1f), t("metric.real"), if (measuring == "delay") "…" else fmtLat(latency), t("metric.throughTunnel"), if (measuring == "delay") AMBER else latColor(latency))
-            }
+            if (details) {
+                Text(if (settings.advancedMode) t("mode.advancedBadge") else t("mode.simpleBadge"), color = MUTED, fontSize = 11.sp)
+                if (on && connectedLabel.isNotBlank()) Text(connectedLabel, color = TXT, fontSize = 13.sp)
+                if (health?.ok == true) Text(t("health.working"), color = GOOD, fontSize = 12.sp)
+                Spacer(Modifier.height(12.dp))
+                TrafficMetrics()
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Metric(Modifier.weight(1f), if (selUdp) t("metric.udp") else t("metric.tcp"), if (pinging) "…" else fmtLat(selTest?.tcp), if (selUdp) t("metric.throughTestCore") else t("metric.toServer"), if (pinging) AMBER else latColor(selTest?.tcp))
+                    Metric(Modifier.weight(1f), t("metric.real"), if (measuring == "delay") "…" else fmtLat(latency), t("metric.throughTunnel"), if (measuring == "delay") AMBER else latColor(latency))
+                }
 
-            /* ---- transfer speed ---- */
-            Spacer(Modifier.height(10.dp))
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(14.dp)) {
-                Column(Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(t("chart.title"), color = TXT, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Text(t("chart.down"), color = PRIMARY, fontSize = 9.sp, fontFamily = MONO)
-                        Spacer(Modifier.width(8.dp))
-                        Text(t("chart.up"), color = MUTED, fontSize = 9.sp, fontFamily = MONO)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Sparkline(spark, Modifier.fillMaxWidth().height(64.dp))
-                    // the chart runs left to right (newest on the right) in either language, and so do its ends
-                    LtrBlock {
-                        Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                            Text(tf("chart.last", "n" to spark.size), color = MUTED2, fontSize = 9.sp, fontFamily = MONO, modifier = Modifier.weight(1f))
-                            Text(t("chart.now"), color = MUTED2, fontSize = 9.sp, fontFamily = MONO)
+                /* ---- transfer speed ---- */
+                Spacer(Modifier.height(10.dp))
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(14.dp)) {
+                    Column(Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(t("chart.title"), color = TXT, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Text(t("chart.down"), color = PRIMARY, fontSize = 9.sp, fontFamily = MONO)
+                            Spacer(Modifier.width(8.dp))
+                            Text(t("chart.up"), color = MUTED, fontSize = 9.sp, fontFamily = MONO)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Sparkline(spark, Modifier.fillMaxWidth().height(64.dp))
+                        // the chart runs left to right (newest on the right) in either language, and so do its ends
+                        LtrBlock {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                Text(tf("chart.last", "n" to spark.size), color = MUTED2, fontSize = 9.sp, fontFamily = MONO, modifier = Modifier.weight(1f))
+                                Text(t("chart.now"), color = MUTED2, fontSize = 9.sp, fontFamily = MONO)
+                            }
                         }
                     }
                 }
-            }
 
-            /* ---- the tunnel's real scope ---- */
-            Spacer(Modifier.height(10.dp))
-            ApplyBar(store, settings)
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(14.dp)) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(t("home.tunnel"), color = TXT, fontSize = 13.sp)
-                        Text(
-                            // as the VPN takes it: "only these" with none of them left is the whole device (TunnelSetup.perApp),
-                            // and an app no longer on the phone is in nobody's count (XrayVpnService.applyPerApp skips it)
-                            when {
-                                settings.perAppMode == "allow" && perAppN > 0 -> tf("home.onlyApps", "n" to perAppN)
-                                settings.perAppMode == "disallow" && perAppN > 0 -> tf("home.allAppsBut", "n" to perAppN)
-                                else -> t("home.wholeSystem")
-                            },
-                            color = MUTED, fontSize = 11.sp, fontFamily = MONO
-                        )
-                    }
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(if (state == ConnState.CONNECTED) PRIMARY else MUTED2))
-                }
-            }
-            }
-
-            /* ---- protection strip ---- */
-            Spacer(Modifier.height(16.dp))
-            Text(t("home.protection"), color = MUTED2, fontSize = 9.sp, fontFamily = MONO, letterSpacing = 0.1.em)
-            Spacer(Modifier.height(8.dp))
-            val geo = remember { GeoAssets.available(ctx) }
-            // The core a plan would actually run on, asked the same way the service
-            // asks it — not just the default setting.
-            // rev: an edit of the selected chain, group or profile changes its plan, and with it the core (plan 05 A6)
-            val core = remember(rev, settings.defaultEngine, store.selection) {
-                EngineChoice.chooseEngine(runCatching { store.buildPlan() }.getOrNull(), settings.defaultEngine)
-            }
-            FlowChips(listOf(
-                Pair(if (settings.dnsManaged) t("chip.dnsManaged") else t("chip.dnsGiven"), settings.dnsManaged),
-                Pair(tf("chip.routing", "mode" to routingModeLabel(settings.routingMode)), settings.routingMode != "global"),
-                Pair(if (geo) t("chip.geoOn") else t("chip.geoMissing"), geo),
-                Pair(if (settings.ipv6) t("chip.ipv6On") else t("chip.ipv6Off"), settings.ipv6),
-                Pair(tf("chip.core", "core" to core), true)
-            ))
-
-            /* ---- quick actions ---- */
-            Spacer(Modifier.height(16.dp))
-            if (settings.advancedMode) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { pingSelected() },
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TXT2), border = BorderStroke(1.dp, STROKE)
-                ) { Text(t("home.pingTest"), fontSize = 12.sp) }
-                OutlinedButton(
-                    onClick = {
-                        // the running tunnel's port, not Settings' — a port changed there waits for Apply, and its
-                        // credentials are the session's (LocalProxyAuth): "IP check failed" on a working tunnel otherwise
-                        val sp = if (state == ConnState.CONNECTED) (LocalProxyAuth.activePort ?: store.settings.socksPort) else null
-                        measuring = "delay"
-                        scope.launch {
-                            val ms = withContext(Dispatchers.IO) { Diagnostics.httpLatency(sp) }
-                            latency = if (ms >= 0) ms else null
-                            val r = withContext(Dispatchers.IO) { Diagnostics.ipInfo(sp) }
-                            ip = if (r.ok) "${flag(r.countryCode)} ${r.ip}" else t("home.ipFail")
-                            measuring = ""
-                            if (!r.ok) AppWork.snack(t("home.ipCheckFailed") + if (r.error.isNotBlank()) ": ${r.error}" else "")
+                /* ---- the tunnel's real scope ---- */
+                Spacer(Modifier.height(10.dp))
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(14.dp)) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t("home.tunnel"), color = TXT, fontSize = 13.sp)
+                            Text(
+                                // as the VPN takes it: "only these" with none of them left is the whole device (TunnelSetup.perApp),
+                                // and an app no longer on the phone is in nobody's count (XrayVpnService.applyPerApp skips it)
+                                when {
+                                    settings.perAppMode == "allow" && perAppN > 0 -> tf("home.onlyApps", "n" to perAppN)
+                                    settings.perAppMode == "disallow" && perAppN > 0 -> tf("home.allAppsBut", "n" to perAppN)
+                                    else -> t("home.wholeSystem")
+                                },
+                                color = MUTED, fontSize = 11.sp, fontFamily = MONO
+                            )
                         }
-                    },
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TXT2), border = BorderStroke(1.dp, STROKE)
-                ) { Text(t("home.checkIp"), fontSize = 12.sp) }
-                // connected — or failed with the TUN held, where a Reconnect is the way back (A-H2)
-                val mayReconnect = state == ConnState.CONNECTED || (state == ConnState.ERROR && held)
-                OutlinedButton(
-                    onClick = { if (mayReconnect) AppWork.reconnect(ctx, store) },
-                    enabled = mayReconnect,
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TXT2), border = BorderStroke(1.dp, STROKE)
-                ) { Text(t("home.reconnect"), fontSize = 12.sp) }
-            }
-            if (ip != "—") {
+                        Box(Modifier.size(9.dp).clip(CircleShape).background(if (state == ConnState.CONNECTED) PRIMARY else MUTED2))
+                    }
+                }
+
+                /* ---- protection strip ---- */
+                Spacer(Modifier.height(16.dp))
+                Text(t("home.protection"), color = MUTED2, fontSize = 9.sp, fontFamily = MONO, letterSpacing = 0.1.em)
                 Spacer(Modifier.height(8.dp))
-                Text(tf("home.egress", "ip" to ip), color = MUTED, fontSize = 11.sp, fontFamily = MONO)
-            }
-            Spacer(Modifier.height(20.dp))
-        }
+                val geo = remember { GeoAssets.available(ctx) }
+                FlowChips(listOf(
+                    Pair(if (settings.dnsManaged) t("chip.dnsManaged") else t("chip.dnsGiven"), settings.dnsManaged),
+                    Pair(tf("chip.routing", "mode" to routingModeLabel(settings.routingMode)), settings.routingMode != "global"),
+                    Pair(if (geo) t("chip.geoOn") else t("chip.geoMissing"), geo),
+                    Pair(if (settings.ipv6) t("chip.ipv6On") else t("chip.ipv6Off"), settings.ipv6),
+                    Pair(tf("chip.core", "core" to core), true)
+                ))
 
-        /* ---- under the thumb: what you connect to, and the button ----
-               The ring sits high on a tall phone; the exit and Connect / Cancel /
-               Disconnect are pinned at the bottom, where a thumb already is. */
-        HorizontalDivider(color = STROKE)
-        Box(Modifier.fillMaxWidth().background(BG2).padding(horizontal = 12.dp, vertical = 10.dp)) {
-            if (store.servers.isEmpty()) {
-                // Nothing to connect to yet: one thing to do about it.
-                EmptyState(
-                    t("home.noServer"),
-                    t("home.noServerHint"),
-                    t("home.addServerOrSub")
-                ) { homeSheet = "import" }
-            } else Row(verticalAlignment = Alignment.CenterVertically) {
-                ExitChip(store, selTest, pinging, Modifier.weight(1f), onPick = { pickerOpen = true }, onPing = { pingSelected() })
-                Spacer(Modifier.width(10.dp))
-                PowerButton(state, busy, ::onPower)
+                if (on) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        enabled = measuring.isEmpty() && !busy,
+                        onClick = {
+                            val sp = LocalProxyAuth.activePort ?: settings.socksPort
+                            if (sp !in 1..65535) {
+                                AppWork.snack(t("home.ipCheckFailed"))
+                            } else {
+                                measuring = "delay"
+                                scope.launch {
+                                    try {
+                                        val ms = withContext(Dispatchers.IO) { Diagnostics.httpLatency(sp) }
+                                        val result = withContext(Dispatchers.IO) { Diagnostics.ipInfo(sp) }
+                                        if (session != VpnState.exit.value.session ||
+                                            VpnState.state.value != ConnState.CONNECTED) return@launch
+                                        latency = ms.takeIf { it >= 0 }
+                                        VpnState.setExit(session, result)
+                                        if (!result.ok) AppWork.snack(t("home.ipCheckFailed"))
+                                    } finally { measuring = "" }
+                                }
+                            }
+                        }, modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (measuring.isEmpty()) t("home.checkIp") else "…") }
+                }
             }
+            if (update.isNotEmpty()) {
+                UpdateCard(update, onDownload = { openUpdate(ctx, store) }, onLater = { AppWork.dismissUpdate(store) })
+            }
+            BatteryCard(store)
+            Spacer(Modifier.height(8.dp))
         }
     }
     if (pickerOpen) SelectionSheet(
@@ -555,91 +517,6 @@ internal fun HomeScreen(store: Store) {
 }
 
 /**
- * The power ring. Connected it is a solid mint disc with a ring pulsing out of
- * it; otherwise a dark disc with a hairline. The glyph is the power symbol drawn
- * as an arc with a gap at the top, which is what the design shows.
- *
- * [busy] (connecting, or ⚡ measuring) it spins around a ✕: the ring is also
- * how you cancel, and it should look like it.
- */
-@Composable private fun PowerRing(state: ConnState, busy: Boolean, onPower: () -> Unit) {
-    val on = state == ConnState.CONNECTED
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(188.dp), contentAlignment = Alignment.Center) {
-            if (on) Pulse()
-            Box(
-                Modifier.size(170.dp).clip(CircleShape)
-                    .background(if (on) PRIMARY else Color(0xFF101B19))
-                    .border(if (on) 0.dp else 1.dp, if (on) Color.Transparent else Color(0xFF21302D), CircleShape)
-                    .clickable(onClickLabel = if (busy) t("power.cancel") else if (on) t("power.disconnect") else t("power.connect")) { onPower() },
-                contentAlignment = Alignment.Center
-            ) {
-                if (busy) Box(contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = if (on) ON_PRIMARY else PRIMARY, strokeWidth = 4.dp, modifier = Modifier.size(64.dp))
-                    Icon(Icons.Filled.Close, t("power.cancel"), tint = if (on) ON_PRIMARY else TXT2, modifier = Modifier.size(26.dp))
-                } else PowerGlyph(if (on) ON_PRIMARY else Color(0xFF486B63))
-            }
-        }
-    }
-}
-
-/**
- * The ring pulsing out of the connected disc. Only while connected, and its
- * two values are read in the layer block (the draw phase): a frame of it
- * recomposes nothing.
- */
-@Composable private fun Pulse() {
-    val ring = rememberInfiniteTransition(label = "ring")
-    val grow = ring.animateFloat(1f, 1.28f, infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart), label = "scale")
-    val fade = ring.animateFloat(0.5f, 0f, infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart), label = "alpha")
-    Box(Modifier.size(170.dp).graphicsLayer { scaleX = grow.value; scaleY = grow.value; alpha = fade.value }.clip(CircleShape).border(2.dp, PRIMARY, CircleShape))
-}
-
-/**
- * The same decision as the ring, under the thumb: Connect, Cancel while
- * something is on its way, Disconnect once it is up.
- */
-@Composable private fun PowerButton(state: ConnState, busy: Boolean, onPower: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    val mod = Modifier.heightIn(min = 52.dp).widthIn(min = 104.dp)
-    val pad = PaddingValues(horizontal = 16.dp)
-    when {
-        busy -> OutlinedButton(
-            onClick = onPower, modifier = mod, shape = shape, contentPadding = pad, border = BorderStroke(1.dp, AMBER.copy(alpha = 0.6f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = AMBER)
-        ) { Text(t("power.cancel"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-        state == ConnState.CONNECTED -> OutlinedButton(
-            onClick = onPower, modifier = mod, shape = shape, contentPadding = pad, border = BorderStroke(1.dp, STROKE),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = TXT)
-        ) { Text(t("power.disconnect"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
-        else -> Button(
-            onClick = onPower, modifier = mod, shape = shape, contentPadding = pad,
-            colors = ButtonDefaults.buttonColors(containerColor = PRIMARY, contentColor = ON_PRIMARY)
-        ) { Text(t("power.connect"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-    }
-}
-
-/** The power symbol: a ring open at the top, with a stem through the gap. */
-@Composable private fun PowerGlyph(tint: Color) {
-    Canvas(Modifier.size(52.dp)) {
-        val stroke = 5.dp.toPx()
-        val inset = stroke / 2
-        drawArc(
-            color = tint, startAngle = -60f, sweepAngle = 300f, useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(size.width - stroke, size.height - stroke),
-            style = Stroke(width = stroke, cap = StrokeCap.Round)
-        )
-        drawLine(
-            color = tint,
-            start = Offset(size.width / 2, -6.dp.toPx()),
-            end = Offset(size.width / 2, size.height * 0.34f),
-            strokeWidth = stroke, cap = StrokeCap.Round
-        )
-    }
-}
-
-/**
  * The selected exit: its flag, name, protocol and last ping. Tapping it opens
  * the picker; tapping the ping measures it again (a TCP handshake, nothing more).
  */
@@ -647,23 +524,24 @@ internal fun HomeScreen(store: Store) {
     observeStore()   // reads the store's lists: redrawn when they change, not only when its caller is (plan 05 A6)
     val srv = store.serverById(store.selection)
     val (flag, label) = if (srv != null) ServerLabel.split(srv.name) else null to selectionWord(store)
+    val source = srv?.subId?.let { id -> store.subs.firstOrNull { it.id == id }?.name }
     // a routing profile whose traffic rides on a base says which (spec §3: the small path's "via <base>")
     val viaBase = if (srv != null) null else store.selectedProfile()?.let { p: RoutingProfile -> RoutingProfiles.effectiveDefVia(p) ?: p.base }
     // a group (Groups.kt) says how many configs it spreads over, and how
     val grp = if (srv != null) null else store.groupById(store.selection)
     Row(
-        modifier.heightIn(min = 56.dp).clip(RoundedCornerShape(14.dp)).background(CARD)
-            .border(1.dp, STROKE, RoundedCornerShape(14.dp)).clickable(onClickLabel = t("exit.choose")) { onPick() }
+        modifier.heightIn(min = 73.dp).clip(RoundedCornerShape(19.dp)).background(CARD)
+            .border(1.dp, STROKE, RoundedCornerShape(19.dp)).clickable(onClickLabel = t("exit.choose")) { onPick() }
             .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (srv != null) Leading(flag, srv.protocol)
         Spacer(Modifier.width(if (srv != null) 10.dp else 2.dp))
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(label, color = TXT, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, color = TXT, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 when {
-                    srv != null -> badge(srv.protocol) + " · " + t("exit.tapChange")
+                    srv != null -> listOfNotNull(source?.takeIf { it.isNotBlank() }, badge(srv.protocol)).joinToString(" / ")
                     grp != null -> configsWord(store.groupSize(grp.id)) + " · " + strategyWord(grp.strategy).lowercase() + " · " + t("exit.tapChange")
                     viaBase != null -> tf("exit.via", "name" to targetWord(store, viaBase)) + " · " + t("exit.tapChange")
                     else -> t("exit.tapChange")
@@ -671,6 +549,7 @@ internal fun HomeScreen(store: Store) {
                 color = MUTED2, fontSize = 10.sp, fontFamily = MONO, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
+        if (result?.tcp != null) CityIcon("bars", latColor(result.tcp), 15)
         // The ping: its own 48 dp target, so measuring never opens the picker.
         Box(
             Modifier.heightIn(min = 48.dp).widthIn(min = 52.dp).clickable(onClickLabel = t("exit.ping")) { onPing() }.padding(horizontal = 8.dp),
@@ -683,6 +562,7 @@ internal fun HomeScreen(store: Store) {
                 else -> Text(t("exit.ping"), color = MUTED, fontSize = 11.sp, fontFamily = MONO)
             }
         }
+        CityIcon("next", MUTED, 18, Modifier.padding(end = 11.dp).mirrorRtl())
     }
 }
 
@@ -696,8 +576,8 @@ internal fun HomeScreen(store: Store) {
 }
 
 /** How long the tunnel has been up, ticking on its own: each second redraws this text and not the screen around it. [line]: the words around the time. */
-@Composable internal fun Uptime(connectedSince: Long, color: Color, line: (String) -> String = { d: String -> d }) {
-    var elapsed by remember { mutableStateOf(0L) }
+@Composable internal fun Uptime(connectedSince: Long, color: Color, fontSize: Int = 10, line: (String) -> String = { d: String -> d }) {
+    var elapsed by remember(connectedSince) { mutableStateOf(if (connectedSince > 0) System.currentTimeMillis() - connectedSince else 0L) }
     LaunchedEffect(connectedSince) {
         while (connectedSince > 0) {
             // off screen: no tick until the app is seen again (VpnState.uiVisible)
@@ -706,7 +586,7 @@ internal fun HomeScreen(store: Store) {
         }
         elapsed = 0L
     }
-    Text(line(fmtDuration(elapsed)), color = color, fontSize = 10.sp, fontFamily = MONO)
+    Text(line(fmtDuration(elapsed)), color = color, fontSize = fontSize.sp, fontFamily = MONO)
 }
 
 /** One metric tile: a mono label, the value, and what it is measuring. */

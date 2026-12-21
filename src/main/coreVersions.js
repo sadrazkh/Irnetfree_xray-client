@@ -79,7 +79,19 @@ const SUGGESTED = Object.freeze({
   // (service.js CORE_DNS_VERIFIED, openwrt/install.sh).
   xray: '26.11.9',
 
-  // patterniha/Xray-core 26.12.15 — the first suggested fork release after the
+  // patterniha/Xray-core 26.12.20 — Decoy222 on Windows (the WinDivert driver
+  // embedded in xray.exe, loaded as administrator unless `transmitfile`; the
+  // TransmitFile path without it) and its embed method on any OS, and a second
+  // Decoy222 grammar: hello / swap / get / post / embed, a drop that may be
+  // left out, transmitfile — hellostart, hostname and auto-ipopt refused at
+  // load (dialMode.js forVersion writes each core its own; D-051). Upstream
+  // merged to 2026-12-21: the new ctx mechanism and listener rework, uTLS /
+  // REALITY with Chrome's 30 s handshake timeout and no DynamicRecordSizing,
+  // XHTTP/2 on its own http2 lib with h2Params, TUN inbound drops multicast.
+  // To be verified in CI like 26.12.15 before it: the `cores` job hands it
+  // every config shape, the decoy222 job runs it on the wire, and `xray tls
+  // decoy222` reads the grammar against dialMode.js (decoy-grammar.js).
+  // 26.12.15 before it — the first suggested fork release after the
   // upstream changes that broke every config v1.48.0 and older wrote for it:
   // the nested outbound format (`settings.vnext` / `settings.servers`) is a load
   // error from 26.11.30 (XTLS/Xray-core#7505, #7599) — only the flat
@@ -108,7 +120,7 @@ const SUGGESTED = Object.freeze({
   // 26.9.1 is where the desktop's DNS hijack rules, certificate pins and chained
   // WireGuard were first verified (dnsBuilder.js, certPin.js,
   // docs/releases/v1.7.2.md).
-  'xray-pattn': '26.12.15',
+  'xray-pattn': '26.12.20',
 
   // SagerNet/sing-box 1.14.9 — the latest stable of the 1.14 line: with Update
   // held at this table (D-048) 1.14.3 would have been where every install
@@ -332,7 +344,15 @@ async function keepsNewerCore(id, currentVersion) {
   return `${CORE_NAMES[id] || id} ${cur} is newer than ${suggested}, the version this release of the app was tested with: Update leaves it as it is. To change it, choose a version under Required files.`;
 }
 
+/**
+ * The last Xray-PattN of Decoy222's first grammar (26.12.14–26.12.15; D-051):
+ * the `decoy222` CI job holds dialMode.js's old reading against it
+ * (scripts/decoy-grammar.js). Never installed by the app; here so the job's
+ * cache key (this file's hash) sees it.
+ */
+const PATTN_DECOY_OLD_GRAMMAR = '26.12.15';
+
 module.exports = {
-  CORE_IDS, CORE_NAMES, SUGGESTED, STABLE_COUNT, PRERELEASE_COUNT, TAG_RE,
+  CORE_IDS, CORE_NAMES, SUGGESTED, PATTN_DECOY_OLD_GRAMMAR, STABLE_COUNT, PRERELEASE_COUNT, TAG_RE,
   fullVersion, isPrerelease, latestOf, buildCards, createCoreVersionsApi, keepsNewerCore
 };

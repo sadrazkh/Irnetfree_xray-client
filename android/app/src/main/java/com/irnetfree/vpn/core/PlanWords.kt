@@ -19,7 +19,7 @@ object PlanWords {
         "plan.sbMissing", "plan.sbPin", "plan.sbEngine", "plan.sbPlan",
         // Xray-PattN's dialMode and its Decoy222 (DialMode.error)
         "plan.dmUnknown", "plan.dmList", "plan.dmDecoy", "plan.dmTwice", "plan.dmAlone",
-        "plan.dmTfo", "plan.dmFragment", "plan.dmNoise", "plan.dmTls", "plan.dmDialer"
+        "plan.dmTfo", "plan.dmFragment", "plan.dmNoise", "plan.dmTls", "plan.dmEmbedTls", "plan.dmEmbedMask", "plan.dmDialer"
     )
 
     private val PLACEHOLDER = Regex("\\{(\\w+)\\}")

@@ -5,7 +5,8 @@ const { tgz, untgz } = require('../tar');
 const { sourceDateEpoch, opkgVersion } = require('../build-ipk');
 const { buildLmo, parsePo } = require('../lmo');
 const pkg = 'irnetfree-router-dns';
-const version = require('../../package.json').version + '-1';
+const { version: base } = require('../../package.json');
+const revision = '-1', version = base + revision;
 const file = name => fs.readFileSync(path.join(__dirname, name), 'utf8').replace(/\r\n/g, '\n');
 
 function build(mtime = sourceDateEpoch()) {
@@ -30,7 +31,7 @@ function build(mtime = sourceDateEpoch()) {
     'rm -f /tmp/luci-indexcache*\n/etc/init.d/rpcd reload >/dev/null 2>&1\nexit 0\n';
   const control = [
     {name:'control', data:[
-      'Package: ' + pkg, 'Version: ' + opkgVersion(version), 'Depends: irnetfree, node, rpcd, uci, ubus',
+      'Package: ' + pkg, 'Version: ' + opkgVersion(base) + revision, 'Depends: irnetfree, node, rpcd, uci, ubus',
       'Architecture: all', 'Section: net', 'Maintainer: IRNetFree contributors',
       'Installed-Size: ' + data.reduce((n, entry) => n + Buffer.byteLength(entry.data || ''), 0),
       'Description: Optional dnsmasq forwarding and DNS checks in IRNetFree LuCI', ''

@@ -147,7 +147,7 @@ Subscription refresh keeps identity across rotating panels: `serverIdentity` and
 | Gate | Needs | Constant / place |
 |---|---|---|
 | `dialMode` OOB, `merge` mask | Xray-PattN 26.10.27 | `PATTN_OOB_SINCE` |
-| `dialMode` ttl / Decoy222 | Xray-PattN 26.11.30 / 26.12.14 (Decoy222: Linux and the router only) | `PATTN_NEED_SINCE`, `DialMode.SINCE`; `dialModeGate.js` |
+| `dialMode` ttl / Decoy222 | Xray-PattN 26.11.30 / 26.12.14 (Linux, Android, the router); 26.12.20 for Decoy222 on Windows and for `get`/`post`/`embed` (macOS: `embed` only). Two grammars: `forVersion` writes the installed core its own at the last step (D-051) | `PATTN_NEED_SINCE`, `DialMode.SINCE`; `dialModeGate.js`; `coreCompat.adaptDialMode` |
 | `finalmask` | official 26.3.27 | `FINALMASK_SINCE` |
 | ECH | official 25.8.3 | `ECH_SINCE` |
 | MASQUE / WARP over MASQUE | 26.9.30 / 26.10.10 | `MASQUE_SINCE`, `MASQUE_WARP_SINCE` |
@@ -164,7 +164,7 @@ Written at the last step [V: `xrayManager.forCore` / `forCoreNow`, called by `st
 
 Core downloads [V: `downloader.js`]: first install, Update and the weekly updater install exactly `SUGGESTED[id]` (`defaultRelease`, `latestVersion`), never a newer release (D-048); a version above it is installed only from the picker, labelled as not tested (`buildCards` → `newerThanSuggested`). The router uses the same module (`service.js`).
 
-Pins [V]: `SUGGESTED` in `coreVersions.js` (since v1.48.1: Xray 26.11.9, Xray-PattN 26.12.15, sing-box 1.14.9). Android, in `android/scripts/fetch-libs.sh`: libv2ray `v26.11.9`, Xray-PattN `v26.12.15` (v1.48.1: the flat outbound form, `CoreCompat.kt`), sing-box `v1.13.14`; `tests/corePins.test.js` holds the two Xray-PattN values equal; hev 2.16.0 from `release.yml`. The geo data tag is pinned there too.
+Pins [V]: `SUGGESTED` in `coreVersions.js` (since v1.50.0: Xray 26.11.9, Xray-PattN 26.12.20, sing-box 1.14.9). Android, in `android/scripts/fetch-libs.sh`: libv2ray `v26.11.9`, Xray-PattN `v26.12.20` (v1.50.0; `v26.12.15` from v1.48.1: the flat outbound form, `CoreCompat.kt`), sing-box `v1.13.14`; `tests/corePins.test.js` holds the two Xray-PattN values equal; hev 2.16.0 from `release.yml`. The geo data tag is pinned there too.
 
 ## 8. Settings
 

@@ -177,7 +177,7 @@ test('dialMode: Xray-PattN’s OOB bytes, TTLs or Decoy222 in sockopt — the st
     'Decoy222.auto.chatgpt.com', 'Decoy222.strict.fullhello.17.chatgpt.com', 'Decoy222.hex.md5.160301000102']) assert.equal(SF.validate(f, ok), null, JSON.stringify(ok));
   for (const bad of ['oob', 'oob.', 'oob.256', 'oob.0,', 'oob.0,,1', 'oob.0, 32', 'OOB.0', 'oob.-1', 'oob.1000', 'fragment', 'oob.0x20', 'ttl.0', 'oob.0;'])
     assert.equal(SF.validate(f, bad), 'edit.err.dialMode', JSON.stringify(bad));
-  for (const [bad, key] of [['Decoy222.chatgpt.com', 'edit.err.dialModeDecoy'], ['Decoy222.auto.1.2.3.4', 'edit.err.dialModeDecoy'], ['Decoy222.017.a.example', 'edit.err.dialModeDecoy'],
+  for (const [bad, key] of [['Decoy222.chatgpt', 'edit.err.dialModeDecoy'], ['Decoy222.auto.1.2.3.4', 'edit.err.dialModeDecoy'], ['Decoy222.017.a.example', 'edit.err.dialModeDecoy'],
     ['Decoy222.auto.chatgpt.com;oob.0', 'edit.err.dialModeAlone'], ['oob.0;oob4.1', 'edit.err.dialModeTwice'], ['ttl.1;ttl.2', 'edit.err.dialModeTwice']])
     assert.equal(SF.validate(f, bad), key, JSON.stringify(bad));
   assert.deepEqual(SF.readDialMode('oob.0,32,65'), { oob: [{ family: '', steps: [0, 32, 65] }], ttl: [], decoy: null });

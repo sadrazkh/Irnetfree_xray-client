@@ -40,6 +40,7 @@ internal fun SubsScreen(store: Store) {
     // and rebuilt this screen — whose auto-update then fetched the failed one again.
     val busy by AppWork.subsBusy.collectAsState()
     val note by AppWork.subsNote.collectAsState()
+    var adding by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<Subscription?>(null) }
     fun refresh(sub: Subscription) = AppWork.refreshSub(ctx, store, sub.id)
     // Auto update. `autoUpdateSubs` and `autoUpdateInterval` were in the settings
@@ -57,13 +58,13 @@ internal fun SubsScreen(store: Store) {
         store.subs.toList().forEach { sub -> if (SubRefresh.due(sub, now, maxAge)) refresh(sub) }
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        TopBar(t("subs.title")) {
+        TopBar(t("city.subscriptions")) {
             IconButton(onClick = { store.subs.toList().forEach { refresh(it) } }, enabled = store.subs.any { it.id !in busy }) {
                 Icon(Icons.Filled.Refresh, t("subs.refreshAll"), tint = PRIMARY)
             }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp)) {
-            Card(Modifier.fillMaxWidth().padding(bottom = 10.dp), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(14.dp)) {
+            Card(Modifier.fillMaxWidth().padding(bottom = 10.dp), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(19.dp)) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(t("subs.auto"), color = TXT, fontSize = 13.sp)
@@ -73,18 +74,43 @@ internal fun SubsScreen(store: Store) {
                         colors = SwitchDefaults.colors(checkedThumbColor = ON_PRIMARY, checkedTrackColor = PRIMARY, uncheckedThumbColor = MUTED, uncheckedTrackColor = CARD2, uncheckedBorderColor = STROKE))
                 }
             }
-            Fld(t("subs.url"), url) { url = it }; Fld(t("subs.nameOpt"), name) { name = it }
-            Button(onClick = {
-                if (url.isBlank()) AppWork.snack(t("subs.pasteFirst"))
-                else { val sub = Subscription(newId("sub"), name.ifBlank { Subscriptions.defaultName(url) }, url.trim()); store.subs.add(sub); store.saveSubs(); url = ""; name = ""; AppWork.refreshSub(ctx, store, sub.id, announce = true) }
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(t("subs.addFetch")) }
+            if (settings.autoUpdateSubs) DropPick(t("city.refresh"),
+                listOf(15, 30, 60, 360, 1440).map { it.toString() to tf("subs.everyMin", "n" to it) },
+                settings.autoUpdateInterval.toString()) { minutes ->
+                settings = store.updateSettings { it.copy(autoUpdateInterval = minutes.toInt()) }
+                AppWork.touch()
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(t("city.mine"), color = MUTED, fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { adding = !adding }) {
+                    CityIcon(if (adding) "cancel" else "add", PRIMARY, 16)
+                    Text(t(if (adding) "btn.cancel" else "btn.add"))
+                }
+            }
+            if (adding) {
+                Fld(t("subs.url"), url) { url = it }
+                Fld(t("subs.nameOpt"), name) { name = it }
+                Button(onClick = {
+                    if (url.isBlank()) AppWork.snack(t("subs.pasteFirst"))
+                    else {
+                        val sub = Subscription(newId("sub"), name.ifBlank { Subscriptions.defaultName(url) }, url.trim())
+                        store.subs.add(sub)
+                        store.saveSubs()
+                        url = ""
+                        name = ""
+                        adding = false
+                        AppWork.refreshSub(ctx, store, sub.id, announce = true)
+                    }
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(t("subs.addFetch")) }
+            }
             if (note.first.isNotEmpty()) Text(note.first, color = if (note.second) BAD else PRIMARY, fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             if (store.subs.isEmpty()) EmptyHint(t("subs.empty"))
             store.subs.forEach { sub ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(14.dp)) {
+                Card(Modifier.fillMaxWidth().padding(vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(19.dp)) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CloudDownload, null, tint = PRIMARY); Spacer(Modifier.width(12.dp))
+                        CityIcon("cloud", PRIMARY, 24); Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(sub.name, color = TXT, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(sub.url, color = MUTED2, fontSize = 10.sp, fontFamily = MONO, maxLines = 1, overflow = TextOverflow.Ellipsis)

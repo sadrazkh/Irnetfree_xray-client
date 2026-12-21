@@ -11,6 +11,7 @@ Labels: **[V]** Verified (evidence named), **[A]** Assumption, **[R]** Recommend
 
 | Platform | Compile / test gate | Real-world record | Status |
 |---|---|---|---|
+| Windows City | Windows renderer with sample data, `tests/windowsCity.test.js` | Simple and Advanced share a city card. Mini restores the previous full view. Real Windows VPN and multi-monitor checks pending. | Partial |
 | Windows desktop | `npm test`, core gates | Owner's reports appear in the notes; recent rounds say "not run in the real app under TUN" (v1.45.1, v1.45.3) | Partial |
 | macOS desktop | CI build, `native-macos.yml`, `scripts/mac-selfcheck.sh` | Device checks owed since v1.7.1 and v1.14.0; `tunSingbox.js` header: "macOS is written blind" | Partial |
 | Linux desktop | CI build (AppImage, deb) | No acceptance record found | Partial |
@@ -47,7 +48,7 @@ Labels: **[V]** Verified (evidence named), **[A]** Assumption, **[R]** Recommend
 | Anti-DPI: fragment, noise, masks | Partial | `applyFragments`; `validate-configs.js` | dialMode with a fragment, with noise or on a chain's later hop is not built (v1.41.0, KI-033) |
 | Hello cut | Partial | `helloCut.js`, `cutHellos`; `probe-hello-cut.js` | Not run on real servers in a chain; not on an XHTTP download leg or multi-internet tests (v1.45.3, v1.45.5) |
 | SNI spoof | Partial | `sniSpoof.js`, `spoofHello`; `probe-sni-spoof.js` (Linux namespaces) | Single config, Windows elevated only; never run on Windows; router refuses (KI-007) |
-| SNI spoof on Xray-PattN (Decoy222), dialMode ttl, PattNG link keys | Partial | `src/renderer/dialMode.js`, `dialModeGate.js`, `parser.js` `linkSocketKeys`; `tests/dialMode.test.js` | Linux desktop and router only, refused by name on Windows/macOS and where it would dial through another outbound (D-050); never run on any machine or network (KI-139, KI-140); Android not updated here (KI-141) |
+| SNI spoof on Xray-PattN (Decoy222), dialMode ttl, PattNG link keys | Partial | `src/renderer/dialMode.js`, `dialModeGate.js`, `coreCompat.js`, `parser.js` `linkSocketKeys`; `tests/dialMode.test.js`; CI `decoy222` job (`probe-decoy222.js`, `decoy-grammar.js`) | Linux desktop, the router and Android; Windows from Xray-PattN 26.12.20 (WinDivert or `transmitfile.`); macOS only `embed`; both grammars read, each core given its own (D-050, D-051). Refused by name where it would dial through another outbound. On the wire in CI namespaces only; never on a real network (KI-140) or on Windows (KI-145) |
 | Mux per server | Partial | `mux.js`; `tests/mux.test.js` | Off by default; real-network behaviour measured for one server only (`mux.js` header) |
 | Domain sniffing rules | Partial | `sniffRules.js`; `probe-domain-routing.js` | Not run through a real TUN or on a phone (v1.45.1) |
 | Managed DNS plan | Done | `dnsBuilder.js`; `tests/dnsBuilder.test.js`; `tun-dns-probe.js` | |
@@ -74,6 +75,7 @@ Labels: **[V]** Verified (evidence named), **[A]** Assumption, **[R]** Recommend
 
 | Feature | Status | Evidence [V] | Reason if Partial, or note |
 |---|---|---|---|
+| City on Home | Done | `src/server/service.js` (`city:art`), `tests/connSnapshot.test.js`, `tests/openwrtPackage.test.js` | Full web panel on port 6969. Lite keeps the IP and location text. LuCI is unchanged. |
 | Package, one-line install | Partial | `openwrt/build-ipk.js`, `install.sh`; QEMU job | armsr QEMU only in CI; other hardware "should work; not tested" in `docs/openwrt.md` |
 | Gateway tunnel, device exclusion | Partial | `tunOpenwrt.js`, `openwrtNet.js`; QEMU job | Field-tested with reported fixes (v1.13, v1.16.2); recent changes not run on the router (v1.45.2) |
 | Kill switch, boot intent | Partial | `killSwitchOpenwrt.js`, `irnetfree-ks.init`, `gateBootIntent` | Device check owed (v1.14.0) |
@@ -91,6 +93,7 @@ Labels: **[V]** Verified (evidence named), **[A]** Assumption, **[R]** Recommend
 
 | Feature | Status | Evidence [V] | Reason if Partial, or note |
 |---|---|---|---|
+| City home and appearance | Partial | `ui/CityHome.kt`, `ui/city/CityAtlas.kt`, `CityAtlasTest.kt` | Released in v1.50.0 (D-052). The existing session check supplies the exit city. An explicit check while disconnected shows the current public IP, country and city for up to one minute. 200 cities in 58 countries use landmark and terrain compositions, with deterministic balloon landscapes elsewhere. Day/night and IP visibility are local preferences. Phone layout and VPN integration await device verification. |
 | Whole-device VPN | Partial | `XrayVpnService.kt`, `TunnelSetup.kt` | Field use reported, but stability rounds are unproven on a phone (v1.40.1, v1.44.1) |
 | Three engines | Partial | `XrayCore.kt`, `XrayPattnCore.kt`, `SingboxCore.kt` | PattN and sing-box arm64 only by default; sing-box pin is older than desktop (KI-008) |
 | Parser and builder parity | Partial | `core/LinkParser.kt`, `core/ConfigBuilder.kt`; `LinkParserParityTest.kt` | Hand port; a later hop's hello cut missing (v1.45.5) |

@@ -47,6 +47,10 @@
  *                    no decoy on the wire, the page answers;
  *   near-strict      the same with strict: the connection is closed instead — not a byte
  *                    of ClientHello leaves, and the page does not answer.
+ *                    From Xray-PattN 26.12.20 (AUTO_FALLBACK_SINCE) auto falls back to
+ *                    ipopt, then md5, when no TTL works: both rounds then see a decoy with
+ *                    IP options or an MD5 option at the default TTL, the core names the
+ *                    drop it used, and the page answers — strict has a decoy to send.
  * md5 and ipopt are skipped, with the reason, when the core itself says it sent the hello
  * unchanged (the runner's kernel refused the option) or nft is missing; the TTL rounds are
  * never skipped.
@@ -74,6 +78,10 @@ const P = { socks: BASE, page: BASE + 1 };
 const APP_PORTS = [10808, 10809, 10085, 30808, 30809, 30085];
 const TLS_PORT = 443;   // inside the servers' namespaces: the port a real server would have
 const DECOY_SINCE = '26.12.14';
+/** Xray-PattN 26.12.20 and newer: auto with no usable TTL falls back to ipopt, then md5 (decoy.go), instead of sending the hello unchanged. */
+const AUTO_FALLBACK_SINCE = '26.12.20';
+/** The core under test (x.y.z), set by main from its banner. */
+let CORE = '';
 const REAL = 'real.example';
 const DECOY = 'allowed.example';
 const UUID = '22222222-2222-2222-2222-222222222222';
@@ -664,6 +672,17 @@ function checkDecoy(r, g) {
 
 function checkNear(r, g) {
   const L = r.id;
+  if (CORE && cmpVersion(CORE, AUTO_FALLBACK_SINCE) >= 0) {
+    gate(pageOk(g), `${L}: the page answers — with no usable TTL to a server ${NEAR_HOPS} hops away, auto falls back to ipopt or md5 (${AUTO_FALLBACK_SINCE})${r.strict ? ', so strict has a decoy to send' : ''}`,
+      fetchedText(g) && fetchedText(g) + '\n' + g.clientTail);
+    const fell = g.dpi.raw.filter((p) => p.ipOptions || p.md5);
+    gate(fell.length > 0 && g.dpi.raw.every((p) => p.ttl === DEFAULT_TTL), `${L}: the decoy naming ${DECOY} left with IP options or a TCP MD5 option at the default TTL — never a TTL decoy`,
+      g.dpi.raw.map(segText).join(', ') || describe(g.dpi));
+    const said = saidText(g, /with (ipopt|md5)/i);
+    gate(!!said, `${L}: the core names the drop it fell back to`, g.said.join('\n') || g.clientTail);
+    console.log(`    the core: ${said || '(no line naming the drop)'}`);
+    return;
+  }
   if (!r.strict) {
     gate(pageOk(g), `${L}: the page answers — a server ${NEAR_HOPS} hops away leaves auto no usable TTL, and the hello goes unchanged`, fetchedText(g) && fetchedText(g) + '\n' + g.clientTail);
     const f = g.dpi.main;
@@ -679,6 +698,7 @@ function checkNear(r, g) {
 
 async function main() {
   const banner = preconditions();
+  CORE = fullVersion(banner) || '';
   clearNet();   // what a run that died left behind
   process.on('exit', teardown);
   process.on('SIGINT', () => { teardown(); process.exit(130); });
@@ -743,6 +763,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  BASE, P, APP_PORTS, TLS_PORT, DECOY_SINCE, REAL, DECOY, SERVER_HOPS, NEAR_HOPS, AUTO_NEAREST, AUTO_MARGIN, ROUNDS, LINKS, ROUTES, NFT_RULES,
+  BASE, P, APP_PORTS, TLS_PORT, DECOY_SINCE, AUTO_FALLBACK_SINCE, REAL, DECOY, SERVER_HOPS, NEAR_HOPS, AUTO_NEAREST, AUTO_MARGIN, ROUNDS, LINKS, ROUTES, NFT_RULES,
   hasDecoy222, clientConfig, serverConfig, helloName, parseHello, clientHelloSni, decoyName, tcpOptionKinds, readPcap, flowsOf, readFlow, analyze, seqDiff
 };

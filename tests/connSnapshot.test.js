@@ -27,6 +27,27 @@ const { SERVER, SERVER_B, until, sleep, connectedCount } = H;
 
 /* ----------------------------- S1: the snapshot ----------------------------- */
 
+test('Lite router does not advertise City or attempt to render an absent archive', async t => {
+  const exists = fs.existsSync;
+  const mock = t.mock.method(fs, 'existsSync', p => String(p).endsWith('windows-city.bin') ? false : exists(p));
+  const s = H.start();
+  mock.mock.restore();
+  t.after(() => s.service.shutdown());
+  assert.equal((await s.service.invoke('app:init')).cityAvailable, false);
+  assert.equal(await s.service.invoke('city:art', { code: 'ES', name: 'Barcelona' }), null);
+});
+
+test('Full router exposes City via the web bridge, with a fallback for unknown cities', async t => {
+  const s = H.start();
+  t.after(() => s.service.shutdown());
+  assert.equal((await s.service.invoke('app:init')).cityAvailable, true);
+  const known = await s.service.invoke('city:art', { code: 'ES', name: 'Barcelona', night: true });
+  assert.equal(known.name, 'Barcelona');
+  assert.match(known.image, /^data:image\/svg\+xml;base64,/);
+  const other = await s.service.invoke('city:art', { code: 'ES', name: 'A new place' });
+  assert.notEqual(other.image, known.image);
+});
+
 test('S1: after a connect app:init carries conn {state connected, serverId, since}; after a disconnect it says so', async (t) => {
   const s = H.start();
   t.after(() => s.service.shutdown());
@@ -405,7 +426,7 @@ test('S7: diagnostics() carries the status, the versions, MemAvailable, the RSS,
   s.service.log('opened http://192.168.1.1:6969/?token=ui-token-0123456789abcdef by hand', 'info');
   s.service.log('relay says relay-token-abc456789 and remote-token-xyz123456 and cf-token-qwerty987654 and settings-remote-token-7890 json-relay-token-55555555 json-cf-token-66666666', 'warn');
   const { text } = await s.service.diagnostics();
-  assert.match(text, /^IRNetFree \d+\.\d+\.\d+ — node v\d+/);
+  assert.ok(text.startsWith(`IRNetFree ${require('../package.json').version} — node ${process.version} `));
   assert.match(text, /^status: \{"state":"connected"/m);
   assert.match(text, /^settings: \{.*"killSwitch":false/m);
   assert.match(text, /^store: \{"servers":2/m);

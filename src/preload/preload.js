@@ -148,6 +148,8 @@ contextBridge.exposeInMainWorld('api', {
   netOnline: () => ipcRenderer.send('net:online'),
 
   // window
+  cityArt: (code, name, night) => ipcRenderer.invoke('win:city', code, name, night),
+  setMini: (enabled) => ipcRenderer.send('win:mini', enabled),
   minimize: () => ipcRenderer.send('win:minimize'),
   maximize: () => ipcRenderer.send('win:maximize'),
   hide: () => ipcRenderer.send('win:hide'),

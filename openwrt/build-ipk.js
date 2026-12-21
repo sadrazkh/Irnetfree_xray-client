@@ -3,7 +3,7 @@
 /**
  * Build `irnetfree_<version>_all.ipk` — the OpenWrt package.
  *
- *   node openwrt/build-ipk.js [outDir]        (default: dist/)
+ *   node openwrt/build-ipk.js [outDir] [--full]   (default: Lite in dist/)
  *
  * What goes in: the app exactly as checked out (src/, assets/, package.json —
  * the service reads its version from it) under /usr/lib/irnetfree, the procd
@@ -86,7 +86,7 @@ function opkgVersion(ver) {
   return String(ver).replace('-', '~');
 }
 
-function buildIpk({ root = ROOT, outDir = path.join(ROOT, 'dist'), version, mtime = sourceDateEpoch({ root }) } = {}) {
+function buildIpk({ root = ROOT, outDir = path.join(ROOT, 'dist'), full = false, version, mtime = sourceDateEpoch({ root }) } = {}) {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const ver = version || pkg.version;
   const data = [];
@@ -106,7 +106,14 @@ function buildIpk({ root = ROOT, outDir = path.join(ROOT, 'dist'), version, mtim
     data.push({ name, data: lf ? lfBytes(abs) : fs.readFileSync(abs), mode });
   };
 
-  for (const top of ['src', 'assets']) for (const f of walk(path.join(root, top))) file(`${PREFIX}/${top}/${f.rel}`, f.abs, 0o644);
+  for (const top of ['src', 'assets']) for (const f of walk(path.join(root, top))) {
+    // Keep the default Lite upgrade small. Full uses the same package and settings.
+    if (!full && top === 'assets' && /^windows-city\.(bin|json)$/.test(f.rel)) continue;
+    file(`${PREFIX}/${top}/${f.rel}`, f.abs, 0o644);
+  }
+  if (full && !['json', 'bin'].every(ext => data.some(f => f.name === PREFIX + '/assets/windows-city.' + ext))) {
+    throw new Error('Full requires the complete City archive');
+  }
   file(`${PREFIX}/package.json`, path.join(root, 'package.json'), 0o644);
 
   const F = (n) => path.join(root, 'openwrt', 'files', n);
@@ -155,13 +162,15 @@ function buildIpk({ root = ROOT, outDir = path.join(ROOT, 'dist'), version, mtim
   ], { mtime });
 
   fs.mkdirSync(outDir, { recursive: true });
-  const out = path.join(outDir, `${PKG}_${ver}_all.ipk`);
+  const out = path.join(outDir, `${PKG}_${ver}_${full ? 'full' : 'all'}.ipk`);
   fs.writeFileSync(out, outer);
   return { out, files: data.filter(e => !e.dir).map(e => e.name), control, installed, mtime };
 }
 
 if (require.main === module) {
-  const r = buildIpk({ outDir: process.argv[2] ? path.resolve(process.argv[2]) : undefined });
+  const args = process.argv.slice(2);
+  const dir = args.find(arg => arg !== '--full');
+  const r = buildIpk({ outDir: dir ? path.resolve(dir) : undefined, full: args.includes('--full') });
   console.log(`${r.out}  (${r.files.length} files, ${(r.installed / 1048576).toFixed(1)} MB installed, files dated ${new Date(r.mtime * 1000).toISOString()})`);
 }
 

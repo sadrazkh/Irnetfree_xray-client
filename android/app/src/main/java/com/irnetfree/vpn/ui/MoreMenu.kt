@@ -1,6 +1,8 @@
 package com.irnetfree.vpn.ui
 
 import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,7 +48,7 @@ import kotlinx.coroutines.withContext
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         TopBar(t("more.title")) {}
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            Card(Modifier.fillMaxWidth().padding(bottom = 10.dp), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(14.dp)) {
+            Card(Modifier.fillMaxWidth().padding(bottom = 10.dp), colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(19.dp)) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(t("more.advanced"), color = TXT, fontWeight = FontWeight.Medium)
@@ -75,18 +77,30 @@ import kotlinx.coroutines.withContext
                 // in both modes: when the connection misbehaves, the log is what gets sent
                 add(MoreRow("logs", t("logs.title"), t("more.logsSub"), "", Icons.Filled.Article))
             }
-            rows.forEach { r ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { open(r.key) }, colors = CardDefaults.cardColors(containerColor = CARD), shape = RoundedCornerShape(14.dp)) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(r.icon, null, tint = PRIMARY, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(r.title, color = TXT)
-                            Text(r.sub, color = MUTED, fontSize = 11.sp)
+            for (traffic in listOf(true, false)) {
+                val section = rows.filter { (it.key in setOf("chains", "pool", "routing")) == traffic }
+                if (section.isEmpty()) continue
+                Text(t(if (traffic) "city.traffic" else "city.app"), color = MUTED,
+                    fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(vertical = 9.dp))
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = CARD),
+                    border = BorderStroke(1.dp, STROKE), shape = RoundedCornerShape(19.dp)) {
+                    section.forEachIndexed { index, r ->
+                        if (index != 0) HorizontalDivider(Modifier.padding(start = 62.dp), color = STROKE)
+                        Row(Modifier.fillMaxWidth().clickable { open(r.key) }.padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(37.dp).background(PRIMARY_TINT, RoundedCornerShape(13.dp)),
+                                contentAlignment = Alignment.Center) {
+                                Icon(r.icon, null, tint = PRIMARY, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(11.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(r.title, color = TXT, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                if (r.sub.isNotBlank()) Text(r.sub, color = MUTED, fontSize = 11.sp, lineHeight = 17.sp)
+                            }
+                            if (r.meta.isNotEmpty()) Text(r.meta, color = MUTED, fontSize = 11.sp, fontFamily = MONO)
+                            Spacer(Modifier.width(8.dp))
+                            CityIcon("next", MUTED, 16, Modifier.mirrorRtl())
                         }
-                        if (r.meta.isNotEmpty()) Text(r.meta, color = MUTED, fontSize = 11.sp, fontFamily = MONO)
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.Filled.ChevronRight, null, tint = MUTED2, modifier = Modifier.mirrorRtl())
                     }
                 }
             }

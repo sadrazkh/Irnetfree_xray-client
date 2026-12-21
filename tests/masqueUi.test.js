@@ -634,7 +634,7 @@ test('Pro, Advanced: PattNG’s presets beside cipherSuites and dialMode, under 
   assert.equal(SF.validate(SF.FIELDS.find((x) => x.id === 'dialMode'), draft().dialMode), 'edit.err.dialMode');
 });
 
-test('Pro, Advanced: under dialMode, what Xray-PattN reads of it as it is typed — OOB, TTL, the Decoy222 name, or why the core refuses it; Decoy222 off Linux says where it runs', () => {
+test('Pro, Advanced: under dialMode, what Xray-PattN reads of it as it is typed — OOB, TTL, the Decoy222 name, or why the core refuses it; Decoy222 says how it runs here (Windows: WinDivert or TransmitFile; macOS: embed only)', () => {
   const v = proHarness('en');
   vm.runInContext('editDraft = newDraft("vless"); editDraft.network = "ws"; editDraft.security = "tls"; editTab = "advanced"; renderEditPro();', v.ctx);
   const field = () => fieldEl(v.pane(), 'dialMode');
@@ -645,20 +645,44 @@ test('Pro, Advanced: under dialMode, what Xray-PattN reads of it as it is typed 
   inp.value = 'oob.0;ttl.1,10';
   inp.oninput();
   assert.deepEqual(chips(), [['', en('edit.dm.oob').replace('{n}', '1')], ['', en('edit.dm.ttl').replace('{n}', '2')]]);
-  inp.value = 'Decoy222.chatgpt.com';
+  inp.value = 'Decoy222.chatgpt';
   inp.oninput();
   assert.deepEqual(chips(), [['bad', '✗ ' + en('edit.err.dialModeDecoy')]]);
-  // a preset picked: read at once; on a host that is not Linux, where it runs
+  // 26.12.20's own words: get / post / embed need it; 26.12.15's are rewritten
+  const dec = en('edit.dm.decoy').replace('{name}', 'chatgpt.com');
+  inp.value = 'Decoy222.embed.chatgpt.com';
+  inp.oninput();
+  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.needsNew')]]);
+  inp.value = 'Decoy222.hostname.auto.chatgpt.com';
+  inp.oninput();
+  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.oldWords')]]);
+  // macOS: only embed
+  v.ctx.state = { platform: 'darwin' };
+  inp.value = 'Decoy222.chatgpt.com';
+  inp.oninput();
+  assert.deepEqual(chips(), [['pq', dec], ['bad', en('edit.dm.macEmbed')]]);
+  inp.value = 'Decoy222.embed.chatgpt.com';
+  inp.oninput();
+  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.needsNew')]], 'embed runs on macOS');
+  // Windows: the WinDivert driver, or TransmitFile; md5 never on TransmitFile
   v.ctx.state = { platform: 'win32' };
+  inp.value = 'Decoy222.transmitfile.auto.chatgpt.com';
+  inp.oninput();
+  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.winTransmit')]]);
+  inp.value = 'Decoy222.transmitfile.md5.chatgpt.com';
+  inp.oninput();
+  assert.deepEqual(chips(), [['pq', dec], ['bad', en('edit.dm.winMd5')]]);
+  // a preset picked: read at once
   const pick = one(field(), (e) => e.tagName === 'SELECT' && hasClass(e, 'ed-preset'), 'presets');
   pick.value = 'Decoy222.auto.chatgpt.com';
   pick.onchange();
   assert.equal(vm.runInContext('editDraft.dialMode', v.ctx), 'Decoy222.auto.chatgpt.com');
-  assert.deepEqual(chips(), [['pq', en('edit.dm.decoy').replace('{name}', 'chatgpt.com')], ['bad', en('edit.dm.linuxOnly')]]);
+  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.winDivert')]]);
   v.ctx.state = { platform: 'linux' };
   inp.oninput();
   assert.deepEqual(chips(), [['pq', en('edit.dm.decoy').replace('{name}', 'chatgpt.com')]], 'the router and Linux run it');
-  for (const k of ['edit.dm.oob', 'edit.dm.ttl', 'edit.dm.decoy', 'edit.dm.linuxOnly', 'edit.err.dialModeDecoy', 'edit.err.dialModeAlone', 'edit.err.dialModeTwice',
+  for (const k of ['edit.dm.oob', 'edit.dm.ttl', 'edit.dm.decoy', 'edit.dm.macEmbed', 'edit.dm.winDivert', 'edit.dm.winTransmit', 'edit.dm.winMd5', 'edit.dm.oldWords', 'edit.dm.needsNew',
+    'edit.err.decoyEmbedTls', 'edit.err.decoyEmbedMask', 'edit.err.dialModeDecoy', 'edit.err.dialModeAlone', 'edit.err.dialModeTwice',
     'edit.err.decoyTls', 'edit.err.decoyTfo', 'edit.err.decoyFragment', 'edit.err.decoySniSpoof', 'sf.tcpUserTimeout', 'sf.enableSessionResumption']) {
     assert.ok(en(k) !== k && fa(k) !== k, k);
   }

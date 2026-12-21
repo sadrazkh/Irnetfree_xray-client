@@ -108,8 +108,8 @@ test('cleanup only removes the two owned chains and watchdog',()=>{
   assert.throws(()=>policy('invalid name'));
 });
 test('package is deterministic with write-scoped controls',()=>{
-  const bytes=build();
-  assert(bytes.equals(build()));
+  const bytes=build(1720000000);
+  assert(bytes.equals(build(1720000000)));
   const files=untgz(untgz(bytes)[2].data);
   const get=name=>files.find(e=>e.name.endsWith(name));
   const acl=JSON.parse(get('acl.d/luci-app-irnftproxy.json').data)['luci-app-irnftproxy'];

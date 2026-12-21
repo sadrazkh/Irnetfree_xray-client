@@ -1,0 +1,98 @@
+'use strict';
+const path = require('node:path');
+const fs = require('node:fs');
+const { brotliDecompress } = require('node:zlib');
+const unpack = require('node:util').promisify(brotliDecompress);
+
+const root = path.join(__dirname, '../../assets');
+let catalog;
+const archive = path.join(root, 'windows-city.bin');
+function key(name) {
+  return name.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '')
+    .replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/ø/g, 'o').replace(/ł/g, 'l');
+}
+function resolveCity(code, name) {
+  if (!catalog) {
+    const entries = require('../../assets/windows-city.json');
+    const index = new Map();
+    for (const item of entries) {
+      if (!item.country) continue;
+      for (const label of [item.name, item.fa, ...item.aliases]) index.set(item.country + '/' + key(label), item);
+    }
+    catalog = { index, fallback: entries.filter(x => !x.country) };
+  }
+  const cc = typeof code === 'string' && /^[a-z]{2}$/i.test(code) ? code.toUpperCase() : '';
+  const clean = typeof name === 'string' ? name.slice(0, 96).replace(/[\p{Cc}\p{Cf}]/gu, '').trim() : '';
+  const location = cc + '/' + key(clean);
+  const item = catalog.index.get(location);
+  if (item) return item;
+  let hash = 0;
+  for (const c of location) hash = (hash * 31 + c.codePointAt(0)) >>> 0;
+  return { ...catalog.fallback[hash % catalog.fallback.length], country: cc,
+    name: /^(null|unknown|undefined|n\/?a)$/i.test(clean) ? '' : clean };
+}
+
+// Only pre-rendered SVGs from the package can reach the image. Never build a
+// path, SVG or HTML from provider text. Read one frame even on small routers.
+let desktopBytes;
+async function readFrame(offset, end) {
+  // Electron's archive supports readFile directly. Avoid extracting it to disk.
+  if (process.versions.electron) {
+    if (!desktopBytes) desktopBytes = fs.promises.readFile(archive).catch(e => { desktopBytes = null; throw e; });
+    return (await desktopBytes).subarray(offset, end);
+  }
+  const frame = Buffer.alloc(end - offset);
+  const handle = await fs.promises.open(archive, 'r');
+  try {
+    let pos = 0;
+    while (pos < frame.length) {
+      const { bytesRead } = await handle.read(frame, pos, frame.length - pos, offset + pos);
+      if (!bytesRead) throw new Error('Incomplete City archive');
+      pos += bytesRead;
+    }
+  } finally { await handle.close(); }
+  return frame;
+}
+async function cityArt(code, name, night) {
+  const item = resolveCity(code, name);
+  const i = night ? 1 : 0;
+  const frame = await readFrame(item.offsets[i], item.offsets[i + 1]);
+  const svg = await unpack(frame, { maxOutputLength: 512 * 1024 });
+  return { country: item.country, name: item.name, fa: item.fa, image: 'data:image/svg+xml;base64,' + svg.toString('base64') };
+}
+
+// Electron uses device-independent pixels. Remember normal bounds separately
+// from maximization. A monitor can disappear while the compact window is open.
+function fit(bounds, area) {
+  const width = Math.min(bounds.width, area.width);
+  const height = Math.min(bounds.height, area.height);
+  const x = Math.max(area.x, Math.min(bounds.x, area.x + area.width - width));
+  const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - height));
+  return { x, y, width, height };
+}
+function windowModes(win, screen) {
+  let saved = null;
+  return function setMini(enabled) {
+    if (enabled === !!saved) return;
+    if (enabled) {
+      const normal = win.getNormalBounds();
+      saved = { normal, maximized: win.isMaximized() };
+      const area = screen.getDisplayMatching(win.getBounds()).workArea;
+      if (saved.maximized) win.unmaximize();
+      const bounds = fit({ x: normal.x + Math.round((normal.width - 380) / 2),
+        y: normal.y + Math.round((normal.height - 609) / 2), width: 380, height: 609 }, area);
+      win.setMinimumSize(Math.min(354, bounds.width), Math.min(480, bounds.height));
+      win.setMaximizable(false);
+      win.setBounds(bounds);
+    } else {
+      const area = screen.getDisplayMatching(saved.normal).workArea;
+      win.setMaximizable(true);
+      win.setMinimumSize(900, 600);
+      win.setBounds(fit(saved.normal, area));
+      if (saved.maximized) win.maximize();
+      saved = null;
+    }
+  };
+}
+
+module.exports = { resolveCity, cityArt, windowModes };

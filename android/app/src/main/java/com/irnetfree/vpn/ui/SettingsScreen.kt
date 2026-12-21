@@ -1,6 +1,7 @@
 package com.irnetfree.vpn.ui
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +29,14 @@ import kotlinx.coroutines.withContext
 
 /* ================================ SETTINGS ================================ */
 @Composable
+private fun SettingsPanel(content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(19.dp),
+        border = BorderStroke(1.dp, STROKE), colors = CardDefaults.cardColors(containerColor = CARD)) {
+        Column(Modifier.fillMaxWidth().padding(15.dp), content = content)
+    }
+}
+
+@Composable
 internal fun SettingsScreen(store: Store, back: () -> Unit, openModules: () -> Unit) {
     val ctx = LocalContext.current
     // read again whenever the store moves (plan 05 A7): never a copy older than what another screen saved
@@ -37,118 +46,129 @@ internal fun SettingsScreen(store: Store, back: () -> Unit, openModules: () -> U
     fun save(n: AppSettings) { store.saveSettings(n); s = store.settings; AppWork.touch() }
     Screen(t("set.title"), back, {}) {
         ApplyBar(store, s)
-        // The app's language: Persian (right to left, the default) or English.
-        // Saved with the settings; Store.saveSettings hands it to I18n, whose
-        // Compose state redraws every screen at once.
-        Text(t("set.lang"), color = TXT, fontWeight = FontWeight.Bold)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            listOf(I18n.FA to "فارسی", I18n.EN to "English").forEach { (v, l) ->
-                Row(Modifier.clickable { save(s.copy(lang = v)) }.padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(I18n.norm(s.lang) == v, { save(s.copy(lang = v)) }); Text(l, color = TXT)
+        SettingsPanel {
+            // The app's language: Persian (right to left, the default) or English.
+            // Saved with the settings; Store.saveSettings hands it to I18n, whose
+            // Compose state redraws every screen at once.
+            Text(t("set.lang"), color = TXT, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                listOf(I18n.FA to "فارسی", I18n.EN to "English").forEach { (v, l) ->
+                    Row(Modifier.clickable { save(s.copy(lang = v)) }.padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(I18n.norm(s.lang) == v, { save(s.copy(lang = v)) }); Text(l, color = TXT)
+                    }
                 }
             }
+            SwitchRow(t("city.dark"), Appearance.dark) { Appearance.set(ctx, it) }
+            Text(t("set.langHint"), color = MUTED, fontSize = 11.sp)
         }
-        Text(t("set.langHint"), color = MUTED, fontSize = 11.sp)
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = STROKE)
-        Text(t("set.portsDns"), color = TXT, fontWeight = FontWeight.Bold)
-        // saved when editing ends, never half-typed; no empty port: the Xray config opens both listeners on whatever they hold (ConfigBuilder.standardInbounds)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PortField(t("set.socks"), s.socksPort, Modifier.weight(1f)) { v: Int -> save(s.copy(socksPort = v)) }; PortField(t("set.http"), s.httpPort, Modifier.weight(1f)) { v: Int -> save(s.copy(httpPort = v)) } }
-        // The managed resolver plan (DnsPlan.kt, the desktop's dnsBuilder.js).
-        // Typed freely, parsed only when the user leaves the field: parsing per
-        // keystroke ate the comma (and the focus) after the first server.
-        SwitchRow(t("set.dnsManaged"), s.dnsManaged) { save(s.copy(dnsManaged = it)) }
-        Text(if (s.dnsManaged) t("set.dnsOn")
-             else t("set.dnsOff"), color = MUTED, fontSize = 11.sp)
-        DraftField(s.dnsRemote.joinToString(","), Modifier.fillMaxWidth(), label = { Text(t("set.dnsRemote")) }) { raw ->
-            val list = raw.split(",").map { d -> d.trim() }.filter { d -> d.isNotEmpty() }
-            save(s.copy(dnsRemote = list.ifEmpty { DnsPlan.DEFAULT_REMOTE }))   // empty field = keep the defaults
-        }
-        DraftField(s.dnsDirect.joinToString(","), Modifier.fillMaxWidth(), label = { Text(t("set.dnsDirect")) }) { raw ->
-            val list = raw.split(",").map { d -> d.trim() }.filter { d -> d.isNotEmpty() }
-            save(s.copy(dnsDirect = list.ifEmpty { DnsPlan.DEFAULT_DIRECT_IR }))
-        }
-        DropPick(t("set.logLevel"), listOf("none", "error", "warning", "info", "debug").map { it to it }, s.logLevel) { save(s.copy(logLevel = it)) }
-        SwitchRow("IPv6", s.ipv6) { save(s.copy(ipv6 = it)) }
-        SwitchRow(t("set.autoConnect"), s.autoConnect) { save(s.copy(autoConnect = it)) }
-        Text(
-            if (s.autoConnect) t("set.autoConnectOn")
-            else t("set.autoConnectOff"),
-            color = MUTED, fontSize = 11.sp
-        )
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = STROKE)
-        Text(t("set.core"), color = TXT, fontWeight = FontWeight.Bold)
-        // The default for configs that do not name a core of their own. A chain,
-        // pool or advanced plan has no single owner, so this is what decides it —
-        // unless one of its servers asks for PattN, which wins (EngineChoice.kt).
-        val pattnHere = remember { XrayPattnCore.available(ctx) }
-        DropPick(
-            t("set.defaultCore"),
-            listOf("xray" to t("set.coreXray"), "xray-pattn" to t("set.corePattn")),
-            s.defaultEngine
-        ) { save(s.copy(defaultEngine = it)) }
-        Text(
-            if (!pattnHere) t("set.noPattn")
-            else t("set.pattnHint"),
-            color = MUTED, fontSize = 11.sp
-        )
-        // What this APK carries, as the cores themselves say it — off the main
-        // thread, since PattN is asked by running it. Android runs no core an
-        // app downloads, so these change only with a newer IRNetFree.
-        val cores by produceState(coresKnown.ifEmpty { "…" }) {
-            if (coresKnown.isEmpty()) coresKnown = withContext(Dispatchers.IO) { coresLine(ctx) }
-            value = coresKnown
-        }
-        Text(tf("set.cores", "list" to cores), color = MUTED, fontSize = 11.sp, fontFamily = MONO, modifier = Modifier.padding(top = 6.dp))
-        // Mux (Mux.kt, spec §4). Its own key, like LAN sharing — not in this
-        // screen's copy of AppSettings; read by the next connect.
-        var mux by remember { mutableStateOf(store.muxMode) }
-        // touch(): the bar above names a mode the running connection does not carry (SettingsApply)
-        fun pickMux(v: String) { store.muxMode = v; mux = v; AppWork.touch() }
-        Text(t("set.mux"), color = TXT, modifier = Modifier.padding(top = 10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            listOf(Mux.AUTO to t("mux.auto"), Mux.ON to t("mux.on"), Mux.OFF to t("mux.off")).forEach { (v, l) ->
-                Row(Modifier.clickable { pickMux(v) }.padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(mux == v, { pickMux(v) }); Text(l, color = TXT)
-                }
+        Spacer(Modifier.height(12.dp))
+        SettingsPanel {
+            Text(t("set.portsDns"), color = TXT, fontWeight = FontWeight.Bold)
+            // saved when editing ends, never half-typed; no empty port: the Xray config opens both listeners on whatever they hold (ConfigBuilder.standardInbounds)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PortField(t("set.socks"), s.socksPort, Modifier.weight(1f)) { v: Int -> save(s.copy(socksPort = v)) }; PortField(t("set.http"), s.httpPort, Modifier.weight(1f)) { v: Int -> save(s.copy(httpPort = v)) } }
+            // The managed resolver plan (DnsPlan.kt, the desktop's dnsBuilder.js).
+            // Typed freely, parsed only when the user leaves the field: parsing per
+            // keystroke ate the comma (and the focus) after the first server.
+            SwitchRow(t("set.dnsManaged"), s.dnsManaged) { save(s.copy(dnsManaged = it)) }
+            Text(if (s.dnsManaged) t("set.dnsOn")
+                 else t("set.dnsOff"), color = MUTED, fontSize = 11.sp)
+            DraftField(s.dnsRemote.joinToString(","), Modifier.fillMaxWidth(), label = { Text(t("set.dnsRemote")) }) { raw ->
+                val list = raw.split(",").map { d -> d.trim() }.filter { d -> d.isNotEmpty() }
+                save(s.copy(dnsRemote = list.ifEmpty { DnsPlan.DEFAULT_REMOTE }))   // empty field = keep the defaults
             }
+            DraftField(s.dnsDirect.joinToString(","), Modifier.fillMaxWidth(), label = { Text(t("set.dnsDirect")) }) { raw ->
+                val list = raw.split(",").map { d -> d.trim() }.filter { d -> d.isNotEmpty() }
+                save(s.copy(dnsDirect = list.ifEmpty { DnsPlan.DEFAULT_DIRECT_IR }))
+            }
+            DropPick(t("set.logLevel"), listOf("none", "error", "warning", "info", "debug").map { it to it }, s.logLevel) { save(s.copy(logLevel = it)) }
+            SwitchRow("IPv6", s.ipv6) { save(s.copy(ipv6 = it)) }
+            SwitchRow(t("set.autoConnect"), s.autoConnect) { save(s.copy(autoConnect = it)) }
+            Text(
+                if (s.autoConnect) t("set.autoConnectOn")
+                else t("set.autoConnectOff"),
+                color = MUTED, fontSize = 11.sp
+            )
         }
-        Text(muxHelp(mux), color = MUTED, fontSize = 11.sp)
-        // A group's health check (plan 06 O8): the observatory's probeInterval,
-        // read by the next connect (SettingsApply names it). Shown while the
-        // groups extension is installed, like the desktop's row.
-        if (store.moduleOn(Modules.GROUPS)) {
+        Spacer(Modifier.height(12.dp))
+        SettingsPanel {
+            Text(t("set.core"), color = TXT, fontWeight = FontWeight.Bold)
+            // The default for configs that do not name a core of their own. A chain,
+            // pool or advanced plan has no single owner, so this is what decides it —
+            // unless one of its servers asks for PattN, which wins (EngineChoice.kt).
+            val pattnHere = remember { XrayPattnCore.available(ctx) }
             DropPick(
-                t("set.groupProbe"),
-                ConfigBuilder.GROUP_PROBE_CHOICES.map { n: Int -> n.toString() to tf("gprobe.s", "n" to n) },
-                ConfigBuilder.groupProbeSeconds(s.groupProbeSeconds).toString()
-            ) { v: String -> save(s.copy(groupProbeSeconds = v.toIntOrNull() ?: ConfigBuilder.GROUP_PROBE_DEFAULT)) }
-            Text(t("gprobe.hint"), color = MUTED, fontSize = 11.sp)
+                t("set.defaultCore"),
+                listOf("xray" to t("set.coreXray"), "xray-pattn" to t("set.corePattn")),
+                s.defaultEngine
+            ) { save(s.copy(defaultEngine = it)) }
+            Text(
+                if (!pattnHere) t("set.noPattn")
+                else t("set.pattnHint"),
+                color = MUTED, fontSize = 11.sp
+            )
+            // What this APK carries, as the cores themselves say it — off the main
+            // thread, since PattN is asked by running it. Android runs no core an
+            // app downloads, so these change only with a newer IRNetFree.
+            val cores by produceState(coresKnown.ifEmpty { "…" }) {
+                if (coresKnown.isEmpty()) coresKnown = withContext(Dispatchers.IO) { coresLine(ctx) }
+                value = coresKnown
+            }
+            Text(tf("set.cores", "list" to cores), color = MUTED, fontSize = 11.sp, fontFamily = MONO, modifier = Modifier.padding(top = 6.dp))
+            // Mux (Mux.kt, spec §4). Its own key, like LAN sharing — not in this
+            // screen's copy of AppSettings; read by the next connect.
+            var mux by remember { mutableStateOf(store.muxMode) }
+            // touch(): the bar above names a mode the running connection does not carry (SettingsApply)
+            fun pickMux(v: String) { store.muxMode = v; mux = v; AppWork.touch() }
+            Text(t("set.mux"), color = TXT, modifier = Modifier.padding(top = 10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                listOf(Mux.AUTO to t("mux.auto"), Mux.ON to t("mux.on"), Mux.OFF to t("mux.off")).forEach { (v, l) ->
+                    Row(Modifier.clickable { pickMux(v) }.padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(mux == v, { pickMux(v) }); Text(l, color = TXT)
+                    }
+                }
+            }
+            Text(muxHelp(mux), color = MUTED, fontSize = 11.sp)
+            // A group's health check (plan 06 O8): the observatory's probeInterval,
+            // read by the next connect (SettingsApply names it). Shown while the
+            // groups extension is installed, like the desktop's row.
+            if (store.moduleOn(Modules.GROUPS)) {
+                DropPick(
+                    t("set.groupProbe"),
+                    ConfigBuilder.GROUP_PROBE_CHOICES.map { n: Int -> n.toString() to tf("gprobe.s", "n" to n) },
+                    ConfigBuilder.groupProbeSeconds(s.groupProbeSeconds).toString()
+                ) { v: String -> save(s.copy(groupProbeSeconds = v.toIntOrNull() ?: ConfigBuilder.GROUP_PROBE_DEFAULT)) }
+                Text(t("gprobe.hint"), color = MUTED, fontSize = 11.sp)
+            }
         }
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = STROKE)
-        Text(t("set.perApp"), color = TXT, fontWeight = FontWeight.Bold)
-        listOf("off" to t("set.perAppOff"), "allow" to t("set.perAppAllow"), "disallow" to t("set.perAppDisallow")).forEach { (v, l) ->
-            Row(Modifier.fillMaxWidth().clickable { save(s.copy(perAppMode = v)) }, verticalAlignment = Alignment.CenterVertically) { RadioButton(s.perAppMode == v, { save(s.copy(perAppMode = v)) }); Text(l, color = TXT) }
+        Spacer(Modifier.height(12.dp))
+        SettingsPanel {
+            Text(t("set.perApp"), color = TXT, fontWeight = FontWeight.Bold)
+            listOf("off" to t("set.perAppOff"), "allow" to t("set.perAppAllow"), "disallow" to t("set.perAppDisallow")).forEach { (v, l) ->
+                Row(Modifier.fillMaxWidth().clickable { save(s.copy(perAppMode = v)) }, verticalAlignment = Alignment.CenterVertically) { RadioButton(s.perAppMode == v, { save(s.copy(perAppMode = v)) }); Text(l, color = TXT) }
+            }
+            if (s.perAppMode != "off") AppPicker(s.perApps) { save(s.copy(perApps = it)) }
+            Text(t("set.perAppNote"),
+                color = MUTED, fontSize = 11.sp)
+            // Android's own services have no launcher entry, so the list never has them: under "only these" they stay out
+            if (s.perAppMode == "allow") Text(t("set.perAppSystem"), color = MUTED, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            val lockdown by VpnState.lockdown.collectAsState()
+            if (lockdown && s.perAppMode != "off")
+                Text(t("set.lockdown"), color = AMBER, fontSize = 11.sp)
+            // LAN sharing is an extension (Modules.kt): not installed, its section is
+            // hidden — a share that is on stays on (the extension's card says so)
+            if (store.moduleOn(Modules.LAN_SHARE)) LanShareSection(store)
+            // the extensions themselves, one line away
         }
-        if (s.perAppMode != "off") AppPicker(s.perApps) { save(s.copy(perApps = it)) }
-        Text(t("set.perAppNote"),
-            color = MUTED, fontSize = 11.sp)
-        // Android's own services have no launcher entry, so the list never has them: under "only these" they stay out
-        if (s.perAppMode == "allow") Text(t("set.perAppSystem"), color = MUTED, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-        val lockdown by VpnState.lockdown.collectAsState()
-        if (lockdown && s.perAppMode != "off")
-            Text(t("set.lockdown"), color = AMBER, fontSize = 11.sp)
-        // LAN sharing is an extension (Modules.kt): not installed, its section is
-        // hidden — a share that is on stays on (the extension's card says so)
-        if (store.moduleOn(Modules.LAN_SHARE)) LanShareSection(store)
-        // the extensions themselves, one line away
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = STROKE)
-        val installed = Modules.IDS.count { id: String -> store.moduleOn(id) }
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable { openModules() }.padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Extension, null, tint = PRIMARY, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(tf("mod.settingsLine", "n" to installed, "total" to Modules.IDS.size), color = TXT2, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Icon(Icons.Filled.ChevronRight, null, tint = MUTED2, modifier = Modifier.mirrorRtl())
+        Spacer(Modifier.height(12.dp))
+        SettingsPanel {
+            val installed = Modules.IDS.count { id: String -> store.moduleOn(id) }
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable { openModules() }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Extension, null, tint = PRIMARY, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(tf("mod.settingsLine", "n" to installed, "total" to Modules.IDS.size), color = TXT2, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Icon(Icons.Filled.ChevronRight, null, tint = MUTED2, modifier = Modifier.mirrorRtl())
+            }
         }
         Spacer(Modifier.height(16.dp))
     }

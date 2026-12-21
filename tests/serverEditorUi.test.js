@@ -133,7 +133,7 @@ test('a save refuses, naming the field and its tab: a bad number or range, bad J
     ctx.setDraft(d({ network: 'ws', security: 'tls', dialMode: ok }));
     assert.equal(ctx.draftProblem(), null, ok);
   }
-  for (const [more, why] of [[{ dialMode: 'Decoy222.chatgpt.com' }, 'edit.err.dialModeDecoy'], [{ dialMode: 'Decoy222.auto.a.example;oob.0' }, 'edit.err.dialModeAlone'],
+  for (const [more, why] of [[{ dialMode: 'Decoy222.chatgpt' }, 'edit.err.dialModeDecoy'], [{ dialMode: 'Decoy222.auto.a.example;oob.0' }, 'edit.err.dialModeAlone'],
     [{ dialMode: 'Decoy222.auto.a.example', security: 'none' }, 'edit.err.decoyTls'], [{ dialMode: 'Decoy222.auto.a.example', tcpFastOpen: true }, 'edit.err.decoyTfo'],
     [{ dialMode: 'Decoy222.auto.a.example', fragment: 'tlshello,100-200,10-20' }, 'edit.err.decoyFragment'],
     [{ dialMode: 'Decoy222.auto.a.example', sniSpoof: true, sniSpoofNames: 'b.example' }, 'edit.err.decoySniSpoof']]) {
