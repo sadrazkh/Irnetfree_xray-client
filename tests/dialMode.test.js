@@ -76,6 +76,10 @@ test('Decoy222\'s parts as decoy.Parse reads them, both grammars: 26.12.15\'s [s
   assert.equal(decoyOf('Decoy222.hostname.com').name, 'hostname.com');
   assert.deepEqual([decoyOf('Decoy222.transmitfile.com').name, decoyOf('Decoy222.transmitfile.com').transmitFile], ['transmitfile.com', false]);
   assert.equal(decoyOf('Decoy222.swap.com').name, 'swap.com');
+  // review fix: a label that is a property of every JS object is no method word (Go's switch has no such cases)
+  for (const w of ['constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
+    assert.deepEqual([decoyOf(`Decoy222.${w}.auto.x.com`).method, decoyOf(`Decoy222.${w}.auto.x.com`).name], ['hello', w.toLowerCase() + '.auto.x.com'], w);
+  }
   assert.deepEqual([decoyOf('Decoy222.clienthello.hostname.auto.a.example').method, decoyOf('Decoy222.clienthello.hostname.auto.a.example').name], ['hello', 'hostname.auto.a.example'], 'hostname is refused only as the first word');
   assert.deepEqual([decoyOf('Decoy222.transmitfile.strict.auto.a.example').name, decoyOf('Decoy222.1.2.3.4').name], ['strict.auto.a.example', '2.3.4'], 'strict only first; a TTL then a name that is no IP');
   assert.equal(decoyOf('Decoy222.99999999999999999999.a.example').name, '99999999999999999999.a.example', 'past int64 strconv.Atoi fails: part of the name');
@@ -119,6 +123,9 @@ test('forVersion writes a Decoy222 the way the installed Xray-PattN reads it; an
     for (const ver of ['26.12.14', '26.12.15', '26.12.20', '26.12.30']) assert.equal(at(v, ver), v, v + ' on ' + ver);
   }
   for (const ver of ['', 'unknown', '26.11.30', '26.12.8']) assert.equal(at('Decoy222.hostname.auto.a.example', ver), 'Decoy222.hostname.auto.a.example', 'not read, or no Decoy222 at all: ' + ver);
+  // review fix: the x.y.z is read wherever the version string has it, the same one for both checks
+  assert.equal(at('Decoy222.hostname.auto.a.example', 'Lib v37, Xray-core v26.12.15'), 'Decoy222.hostname.auto.a.example');
+  assert.equal(at('Decoy222.hostname.auto.a.example', 'Xray 26.12.20 (Xray, Penetrates Everything.)'), 'Decoy222.swap.auto.a.example');
   // what forVersion writes, its core takes
   for (const v of ['Decoy222.hostname.auto.a.example', 'Decoy222.strict.auto-ipopt.a.example']) assert.ok(DM.parseNew(at(v, '26.12.20').slice(9)), v);
   for (const v of ['Decoy222.chatgpt.com', 'Decoy222.transmitfile.swap.a.example', 'Decoy222.hex.0x160301000102']) assert.ok(DM.parseOld(at(v, '26.12.15').slice(9)), v);

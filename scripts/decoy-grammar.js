@@ -42,7 +42,8 @@ function corpus() {
   }
   for (const s of ['Decoy222.transmitfile.com', 'Decoy222.hostname.com', 'Decoy222.swap.com', 'Decoy222.99999999999999999999.a.example',
     'Decoy222.auto', 'Decoy222.strict', 'Decoy222.chatgpt', 'decoy222.auto.a.example', 'Decoy222.transmitfile.strict.auto.a.example',
-    'Decoy222.clienthello.hostname.auto.a.example', 'Decoy222.1.2.3.4', 'Decoy222.hex.auto', 'Decoy222.embed', 'Decoy222.auto-ipopt']) out.add(s);
+    'Decoy222.clienthello.hostname.auto.a.example', 'Decoy222.1.2.3.4', 'Decoy222.hex.auto', 'Decoy222.embed', 'Decoy222.auto-ipopt',
+    'Decoy222.constructor.auto.x.com', 'Decoy222.toString.x.com', 'Decoy222.strict.valueOf.17.x.com']) out.add(s);
   return [...out];
 }
 

@@ -74,6 +74,8 @@
   const OLD = { methods: ['clienthello', 'fullhello', 'hellostart', 'hostname', 'hex'], drops: ['auto', 'auto-ipopt', 'ipopt', 'md5'] };
   /** The methods with no 26.12.15 form: they need SINCE.decoy2. */
   const NEW_ONLY = ['get', 'post', 'embed'];
+  /** map[k] for the map's own keys only: a label such as "constructor" is a name's first label, never an alias (Go's switch). */
+  const own = (map, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : undefined);
 
   /** strings.Cut(s, '.'): what is before the first dot and after it ('' when there is none). */
   function cut(s) {
@@ -165,7 +167,7 @@
     if (word === 'strict') { out.strict = true; [word, rest] = cut(rest); }
     if (word === 'transmitfile' && rest.includes('.')) { out.transmitFile = true; [word, rest] = cut(rest); }
     if ((word === 'hellostart' || word === 'hostname') && rest.includes('.')) return null;
-    const m = METHODS.includes(word) ? word : ALIASES[word];
+    const m = METHODS.includes(word) ? word : own(ALIASES, word);
     if (m && (m === 'hex' || rest.includes('.'))) { out.method = m; words.method = word; [word, rest] = cut(rest); }
     let name = word;
     let said = false;
@@ -207,7 +209,7 @@
     const o = parseOld(s);
     if (!n && !o) return null;
     const out = n || o;
-    if (!n) out.method = ALIASES[out.method] || out.method;
+    if (!n) out.method = own(ALIASES, out.method) || out.method;
     out.grammar = n && o ? 'both' : (n ? 'new' : 'old');
     return out;
   }
@@ -228,8 +230,8 @@
 
   /** A parsed decoy written in 26.12.20's grammar, its gone words replaced; null when there is nothing to change. */
   function writeNew(d) {
-    const method = GONE_METHODS[d.words.method] || d.words.method;
-    const drop = GONE_DROPS[d.words.drop] || d.words.drop;
+    const method = own(GONE_METHODS, d.words.method) || d.words.method;
+    const drop = own(GONE_DROPS, d.words.drop) || d.words.drop;
     const parts = [DECOY, d.strict ? 'strict' : '', method, drop, d.words.text].filter(Boolean);
     return parts.join('.');
   }
@@ -253,7 +255,11 @@
    */
   function forVersion(v, version) {
     const s = v == null ? '' : String(v);
-    if (!s.trim() || !namesDecoy(s) || !/\d+\.\d+\.\d+/.test(String(version || '')) || below(version, SINCE.decoy)) return s;
+    // the x.y.z wherever the version string has it ("Xray 26.12.20 (…)", "v26.12.20"), as below() then reads it
+    const at = /\d+\.\d+\.\d+/.exec(String(version || ''));
+    if (!at) return s;
+    version = at[0];
+    if (!s.trim() || !namesDecoy(s) || below(version, SINCE.decoy)) return s;
     const p = parse(s);
     if (!p || p.bad || !p.decoy) return s;
     const d = p.decoy;
