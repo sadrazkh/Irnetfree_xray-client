@@ -157,6 +157,8 @@ test('the probe runs only in CI: without IRNF_DECOY_PROBE (and Linux, root) it r
 
 test('the version gate: Decoy222 from Xray-PattN 26.12.14 on; an older core is a skip (exit 0), not a failure', () => {
   assert.equal(D.DECOY_SINCE, '26.12.14');
+  // auto's own fallback to ipopt / md5 came with the second grammar
+  assert.equal(D.AUTO_FALLBACK_SINCE, require('../src/renderer/dialMode').SINCE.decoy2);
   const cases = [
     ['Xray 26.12.15 (Xray, Penetrates Everything.) 0123abc (go1.25.5 linux/amd64)', true], ['26.12.14', true], ['v27.1.2', true],
     ['26.12.13', false], ['Xray 26.11.1 (Xray, Penetrates Everything.)', false], ['26.12.14-beta.1', false], ['', false], ['Xray', false]
