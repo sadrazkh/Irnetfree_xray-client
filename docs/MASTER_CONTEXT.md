@@ -27,7 +27,7 @@ Plus `relay/`, a small Node server that lets an owner reach a router behind NAT 
 | Commits | 1073, of which 212 merges | `git log` |
 | Tests | 181 `tests/*.test.js` (about 3,046 `test(` calls); 54 Kotlin test files (599 `@Test`) | counted with grep |
 | Runtime npm dependencies | none; `electron` and `electron-builder` are dev-only | `package.json` |
-| Suggested cores | Xray 26.11.9, Xray-PattN 26.12.15, sing-box 1.14.9 (since v1.48.1; also the ceiling of Update, D-048) | `src/main/coreVersions.js` `SUGGESTED` |
+| Suggested cores | Xray 26.11.9, Xray-PattN 26.12.20 (since v1.50.0; 26.12.15 in v1.48.1–v1.49.0), sing-box 1.14.9 (since v1.48.1) — also the ceiling of Update, D-048 | `src/main/coreVersions.js` `SUGGESTED` |
 
 **Maturity, honestly:** the code is large and heavily tested in CI against real cores (real TUN in network namespaces, a QEMU OpenWrt guest). Almost nothing shipped since v1.25 has a recorded run on a real phone or real router: the release notes list that as owed in nearly every round. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md). This pass did not run the test suite, so its pass state today is unknown.
 

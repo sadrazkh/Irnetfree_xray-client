@@ -11,6 +11,7 @@ Scope: all 146 git tags at commit 3e5b74d, summarised from tag messages, merge c
 
 ## Releases
 
+- [v1.50.0](releases/v1.50.0.md) (2026-12-21): City on every platform (D-052); the router in two editions, Lite by default and Full with City, plus the TProxy and Router DNS add-ons; Decoy222 on Windows and `embed` on any OS with Xray-PattN 26.12.20, now suggested; both Decoy222 grammars read and each core given its own (D-051), held against the real cores in CI. Windows Decoy222, the Full router package and City on devices not run (KI-145 to KI-147). Carries v1.50.0-beta.1 to beta.3.
 - [v1.50.0-beta.3](releases/v1.50.0-beta.3.md) (2026-12-18, pre-release) publishes the optional TProxy and Router DNS packages alongside OpenWrt Full and Lite from the same commit.
 - [v1.50.0-beta.2](releases/v1.50.0-beta.2.md) (2026-12-17, pre-release) adds City on macOS, Linux and the Full OpenWrt web panel. OpenWrt Lite stays the default for new installs.
 - [v1.50.0-beta.1](releases/v1.50.0-beta.1.md) (2026-12-17, pre-release) brings the City preview to the shared 1.50 release line. Android has a redesigned home and an on-demand IP check, Windows adds City and Mini, and the desktop and router share a fix for Xray version detection.
