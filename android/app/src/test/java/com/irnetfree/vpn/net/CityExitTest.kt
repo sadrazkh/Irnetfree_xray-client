@@ -25,6 +25,12 @@ class CityExitTest {
             assertNull(Diagnostics.parseExit(JSONObject().put("ip",ip), false))
         }
         assertNull(Diagnostics.parseExit(noCity.put("error",true),true))
+        // the ISP of ipwho.is sits in "connection": cleaned like every other field
+        val isp = { v: Any? -> Diagnostics.parseExit(JSONObject().put("ip","203.0.113.3").put("connection", JSONObject().put("isp", v ?: JSONObject.NULL)), false)!!.isp }
+        assertEquals("", isp(null))
+        assertEquals("", isp("null"))
+        assertEquals("Example ISP", isp(" Example ISP‎ "))
+        assertEquals("", Diagnostics.parseExit(JSONObject().put("ip","203.0.113.3").put("connection", 5), false)!!.isp)
         assertFalse(Diagnostics.ipInfo(0).ok)
     }
 

@@ -75,7 +75,7 @@ internal fun SubsScreen(store: Store) {
                 }
             }
             if (settings.autoUpdateSubs) DropPick(t("city.refresh"),
-                listOf(15, 30, 60, 360, 1440).map { it.toString() to "$it min" },
+                listOf(15, 30, 60, 360, 1440).map { it.toString() to tf("subs.everyMin", "n" to it) },
                 settings.autoUpdateInterval.toString()) { minutes ->
                 settings = store.updateSettings { it.copy(autoUpdateInterval = minutes.toInt()) }
                 AppWork.touch()

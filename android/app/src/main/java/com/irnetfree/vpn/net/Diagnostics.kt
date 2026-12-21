@@ -100,16 +100,17 @@ object Diagnostics {
     // Provider data crosses into the UI and connection log. Only accept a single
     // literal address, and never let a missing field become the string "null".
     internal fun parseExit(o: JSONObject, fallback: Boolean): IpInfo? {
-        fun field(key: String) = (o.opt(key) as? String).orEmpty().take(96)
+        fun clean(from: JSONObject?, key: String) = (from?.opt(key) as? String).orEmpty().take(96)
             .filter { !it.isISOControl() && Character.getType(it) != Character.FORMAT.toInt() }
             .trim().takeUnless { it.equals("null", true) }.orEmpty()
+        fun field(key: String) = clean(o, key)
         if (o.optBoolean("error") || !o.optBoolean("success", true)) return null
         val ip = (o.opt("ip") as? String)?.trim() ?: return null
         if (ip.length !in 2..45 || '/' in ip || !SniffRules.isIpLiteral(ip)) return null
         val code = field("country_code").uppercase(java.util.Locale.ROOT)
             .takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } }.orEmpty()
         return IpInfo(true, ip, field(if (fallback) "country_name" else "country"), code,
-            if (fallback) field("org") else o.optJSONObject("connection")?.optString("isp").orEmpty().take(96),
+            if (fallback) field("org") else clean(o.optJSONObject("connection"), "isp"),
             city = field("city"))
     }
 
