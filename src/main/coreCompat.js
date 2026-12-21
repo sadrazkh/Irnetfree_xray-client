@@ -22,6 +22,11 @@
  *    resolver `{ addrs: ['1.1.1.1', 'tcp://8.8.8.8:53'] }`. Each core ignores the
  *    other's keys: the config builds, and every dial fails "empty domains".
  *
+ * And Xray-PattN's Decoy222 (v1.50.0, D-051): its dialMode grammar changed in
+ * 26.12.20 — hellostart, hostname and auto-ipopt are refused there, and hello,
+ * swap, a drop left out, transmitfile and 0x are new. src/renderer/dialMode.js
+ * forVersion writes a Decoy222 part the way the running core reads it.
+ *
  * And at the end of 2026 the OUTBOUNDS themselves (v1.48.1):
  *
  *  - Where a proxy outbound keeps its server. The nested form —
@@ -63,6 +68,8 @@ const UDPHOP_MASK_SINCE = '26.9.9';
 const XDNS_NAMES_SINCE = '26.10.5';
 const FLAT_OUTBOUND_SINCE = '25.10.15';
 const MULTIPLEX_SINCE = '26.11.24';
+
+const DialMode = require('../renderer/dialMode');
 
 /** "24.12.31" below "26.3.27", compared as numbers. No x.y.z in it (unknown) is never below anything. */
 function below(v, min) {
@@ -462,13 +469,30 @@ function shaped(o) {
   return 'vnext' in st || 'servers' in st || st.address != null || 'multiplex' in st;
 }
 
+/** Does this stream carry a Decoy222 dialMode — whose grammar is the core's (dialMode.js forVersion)? */
+function hasDecoy(ss) {
+  return isObj(ss) && isObj(ss.sockopt) && typeof ss.sockopt.dialMode === 'string' && DialMode.namesDecoy(ss.sockopt.dialMode);
+}
+
+/** The version a Decoy222 is written for: an unknown one is the newest, as everywhere here. */
+const decoyVersion = (version) => (/\d+\.\d+\.\d+/.test(String(version || '')) ? version : DialMode.SINCE.decoy2);
+
+/** A Decoy222 dialMode in the grammar of the core of `version`. Mutates `ss`; true when it changed. */
+function adaptDialMode(ss, version) {
+  const dm = ss.sockopt.dialMode;
+  const said = DialMode.forVersion(dm, decoyVersion(version));
+  if (said === dm) return false;
+  ss.sockopt = Object.assign({}, ss.sockopt, { dialMode: said });
+  return true;
+}
+
 /** Does this outbound hold anything adaptForCore may rewrite? */
 function touches(o) {
   if (shaped(o)) return true;
   const ss = o && o.streamSettings;
   if (!isObj(ss)) return false;
   const net = String(ss.network || '').toLowerCase();
-  return net === 'kcp' || net === 'mkcp' || net === 'hysteria' || hasXdns(ss);
+  return net === 'kcp' || net === 'mkcp' || net === 'hysteria' || hasXdns(ss) || hasDecoy(ss);
 }
 
 /**
@@ -490,22 +514,34 @@ function adaptForCore(config, version) {
     if (net === 'hysteria') changed = adaptHysteria(ss, version) || changed;
     else if (net === 'kcp' || net === 'mkcp') changed = adaptKcp(ss, version) || changed;
     if (hasXdns(ss)) changed = adaptXdns(ss, version) || changed;
+    if (hasDecoy(ss)) changed = adaptDialMode(ss, version) || changed;
   }
   return changed ? out : config;
 }
 
 /**
- * What adaptForCore takes away that the user would otherwise miss, as lines
- * for the log: a Mux on an outbound the core of `version` has none for
- * (Trojan, Shadowsocks — from MULTIPLEX_SINCE on). [] when there is nothing.
+ * What adaptForCore changes or takes away that the user would otherwise miss,
+ * as lines for the log: a Mux on an outbound the core of `version` has none
+ * for (Trojan, Shadowsocks — from MULTIPLEX_SINCE on); a Decoy222 written in
+ * another grammar for it. [] when there is nothing.
  */
 function compatNotes(config, version) {
-  if (below(version, MULTIPLEX_SINCE) || !config || !Array.isArray(config.outbounds)) return [];
-  const lost = config.outbounds.filter((o) => muxOn(o) && !MULTIPLEX.has(proto(o)));
-  if (!lost.length) return [];
-  const names = [...new Set(lost.map((o) => `${o.tag || '?'} (${o.protocol})`))];
+  if (!config || !Array.isArray(config.outbounds)) return [];
+  const notes = [];
   const v = /\d+\.\d+\.\d+/.test(String(version || '')) ? ' ' + version : '';
-  return [`Mux is left off for ${names.join(', ')}: this core${v} has Mux for VLESS and VMess only (Xray ${MULTIPLEX_SINCE} and later)`];
+  const lost = below(version, MULTIPLEX_SINCE) ? [] : config.outbounds.filter((o) => muxOn(o) && !MULTIPLEX.has(proto(o)));
+  if (lost.length) {
+    const names = [...new Set(lost.map((o) => `${o.tag || '?'} (${o.protocol})`))];
+    notes.push(`Mux is left off for ${names.join(', ')}: this core${v} has Mux for VLESS and VMess only (Xray ${MULTIPLEX_SINCE} and later)`);
+  }
+  for (const o of config.outbounds) {
+    const ss = isObj(o) ? o.streamSettings : null;
+    if (!hasDecoy(ss)) continue;
+    const dm = ss.sockopt.dialMode;
+    const said = DialMode.forVersion(dm, decoyVersion(version));
+    if (said !== dm) notes.push(`${o.tag || '?'}: dialMode "${dm.trim()}" is written "${said.trim()}" for this core${v} — Xray-PattN changed Decoy222's words in ${DialMode.SINCE.decoy2}`);
+  }
+  return notes;
 }
 
 /** Does this config hold anything adaptForCore may rewrite? (Callers skip asking the core its version otherwise.) */

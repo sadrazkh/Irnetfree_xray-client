@@ -501,8 +501,8 @@
    * Xray-PattN's dialMode read back, as the core reads it (src/renderer/dialMode.js):
    * `oob.<byte>[,<byte>…]` (each byte 0–255 sent as urgent data with one of the
    * first TCP writes), `ttl.<ttl>[,<ttl>…]` (each of the first writes with that
-   * IP TTL), their `4`/`6` forms, `;` between options, or
-   * `Decoy222.[strict.][<method>.]<drop>.<name>` alone. Anything else fails
+   * IP TTL), their `4`/`6` forms, `;` between options, or a Decoy222 in
+   * either of its grammars (26.12.15's or 26.12.20's, dialMode.js) alone. Anything else fails
    * every dial ("unsupported dialMode") or, for Decoy222, PattN's load — so
    * the editor refuses it. { oob, ttl, decoy } or { bad } (an i18n key, and
    * `why`: dialMode.js's reason); null when empty.
@@ -523,8 +523,11 @@
    * with a fragment that cuts the hello (the Fragment field, a finalmask
    * fragment) or the Noise field (both dial through another outbound, where
    * the decoy is ignored); not beside the sing-box SNI spoof on the same
-   * config. `ctx` as contextOf; `d` the form's values (dialMode, tcpFastOpen,
-   * tcpMptcp, fragment, noise, finalMask, alpn, sniSpoof, sniSpoofNames —
+   * config. embed (Xray-PattN 26.12.20) puts the decoy inside the real hello's
+   * uTLS ClientHello: REALITY, or TLS on a fingerprint other than hellogolang,
+   * and no TCP finalmask at all — the core only warns, and the decoy does
+   * nothing. `ctx` as contextOf; `d` the form's values (dialMode, tcpFastOpen,
+   * tcpMptcp, fragment, noise, finalMask, alpn, fp, sniSpoof, sniSpoofNames —
    * the caller leaves out what its page does not show).
    */
   function dialModeRefusal(ctx, d) {
@@ -544,6 +547,10 @@
     const cuts = !!fm && Array.isArray(fm.tcp) && fm.tcp.some((m) => !!m && String(m.type || '').toLowerCase() === 'fragment');
     if (filled(d.fragment) || filled(d.noise) || cuts) return { id: 'dialMode', why: 'edit.err.decoyFragment' };
     if (on(d.sniSpoof) && String(d.sniSpoofNames == null ? '' : d.sniSpoofNames).split(/[,\s]+/).some(Boolean)) return { id: 'dialMode', why: 'edit.err.decoySniSpoof' };
+    if (r.decoy.method === 'embed') {
+      if (sec === 'tls' && String(d.fp == null ? '' : d.fp).trim().toLowerCase() === 'hellogolang') return { id: 'dialMode', why: 'edit.err.decoyEmbedTls' };
+      if (!!fm && ['tcp', 'tcp4', 'tcp6'].some((k) => Array.isArray(fm[k]) && fm[k].length > 0)) return { id: 'dialMode', why: 'edit.err.decoyEmbedMask' };
+    }
     return null;
   }
 

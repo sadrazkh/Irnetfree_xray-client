@@ -5,7 +5,7 @@
  * them ten a page: tests/downloader.versions.test.js pagedGithub) — tags, order, the
  * pre-release flags and the asset names as the three release pages had them on
  * 2026-10-03, plus the Xray and Xray-PattN releases up to 2026-10-14 (their newest
- * renamed to the suggested 26.10.21 / 26.10.22 when XTLS withdrew 26.10.10 on 2026-10-21, then to 26.10.31 / 26.11.1 on 2026-11-01, then the Xray row to 26.11.9 on 2026-11-16, then the Xray-PattN row to 26.12.15 and the newest sing-box row to 1.14.9 on 2026-12-14) (XTLS/Xray-core: every 2026 build after 26.3.27 is a pre-release;
+ * renamed to the suggested 26.10.21 / 26.10.22 when XTLS withdrew 26.10.10 on 2026-10-21, then to 26.10.31 / 26.11.1 on 2026-11-01, then the Xray row to 26.11.9 on 2026-11-16, then the Xray-PattN row to 26.12.15 and the newest sing-box row to 1.14.9 on 2026-12-14, then the Xray-PattN row to 26.12.20 on 2026-12-21) (XTLS/Xray-core: every 2026 build after 26.3.27 is a pre-release;
  * patterniha/Xray-core: all stable; SagerNet/sing-box: alphas, betas and rcs
  * between the stables). Not a test file itself (no `.test.js`).
  */
@@ -68,7 +68,7 @@ const XTLS_ROWS = [
 ];
 
 const PATTN_ROWS = [
-  ['v26.12.15', '2026-11-01'], ['v26.10.9', '2026-10-08'], ['v26.10.8', '2026-10-08'], ['v26.10.7', '2026-10-07'],
+  ['v26.12.20', '2026-11-01'], ['v26.10.9', '2026-10-08'], ['v26.10.8', '2026-10-08'], ['v26.10.7', '2026-10-07'],
   ['v26.10.3', '2026-10-03'], ['v26.9.27', '2026-09-27'], ['v26.9.26', '2026-09-26'], ['v26.9.24', '2026-09-24'],
   ['v26.9.22', '2026-09-22'], ['v26.9.13', '2026-09-13'], ['v26.9.9', '2026-09-09'], ['v26.9.8', '2026-09-08'],
   ['v26.9.7', '2026-09-06'], ['v26.9.1', '2026-09-01'], ['v26.8.28', '2026-08-28']

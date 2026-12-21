@@ -1070,8 +1070,11 @@ function encryptionChips(box, v) {
 /**
  * What Xray-PattN reads of a dialMode (serverFields.readDialMode → src/renderer/dialMode.js), under
  * the field as it is typed: its OOB bytes, its TTLs, the Decoy222 name — or, in red, why the core
- * would refuse it. Decoy222 on a host that is not Linux (the router is) says where it runs: the
- * connect refuses it here by name (src/main/dialModeGate.js), the record is kept for the router.
+ * would refuse it. A Decoy222 also says what this host makes of it (src/main/dialModeGate.js refuses
+ * the same at the connect, the record is kept for the router): macOS runs embed only; Windows needs
+ * Xray-PattN 26.12.20 and, as administrator, loads its WinDivert driver unless transmitfile; md5
+ * there needs that driver. And the grammar: 26.12.15's words (written anew for 26.12.20 at the
+ * connect) or get / post / embed (26.12.20 and newer only).
  */
 function dialModeChips(box, v) {
   const r = sfTable().readDialMode(v);
@@ -1082,9 +1085,16 @@ function dialModeChips(box, v) {
   if (r.oob.length) appendSome(box, edNode('span', { text: t('edit.dm.oob').replace('{n}', writes(r.oob)) }));
   if (r.ttl.length) appendSome(box, edNode('span', { text: t('edit.dm.ttl').replace('{n}', writes(r.ttl)) }));
   if (!r.decoy) return;
-  appendSome(box, edNode('span', { class: 'pq', dir: 'auto', text: t('edit.dm.decoy').replace('{name}', r.decoy.name || 'hex') }));
+  const d = r.decoy;
+  appendSome(box, edNode('span', { class: 'pq', dir: 'auto', text: t('edit.dm.decoy').replace('{name}', d.name || 'hex') }));
+  if (d.grammar === 'old') appendSome(box, edNode('span', { text: t('edit.dm.oldWords') }));
+  // dialMode.js NEW_ONLY: no form before Xray-PattN 26.12.20
+  if (['get', 'post', 'embed'].includes(d.method)) appendSome(box, edNode('span', { text: t('edit.dm.needsNew') }));
   const plat = typeof state === 'object' && state ? state.platform : '';
-  if (plat && plat !== 'linux') appendSome(box, edNode('span', { class: 'bad', text: t('edit.dm.linuxOnly') }));
+  if (plat === 'darwin' && d.method !== 'embed') appendSome(box, edNode('span', { class: 'bad', text: t('edit.dm.macEmbed') }));
+  else if (plat === 'win32' && d.drop === 'md5' && d.transmitFile) appendSome(box, edNode('span', { class: 'bad', text: t('edit.dm.winMd5') }));
+  else if (plat === 'win32') appendSome(box, edNode('span', { text: t(d.transmitFile ? 'edit.dm.winTransmit' : 'edit.dm.winDivert') }));
+  else if (plat && plat !== 'linux' && plat !== 'win32' && plat !== 'darwin' && d.method !== 'embed') appendSome(box, edNode('span', { class: 'bad', text: t('edit.dm.macEmbed') }));
 }
 
 /** A random v4 UUID — getRandomValues, which a router's plain-http page still has. */

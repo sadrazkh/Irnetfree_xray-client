@@ -9,11 +9,19 @@
  * before the server; the kernel's retransmission carries the real one. What
  * the core says about it (infra/conf/transport_sockopt.go, dialmode.go):
  *
- *  - Linux and Android only: anywhere else the config is refused at load
- *    ("works only on Linux and Android") — the whole config, every server of
- *    a group, a chain or the pool with it. The desktop on Windows or macOS
- *    refuses it here and names the SNI spoof extension (sing-box, sniSpoof.js)
- *    or the router; Linux desktops and the OpenWrt router (`linux` too) run it.
+ *  - Linux, Android and — from 26.12.20 — Windows; its `embed` method on any
+ *    OS (D-051). Anywhere else the config is refused at load ("works only on
+ *    Linux, Android and Windows, except embed") — the whole config, every
+ *    server of a group, a chain or the pool with it. macOS refuses it here
+ *    unless it is embed, and names embed, the SNI spoof extension (sing-box,
+ *    sniSpoof.js) and the router. On Windows 26.12.15 refused it at load: the
+ *    version is xrayManager's to ask (pattnOobNeeds 'Decoy222 on Windows').
+ *    Windows as administrator (the app's manifest) sends the decoy through the
+ *    WinDivert driver the core carries (x86 and x64 only), unless
+ *    `transmitfile` keeps it on TransmitFile; md5 needs the driver.
+ *  - embed (the decoy inside the real hello's own uTLS ClientHello) needs a
+ *    uTLS hello — REALITY or TLS not on `hellogolang` — and no TCP finalmask:
+ *    the core only warns and the decoy does nothing, so both are refused here.
  *  - not with tcpFastOpen or tcpMptcp (refused at load);
  *  - not with oob or ttl in the same dialMode (refused at load; dialMode.js);
  *  - on an outbound with a dialerProxy it "does nothing" and only warns: the
@@ -110,6 +118,31 @@ function cutsHello(fm) {
   return isObj(fm) && Array.isArray(fm.tcp) && fm.tcp.some((m) => isObj(m) && String(m.type || '').toLowerCase() === 'fragment');
 }
 
+/** A finalmask with any TCP mask at all (tcp, tcp4, tcp6) — embed's decoy does not work under one (transport_internet.go). */
+function anyTcpMask(fm) {
+  return isObj(fm) && ['tcp', 'tcp4', 'tcp6'].some((k) => Array.isArray(fm[k]) && fm[k].length > 0);
+}
+
+/**
+ * Does embed have a uTLS hello to put its decoy in? REALITY, or TLS with a
+ * uTLS fingerprint — none written is Chrome (tls.GetFingerprint); Go's own
+ * hello (`hellogolang`) has none to carry it.
+ */
+function embedHello(ss) {
+  const sec = String(ss.security || 'none').toLowerCase();
+  if (sec === 'reality') return true;
+  if (sec !== 'tls') return false;
+  const fp = String((isObj(ss.tlsSettings) && ss.tlsSettings.fingerprint) || '').toLowerCase();
+  return fp !== 'hellogolang';
+}
+
+/**
+ * Where Decoy222 runs (transport_sockopt.go, Xray-PattN 26.12.20): Linux,
+ * Android and Windows; embed on any OS (macOS too). 26.12.14–26.12.15 ran it
+ * on Linux and Android only — that version is xrayManager's to ask.
+ */
+const DECOY_OS = new Set(['linux', 'android', 'win32']);
+
 /** Does this outbound send a TLS ClientHello over TCP on its own socket? */
 function tlsOverTcp(o) {
   const ss = isObj(o.streamSettings) ? o.streamSettings : {};
@@ -124,23 +157,34 @@ function tlsOverTcp(o) {
 /**
  * What is wrong with one outbound's dialMode on `platform`, or null:
  * { why, detail? } — why one of 'syntax' (detail: the value), 'platform'
- * (detail: the platform), 'tfo', 'fragment', 'noise', 'tls', 'dialer'.
+ * (detail: the platform), 'md5win' (detail: 'transmitfile' or the arch),
+ * 'tfo', 'fragment', 'noise', 'tls', 'embedTls', 'embedMask', 'dialer'.
  * `structural`: the config's own outbound, so a dialerProxy counts (the plan's
- * records have none of their own but a JSON server's).
+ * records have none of their own but a JSON server's). `arch`: process.arch
+ * when not given — md5 on Windows needs the WinDivert driver Xray-PattN
+ * carries for x86 and x64 only, which it loads as administrator (the app's
+ * manifest asks for that) unless `transmitfile` keeps it away.
  */
-function outboundProblem(o, platform, structural) {
+function outboundProblem(o, platform, structural, arch = process.arch) {
   const dm = dialModeOf(o);
   if (!dm) return null;
   const p = DM.parse(dm);
   if (p && p.bad) return { why: 'syntax', detail: dm.trim(), bad: p.bad };
   if (!p || !p.decoy) return null;
-  if (platform !== 'linux' && platform !== 'android') return { why: 'platform', detail: platform };
+  const d = p.decoy;
+  const embed = d.method === 'embed';
+  if (!embed && !DECOY_OS.has(platform)) return { why: 'platform', detail: platform };
+  if (platform === 'win32' && d.drop === 'md5' && (d.transmitFile || (arch !== 'x64' && arch !== 'ia32'))) {
+    return { why: 'md5win', detail: d.transmitFile ? 'transmitfile' : arch };
+  }
   const ss = isObj(o.streamSettings) ? o.streamSettings : {};
   const so = isObj(ss.sockopt) ? ss.sockopt : {};
   if (tfoOn(so.tcpFastOpen) || so.tcpMptcp === true) return { why: 'tfo' };
   if (o._fragment || cutsHello(ss.finalmask) || cutsHello(ss.finalMask)) return { why: 'fragment' };
   if (o._noise) return { why: 'noise' };
   if (PROXY_PROTOCOLS.has(o.protocol) && !tlsOverTcp(o)) return { why: 'tls' };
+  if (embed && PROXY_PROTOCOLS.has(o.protocol) && !embedHello(ss)) return { why: 'embedTls' };
+  if (embed && (anyTcpMask(ss.finalmask) || anyTcpMask(ss.finalMask))) return { why: 'embedMask' };
   if (structural && typeof so.dialerProxy === 'string' && so.dialerProxy) return { why: 'dialer', detail: so.dialerProxy };
   return null;
 }
@@ -153,7 +197,7 @@ function outboundProblem(o, platform, structural) {
  * extension installed: that record would run on sing-box), on a platform that
  * has none, or beside what it cannot work with. Where it sits in the config —
  * a dialerProxy — is decoyConfigRefusal's.
- * opts: { platform } (process.platform when not given).
+ * opts: { platform, arch } (process.platform / process.arch when not given).
  */
 function decoyPlanRefusal(plan, settings, opts = {}) {
   const platform = opts.platform || process.platform;
@@ -164,7 +208,7 @@ function decoyPlanRefusal(plan, settings, opts = {}) {
     if (syntax) return decoyError(s, 'syntax', lang, syntax.detail, syntax.bad);
     if (decoyOf(s) && spoofsSni(s, settings)) return decoyError(s, 'sniSpoof', lang);
     for (const o of outs) {
-      const pr = outboundProblem(o, platform, false);
+      const pr = outboundProblem(o, platform, false, opts.arch);
       if (pr) return decoyError(s, pr.why, lang, pr.detail, pr.bad);
     }
   }
@@ -177,14 +221,14 @@ function decoyPlanRefusal(plan, settings, opts = {}) {
  * target riding a base, a dialer), where the core ignores it — and a raw JSON
  * config's own outbounds, whatever they carry. The message names the record
  * (`opts.servers`: the plan's, matched by their dialMode and address) or the
- * outbound's tag. opts: { platform, lang, servers }.
+ * outbound's tag. opts: { platform, arch, lang, servers }.
  */
 function decoyConfigRefusal(config, opts = {}) {
   const platform = opts.platform || process.platform;
   const outs = (config && Array.isArray(config.outbounds) ? config.outbounds : []).filter(isObj);
   for (const o of outs) {
     if (!dialModeOf(o)) continue;
-    const pr = outboundProblem(o, platform, true);
+    const pr = outboundProblem(o, platform, true, opts.arch);
     if (pr) return decoyError({ name: nameOf(o, opts.servers) }, pr.why, opts.lang, pr.detail, pr.bad);
   }
   return null;
@@ -212,7 +256,10 @@ const PLATFORM_NAMES = { win32: 'Windows', darwin: 'macOS' };
 /**
  * Why a dialMode cannot run, in the app's language (en, else Persian):
  *  - 'syntax':   the core refuses the value (`detail`: it; `bad`: dialMode.js's reason)
- *  - 'platform': Decoy222 on Windows or macOS (`detail`: the platform)
+ *  - 'platform': Decoy222 where it does not run — macOS (but embed) (`detail`: the platform)
+ *  - 'md5win':   md5 on Windows without the WinDivert driver (`detail`: 'transmitfile' or the arch)
+ *  - 'embedTls': embed with no uTLS hello to carry it
+ *  - 'embedMask': embed under a TCP finalmask
  *  - 'sniSpoof': Decoy222 and the sing-box SNI spoof on one record
  *  - 'tfo':      Decoy222 with TCP Fast Open or Multipath TCP
  *  - 'fragment': Decoy222 with the Fragment field or a finalmask fragment
@@ -226,7 +273,7 @@ function decoyError(server, why, lang, detail, bad) {
   switch (why) {
     case 'syntax': {
       const what = {
-        decoy: en ? 'Decoy222’s parts: Decoy222.[strict.][method.]<auto|auto-ipopt|ipopt|md5|1–255>.<host name>' : 'اجزای Decoy222: Decoy222.[strict.][روش.]<auto|auto-ipopt|ipopt|md5|1 تا 255>.<نام دامنه>',
+        decoy: en ? 'Decoy222’s parts: Decoy222.[strict.][transmitfile.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1–255.]<host name>' : 'اجزای Decoy222: Decoy222.[strict.][transmitfile.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1 تا 255.]<نام دامنه>',
         alone: en ? 'Decoy222 stands alone, once — not with oob or ttl' : 'Decoy222 تنها و یک بار می‌آید — نه با oob یا ttl',
         twice: en ? 'an option given twice, or oob/ttl beside its 4/6 form' : 'گزینه‌ای دو بار، یا oob/ttl کنار شکل 4/6 خودش',
         list: en ? 'a value out of range: oob bytes 0–255, ttl 1–255, or _' : 'مقداری بیرون از بازه: بایت oob از 0 تا 255، ttl از 1 تا 255، یا _'
@@ -238,9 +285,21 @@ function decoyError(server, why, lang, detail, bad) {
     case 'platform': {
       const os = PLATFORM_NAMES[detail] || String(detail || '');
       return en
-        ? `"${name}" uses Decoy222 (its dialMode), Xray-PattN’s SNI spoof, which works only on Linux and on the router — not on ${os}. Here, use the SNI spoof extension (sing-box) for this config instead, or run it on the router.`
-        : `«${name}» از Decoy222 (در dialModeاش) استفاده می‌کند، جعل SNIِ Xray-PattN، که فقط روی لینوکس و روتر کار می‌کند — نه روی ${os}. این‌جا به‌جایش افزونهٔ جعل SNI (sing-box) را برای این کانفیگ روشن کن، یا آن را روی روتر اجرا کن.`;
+        ? `"${name}" uses Decoy222 (its dialMode), Xray-PattN’s SNI spoof, which runs on Linux, Android, the router and Windows — on ${os} only its embed method does (Decoy222.embed.<name>, Xray-PattN 26.12.20 and newer). Here, switch it to embed, use the SNI spoof extension (sing-box) for this config instead, or run it on the router.`
+        : `«${name}» از Decoy222 (در dialModeاش) استفاده می‌کند، جعل SNIِ Xray-PattN، که روی لینوکس، اندروید، روتر و ویندوز اجرا می‌شود — روی ${os} فقط روشِ embedاش (Decoy222.embed.<نام>، Xray-PattN 26.12.20 به بعد). این‌جا آن را embed کن، یا به‌جایش افزونهٔ جعل SNI (sing-box) را برای این کانفیگ روشن کن، یا آن را روی روتر اجرا کن.`;
     }
+    case 'md5win':
+      return en
+        ? `"${name}": Decoy222’s md5 drop on Windows needs the WinDivert driver Xray-PattN carries — ${detail === 'transmitfile' ? 'and transmitfile keeps it away' : 'which exists for x86 and x64 only, not ' + detail}. Use auto, a TTL or ipopt here.`
+        : `«${name}»: ردشدنِ md5ِ Decoy222 روی ویندوز درایور WinDivert را لازم دارد که Xray-PattN با خودش دارد — ${detail === 'transmitfile' ? 'و transmitfile آن را کنار می‌گذارد' : 'که فقط برای x86 و x64 هست، نه ' + detail}. این‌جا auto، یک TTL یا ipopt بگذار.`;
+    case 'embedTls':
+      return en
+        ? `"${name}": Decoy222’s embed puts the decoy inside a uTLS ClientHello — it needs REALITY, or TLS with a fingerprint other than hellogolang. Change the fingerprint (Security) or the method.`
+        : `«${name}»: روشِ embedِ Decoy222 فریب را داخل یک ClientHelloِ uTLS می‌گذارد — REALITY یا TLS با اثرانگشتی غیر از hellogolang لازم دارد. اثرانگشت (امنیت) یا روش را عوض کن.`;
+    case 'embedMask':
+      return en
+        ? `"${name}": Decoy222’s embed does not work under a TCP finalmask — remove the mask or use another method.`
+        : `«${name}»: روشِ embedِ Decoy222 زیر finalmaskِ TCP کار نمی‌کند — ماسک را بردار یا روش دیگری بگذار.`;
     case 'sniSpoof':
       return en
         ? `"${name}" has two SNI spoofs on: Decoy222 (its dialMode, Xray-PattN) and SNI spoof (sing-box) — one connection can carry one. Keep one: clear the dialMode (Advanced) or turn SNI spoof off (Security).`

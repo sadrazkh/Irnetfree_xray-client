@@ -1,7 +1,8 @@
 'use strict';
 /**
  * v1.49.0: Xray-PattN's dialMode as the core reads it (src/renderer/dialMode.js
- * against patterniha/Xray-core v26.12.15 dialmode.go / decoy.go), PattNG's four
+ * against patterniha/Xray-core v26.12.15 dialmode.go / decoy.go — and, from
+ * v1.50.0, v26.12.20's second Decoy222 grammar and Windows), PattNG's four
  * link keys (dialMode, tut, cp, esr), and the Decoy222 SNI spoof's gates
  * (src/main/dialModeGate.js, xrayManager's versions, latencyTest's rows): where
  * it runs (Linux and the router), what it cannot sit beside, where in a config
@@ -38,7 +39,7 @@ const PORTS = { socksPort: 41081, httpPort: 41082, apiPort: 41083 };
 /* ------------------------------ the core's grammar ------------------------------ */
 
 test('DialMode.parse reads what Xray-PattN reads: oob/ttl lists with _, their 4/6 forms, ; between options, Decoy222 alone', () => {
-  assert.deepEqual(DM.SINCE, { oob: '26.10.27', ttl: '26.11.30', decoy: '26.12.14' });
+  assert.deepEqual(DM.SINCE, { oob: '26.10.27', ttl: '26.11.30', decoy: '26.12.14', decoy2: '26.12.20' });
   assert.equal(DM.parse(''), null);
   assert.equal(DM.parse('   '), null);
   assert.deepEqual(DM.parse('oob.0,0'), { oob: [{ family: '', steps: [0, 0] }], ttl: [], decoy: null });
@@ -56,26 +57,86 @@ test('DialMode.parse reads what Xray-PattN reads: oob/ttl lists with _, their 4/
   ]) assert.equal((DM.parse(v) || {}).bad, bad, v);
 });
 
-test('Decoy222\'s parts as decoy.Parse reads them: [strict.][method.]<drop>.<name>, a name and never an IP, hex of 6 bytes or more', () => {
-  assert.deepEqual(DM.parse(DECOY).decoy, { strict: false, method: 'clienthello', drop: 'auto', name: 'chatgpt.com' });
-  assert.deepEqual(DM.parse('Decoy222.strict.fullhello.17.chatgpt.com').decoy, { strict: true, method: 'fullhello', drop: 'ttl', ttl: 17, name: 'chatgpt.com' });
-  for (const m of DM.METHODS.filter((x) => x !== 'hex')) assert.equal(DM.parse(`Decoy222.${m}.md5.a.example`).decoy.method, m);
-  for (const d of DM.DROPS) assert.equal(DM.parse(`Decoy222.${d}.a.example`).decoy.drop, d);
-  assert.equal(DM.parse('Decoy222.auto.CDN.Example.COM').decoy.name, 'cdn.example.com', 'lower-cased, as the core sends it');
-  assert.equal(DM.parse('Decoy222.auto.01.2.3.4').decoy.name, '01.2.3.4', 'not an IP to Go’s ParseIP (a leading zero)');
-  assert.deepEqual(DM.parse('Decoy222.hex.ipopt.16030100AbCd').decoy, { strict: false, method: 'hex', drop: 'ipopt', hex: '16030100abcd' });
-  for (const bad of ['Decoy222.chatgpt.com', 'Decoy222.auto', 'Decoy222.auto.', 'Decoy222.strict', 'Decoy222.0.a.example', 'Decoy222.256.a.example',
+/** A parsed Decoy222 without the words it was written in (forVersion's business). */
+const decoyOf = (v) => { const d = Object.assign({}, DM.parse(v).decoy); delete d.words; return d; };
+
+test('Decoy222\'s parts as decoy.Parse reads them, both grammars: 26.12.15\'s [strict.][method.]<drop>.<name> and 26.12.20\'s [strict.][transmitfile.][method.][drop.]<name>', () => {
+  assert.deepEqual(decoyOf(DECOY), { strict: false, transmitFile: false, method: 'hello', drop: 'auto', name: 'chatgpt.com', grammar: 'both' });
+  assert.deepEqual(decoyOf('Decoy222.strict.fullhello.17.chatgpt.com'), { strict: true, transmitFile: false, method: 'swap', drop: 'ttl', ttl: 17, name: 'chatgpt.com', grammar: 'both' });
+  // 26.12.20's own: the drop left out (auto; the name then holds a dot), hello / swap / get / post / embed, transmitfile, 0x
+  assert.deepEqual(decoyOf('Decoy222.chatgpt.com'), { strict: false, transmitFile: false, method: 'hello', drop: 'auto', name: 'chatgpt.com', grammar: 'new' });
+  assert.deepEqual(decoyOf('Decoy222.swap.17.chatgpt.com'), { strict: false, transmitFile: false, method: 'swap', drop: 'ttl', ttl: 17, name: 'chatgpt.com', grammar: 'new' });
+  assert.deepEqual(decoyOf('Decoy222.strict.transmitfile.md5.a.example'), { strict: true, transmitFile: true, method: 'hello', drop: 'md5', name: 'a.example', grammar: 'new' });
+  for (const m of ['get', 'post', 'embed']) assert.equal(decoyOf(`Decoy222.${m}.a.example`).method, m);
+  assert.deepEqual(decoyOf('Decoy222.hex.0x16030100AbCd'), { strict: false, transmitFile: false, method: 'hex', drop: 'auto', hex: '16030100abcd', grammar: 'new' });
+  // 26.12.15's words 26.12.20 refuses — still read (and written anew there: forVersion)
+  assert.deepEqual(decoyOf('Decoy222.hostname.auto.a.example'), { strict: false, transmitFile: false, method: 'hostname', drop: 'auto', name: 'a.example', grammar: 'old' });
+  assert.deepEqual(decoyOf('Decoy222.strict.auto-ipopt.a.example'), { strict: true, transmitFile: false, method: 'hello', drop: 'auto-ipopt', name: 'a.example', grammar: 'old' });
+  // Go's step-by-step reading: a method or transmitfile needs a dot after it, else it is the name's first label
+  assert.equal(decoyOf('Decoy222.hostname.com').name, 'hostname.com');
+  assert.deepEqual([decoyOf('Decoy222.transmitfile.com').name, decoyOf('Decoy222.transmitfile.com').transmitFile], ['transmitfile.com', false]);
+  assert.equal(decoyOf('Decoy222.swap.com').name, 'swap.com');
+  assert.deepEqual([decoyOf('Decoy222.clienthello.hostname.auto.a.example').method, decoyOf('Decoy222.clienthello.hostname.auto.a.example').name], ['hello', 'hostname.auto.a.example'], 'hostname is refused only as the first word');
+  assert.deepEqual([decoyOf('Decoy222.transmitfile.strict.auto.a.example').name, decoyOf('Decoy222.1.2.3.4').name], ['strict.auto.a.example', '2.3.4'], 'strict only first; a TTL then a name that is no IP');
+  assert.equal(decoyOf('Decoy222.99999999999999999999.a.example').name, '99999999999999999999.a.example', 'past int64 strconv.Atoi fails: part of the name');
+  for (const d of ['auto', 'ipopt', 'md5']) assert.equal(decoyOf(`Decoy222.${d}.a.example`).drop, d);
+  assert.equal(decoyOf('Decoy222.auto.CDN.Example.COM').name, 'cdn.example.com', 'lower-cased, as the core sends it');
+  assert.equal(decoyOf('Decoy222.auto.01.2.3.4').name, '01.2.3.4', 'not an IP to Go’s ParseIP (a leading zero)');
+  assert.deepEqual(decoyOf('Decoy222.hex.ipopt.16030100AbCd'), { strict: false, transmitFile: false, method: 'hex', drop: 'ipopt', hex: '16030100abcd', grammar: 'both' });
+  for (const bad of ['Decoy222.chatgpt', 'Decoy222.auto', 'Decoy222.auto.', 'Decoy222.strict', 'Decoy222.0.a.example', 'Decoy222.256.a.example',
     'Decoy222.017.a.example', 'Decoy222.+17.a.example', 'Decoy222.auto.1.2.3.4', 'Decoy222.auto.a.example.', 'Decoy222.auto.a..example',
     'Decoy222.auto.a_b.example', 'Decoy222.auto.' + 'a'.repeat(64) + '.example', 'Decoy222.hex.auto.1603010001', 'Decoy222.hex.auto.160301000', 'Decoy222.hex.auto.zz0301000102',
-    'Decoy222.clienthello.hostname.auto.a.example']) {
+    'Decoy222.embed.md5.a.example', 'Decoy222.embed.ipopt.a.example', 'Decoy222.hex.0X160301000102',
+    'Decoy222.auto-ipopt', 'Decoy222.hellostart.a.example.org.']) {
     assert.equal((DM.parse(bad) || {}).bad, 'decoy', bad);
   }
+  assert.deepEqual(['get', 'post', 'embed', 'hello', 'swap', 'hex', 'hostname'].map((m) => DM.decoyNeed({ method: m })),
+    ['26.12.20', '26.12.20', '26.12.20', '26.12.14', '26.12.14', '26.12.14', '26.12.14']);
   assert.deepEqual(DM.families(DM.parse('oob.0;ttl.1')), ['oob', 'ttl']);
   assert.deepEqual(DM.families(DM.parse(DECOY)), ['decoy']);
   assert.deepEqual(DM.families(DM.parse('nope')), []);
   assert.deepEqual(['decoy', 'alone', 'twice', 'list', 'unknown'].map(DM.reasonKey),
     ['edit.err.dialModeDecoy', 'edit.err.dialModeAlone', 'edit.err.dialModeTwice', 'edit.err.dialMode', 'edit.err.dialMode']);
   assert.equal(DM.namesDecoy('decoy222.x'), true, 'CheckDialMode looks for the name in any case');
+});
+
+test('forVersion writes a Decoy222 the way the installed Xray-PattN reads it; anything else, and an unknown version, as it is', () => {
+  const at = (v, version) => DM.forVersion(v, version);
+  // 26.12.15's gone words on 26.12.20 and newer
+  assert.equal(at('Decoy222.hostname.auto.a.example', '26.12.20'), 'Decoy222.swap.auto.a.example');
+  assert.equal(at('Decoy222.strict.hellostart.9.a.example', '26.12.21'), 'Decoy222.strict.swap.9.a.example');
+  assert.equal(at('Decoy222.auto-ipopt.a.example', '26.12.20'), 'Decoy222.auto.a.example');
+  assert.equal(at('Decoy222.hex.auto-ipopt.16030100ABCD', '26.12.20'), 'Decoy222.hex.auto.16030100ABCD');
+  // 26.12.20's words on 26.12.14–26.12.15, where they can be said there
+  assert.equal(at('Decoy222.chatgpt.com', '26.12.15'), 'Decoy222.auto.chatgpt.com');
+  assert.equal(at('Decoy222.swap.17.chatgpt.com', '26.12.15'), 'Decoy222.fullhello.17.chatgpt.com');
+  assert.equal(at('Decoy222.strict.transmitfile.hello.a.example', '26.12.14'), 'Decoy222.strict.clienthello.auto.a.example');
+  assert.equal(at('Decoy222.hex.0x160301000102', '26.12.15'), 'Decoy222.hex.auto.160301000102');
+  // no older form: left for the version check to refuse
+  for (const m of ['get', 'post', 'embed']) assert.equal(at(`Decoy222.${m}.a.example`, '26.12.15'), `Decoy222.${m}.a.example`);
+  // both grammars, or nothing to change
+  for (const v of [DECOY, 'Decoy222.strict.md5.a.example', 'oob.0;ttl.1', 'nonsense', '', 'Decoy222.hostname.auto.a.example;oob.0']) {
+    for (const ver of ['26.12.14', '26.12.15', '26.12.20', '26.12.30']) assert.equal(at(v, ver), v, v + ' on ' + ver);
+  }
+  for (const ver of ['', 'unknown', '26.11.30', '26.12.8']) assert.equal(at('Decoy222.hostname.auto.a.example', ver), 'Decoy222.hostname.auto.a.example', 'not read, or no Decoy222 at all: ' + ver);
+  // what forVersion writes, its core takes
+  for (const v of ['Decoy222.hostname.auto.a.example', 'Decoy222.strict.auto-ipopt.a.example']) assert.ok(DM.parseNew(at(v, '26.12.20').slice(9)), v);
+  for (const v of ['Decoy222.chatgpt.com', 'Decoy222.transmitfile.swap.a.example', 'Decoy222.hex.0x160301000102']) assert.ok(DM.parseOld(at(v, '26.12.15').slice(9)), v);
+});
+
+test('the last step (coreCompat) writes the Decoy222 for the core that runs, says so in the log, and asks the core its version first', () => {
+  const { adaptForCore, compatNotes, needsCoreVersion } = require('../src/main/coreCompat');
+  const cw = (dm) => ({ outbounds: [{ tag: 'p0', protocol: 'vless', streamSettings: { network: 'ws', security: 'tls', sockopt: { dialMode: dm } } }] });
+  const cfg = cw('Decoy222.hostname.auto.a.example');
+  assert.equal(needsCoreVersion(cw('Decoy222.auto.a.example')), true);
+  const out = adaptForCore(cfg, '26.12.20');
+  assert.equal(out.outbounds[0].streamSettings.sockopt.dialMode, 'Decoy222.swap.auto.a.example');
+  assert.equal(cfg.outbounds[0].streamSettings.sockopt.dialMode, 'Decoy222.hostname.auto.a.example', 'the input is never changed');
+  assert.equal(adaptForCore(cfg, '').outbounds[0].streamSettings.sockopt.dialMode, 'Decoy222.swap.auto.a.example', 'an unknown version is the newest');
+  assert.equal(adaptForCore(cfg, '26.12.15'), cfg, '26.12.15 reads it as it is');
+  assert.deepEqual(compatNotes(cfg, '26.12.20'), ['p0: dialMode "Decoy222.hostname.auto.a.example" is written "Decoy222.swap.auto.a.example" for this core 26.12.20 — Xray-PattN changed Decoy222\'s words in 26.12.20']);
+  assert.deepEqual(compatNotes(cw(DECOY), '26.12.20'), []);
+  assert.equal(adaptForCore(cw('Decoy222.chatgpt.com'), '26.12.14').outbounds[0].streamSettings.sockopt.dialMode, 'Decoy222.auto.chatgpt.com');
 });
 
 /* ------------------------------ PattNG's link keys ------------------------------ */
@@ -178,21 +239,48 @@ test('serverFields.dialModeRefusal: a Decoy222 needs a TLS hello over TCP on its
   assert.equal(SF.dialModeRefusal({ protocol: 'vless', network: 'xhttp', security: 'tls' }, d({ alpn: 'h2,h3' })), null);
   assert.equal(SF.dialModeRefusal(ctx, d({ finalMask: '{"tcp":[{"type":"merge"}]}' })), null);
   assert.equal(SF.dialModeRefusal(ctx, d({ sniSpoof: true, sniSpoofNames: '' })), null, 'a switch with no name spoofs nothing');
+  // embed (26.12.20): a uTLS hello to carry it, and no TCP finalmask at all
+  const e = (more) => d(Object.assign({ dialMode: 'Decoy222.embed.chatgpt.com' }, more));
+  assert.equal(SF.dialModeRefusal(ctx, e({ fp: 'chrome' })), null);
+  assert.equal(SF.dialModeRefusal(ctx, e({ fp: '' })), null, 'none written is Chrome');
+  assert.deepEqual(SF.dialModeRefusal(ctx, e({ fp: 'HelloGolang' })), { id: 'dialMode', why: 'edit.err.decoyEmbedTls' });
+  assert.equal(SF.dialModeRefusal({ protocol: 'vless', network: 'tcp', security: 'reality' }, e({ fp: 'hellogolang' })), null, 'REALITY is always uTLS');
+  assert.deepEqual(SF.dialModeRefusal(ctx, e({ finalMask: '{"tcp":[{"type":"merge"}]}' })), { id: 'dialMode', why: 'edit.err.decoyEmbedMask' });
+  assert.deepEqual(SF.dialModeRefusal(ctx, e({ finalMask: '{"tcp6":[{"type":"merge"}]}' })), { id: 'dialMode', why: 'edit.err.decoyEmbedMask' });
+  assert.equal(SF.dialModeRefusal(ctx, e({ finalMask: '{"udp":[{"type":"noise"}]}' })), null, 'a UDP mask is no TCP mask');
 });
 
 /* ------------------------------ the connect's gates ------------------------------ */
 
-test('decoyPlanRefusal: Decoy222 on Windows and macOS refused by name with the sing-box spoof and the router named; Linux (and the router) runs it', () => {
+test('decoyPlanRefusal: Decoy222 runs on Linux, the router and (26.12.20) Windows; macOS only its embed — refused by name with embed, the sing-box spoof and the router named', () => {
   const s = server('w', DECOY);
   const plan = { mode: 'single', server: s };
-  assert.equal(G.decoyPlanRefusal(plan, { lang: 'en' }, { platform: 'linux' }), null);
-  for (const [platform, os] of [['win32', 'Windows'], ['darwin', 'macOS']]) {
+  for (const platform of ['linux', 'android', 'win32']) assert.equal(G.decoyPlanRefusal(plan, { lang: 'en' }, { platform, arch: 'x64' }), null, platform);
+  for (const [platform, os] of [['darwin', 'macOS'], ['freebsd', 'freebsd']]) {
     const en = G.decoyPlanRefusal(plan, { lang: 'en' }, { platform });
-    assert.match(en, new RegExp(`^"w" uses Decoy222 .*only on Linux and on the router — not on ${os}\\. .*SNI spoof extension \\(sing-box\\)`));
+    assert.match(en, new RegExp(`^"w" uses Decoy222 .*runs on Linux, Android, the router and Windows — on ${os} only its embed method does .*SNI spoof extension \\(sing-box\\)`));
     const fa = G.decoyPlanRefusal(plan, { lang: 'fa' }, { platform });
-    assert.match(fa, /^«w» از Decoy222 .*فقط روی لینوکس و روتر/);
+    assert.match(fa, /^«w» از Decoy222 .*روی لینوکس، اندروید، روتر و ویندوز اجرا می‌شود/);
     assert.ok(fa.includes(os));
+    assert.equal(G.decoyPlanRefusal({ mode: 'single', server: server('e', 'Decoy222.embed.chatgpt.com') }, { lang: 'en' }, { platform }), null, 'embed runs anywhere');
   }
+  // md5 on Windows: the WinDivert driver — x86 / x64 only, and never with transmitfile
+  const md5 = (dm, arch) => G.decoyPlanRefusal({ mode: 'single', server: server('m', dm) }, { lang: 'en' }, { platform: 'win32', arch });
+  assert.equal(md5('Decoy222.md5.chatgpt.com', 'x64'), null);
+  assert.equal(md5('Decoy222.md5.chatgpt.com', 'ia32'), null);
+  assert.match(md5('Decoy222.md5.chatgpt.com', 'arm64'), /^"m": Decoy222’s md5 drop on Windows needs the WinDivert driver .*x86 and x64 only, not arm64/);
+  assert.match(md5('Decoy222.transmitfile.md5.chatgpt.com', 'x64'), /transmitfile keeps it away. Use auto, a TTL or ipopt here.$/);
+  assert.equal(md5('Decoy222.transmitfile.auto.chatgpt.com', 'arm64'), null, 'auto on TransmitFile: anywhere on Windows');
+  assert.equal(G.decoyPlanRefusal({ mode: 'single', server: server('l', 'Decoy222.transmitfile.md5.chatgpt.com') }, { lang: 'en' }, { platform: 'linux' }), null, 'off Windows transmitfile is nothing');
+  // embed's own needs: a uTLS hello (REALITY, or TLS not on hellogolang) and no TCP finalmask
+  const embed = 'Decoy222.embed.chatgpt.com';
+  const onLinux = (sv) => G.decoyPlanRefusal({ mode: 'single', server: sv }, { lang: 'en' }, { platform: 'linux' });
+  assert.match(onLinux(server('g', embed, '&fp=hellogolang')), /^"g": Decoy222’s embed puts the decoy inside a uTLS ClientHello/);
+  assert.equal(onLinux(server('c', embed, '&fp=firefox')), null);
+  assert.match(onLinux(server('k', embed, '&fm=' + encodeURIComponent('{"tcp":[{"type":"merge"}]}'))), /^"k": Decoy222’s embed does not work under a TCP finalmask/);
+  assert.equal(onLinux(server('k2', DECOY, '&fm=' + encodeURIComponent('{"tcp":[{"type":"merge"}]}'))), null, 'only embed minds a mask that cuts nothing');
+  const reality = parseLink(`vless://${UUID}@r.example.com:443?type=tcp&security=reality&sni=r.example.com&pbk=${'A'.repeat(43)}&sid=ab&fp=chrome&dialMode=${embed}#r`);
+  assert.equal(onLinux(reality), null);
   // oob and ttl run everywhere PattN does; nothing to say
   for (const dm of ['oob.0', 'ttl.10', 'oob.0;ttl.1,10']) assert.equal(G.decoyPlanRefusal({ mode: 'single', server: server('o', dm) }, { lang: 'en' }, { platform: 'win32' }), null, dm);
   // a group's member, a chain's hop, the pool's and a rule's servers: every record the plan dials
@@ -201,7 +289,7 @@ test('decoyPlanRefusal: Decoy222 on Windows and macOS refused by name with the s
   for (const p of [{ mode: 'single', server: grp }, { mode: 'chain', chain: [s, byId.b] },
     { mode: 'pool', entries: [{ target: s.id }], serversById: byId },
     { mode: 'advanced', rules: [{ type: 'domain', value: 'x.test', target: s.id }], def: 'direct', serversById: byId, chainsById: {} }]) {
-    assert.match(G.decoyPlanRefusal(p, { lang: 'en' }, { platform: 'win32' }) || '', /not on Windows/, p.mode);
+    assert.match(G.decoyPlanRefusal(p, { lang: 'en' }, { platform: 'darwin' }) || '', /on macOS only its embed method does/, p.mode);
   }
 });
 
@@ -253,8 +341,8 @@ test('decoyConfigRefusal reads the config that runs: a chain’s first hop dials
   // a target riding a base: it dials the base's exit — refused, named by its record
   const adv = { mode: 'advanced', serversById: byId, chainsById: {}, chain: [], rules: [{ type: 'domain', value: 'x.test', target: a.id, via: b.id }], def: b.id, base: null, defVia: 'inherit', useMode: false };
   assert.match(G.decoyConfigRefusal(buildConfig(adv, PORTS), opts([a, b])) || '', /^"a": Decoy222 works only on the outbound that dials the server itself/);
-  // a raw config's own Decoy222 on Windows, named by its tag when no record matches
-  assert.match(G.decoyConfigRefusal({ outbounds: [{ tag: 'out', protocol: 'freedom', streamSettings: { sockopt: { dialMode: DECOY } } }] }, { platform: 'win32', lang: 'en' }), /^"out" uses Decoy222/);
+  // a raw config's own Decoy222 on macOS, named by its tag when no record matches
+  assert.match(G.decoyConfigRefusal({ outbounds: [{ tag: 'out', protocol: 'freedom', streamSettings: { sockopt: { dialMode: DECOY } } }] }, { platform: 'darwin', lang: 'en' }), /^"out" uses Decoy222/);
   // …and a freedom (a JSON config's direct with Decoy222) carries the app's hello: no TLS word for it on Linux
   assert.equal(G.decoyConfigRefusal({ outbounds: [{ tag: 'out', protocol: 'freedom', streamSettings: { sockopt: { dialMode: DECOY } } }] }, { platform: 'linux', lang: 'en' }), null);
 });
@@ -275,8 +363,8 @@ test('the hello cut never touches a Decoy222 server: not its own dial, and a hop
 
 /* ------------------------------ the versions ------------------------------ */
 
-function managerWith({ versions = {}, bins = [], validOn = [] } = {}) {
-  const m = new XrayManager({ dataDir: os.tmpdir(), onLog: (line) => m.logs.push(line) });
+function managerWith({ versions = {}, bins = [], validOn = [], platform = 'linux' } = {}) {
+  const m = new XrayManager({ dataDir: os.tmpdir(), platform, onLog: (line) => m.logs.push(line) });
   m.logs = [];
   m.calls = [];
   m.resolveBin = (id = 'xray') => (bins.includes(id) ? path.join(os.tmpdir(), 'irnf-test-' + id) : null);
@@ -287,11 +375,20 @@ function managerWith({ versions = {}, bins = [], validOn = [] } = {}) {
 const cfgWith = (...dialModes) => ({ outbounds: dialModes.map((dm, i) => ({ tag: 'p' + i, protocol: 'vless', streamSettings: { network: 'ws', security: 'tls', sockopt: { dialMode: dm } } })) });
 
 test('pattnOobNeeds names the family — oob, ttl, Decoy222 — and the version is the newest one asked; one it cannot read is asked as before', () => {
-  assert.deepEqual(PATTN_NEED_SINCE, { dialMode: '26.10.27', ttl: '26.11.30', Decoy222: '26.12.14', merge: '26.10.27' });
-  assert.deepEqual(pattnOobNeeds(cfgWith('ttl.10')), ['ttl']);
-  assert.deepEqual(pattnOobNeeds(cfgWith(DECOY)), ['Decoy222']);
-  assert.deepEqual(pattnOobNeeds(cfgWith('oob.0;ttl.1,10', DECOY)), ['dialMode', 'ttl', 'Decoy222']);
-  assert.deepEqual(pattnOobNeeds(cfgWith('nonsense')), ['dialMode']);
+  assert.deepEqual(PATTN_NEED_SINCE, { dialMode: '26.10.27', ttl: '26.11.30', Decoy222: '26.12.14', 'Decoy222+': '26.12.20', 'Decoy222@win32': '26.12.20', merge: '26.10.27' });
+  assert.deepEqual(pattnOobNeeds(cfgWith('ttl.10'), 'linux'), ['ttl']);
+  assert.deepEqual(pattnOobNeeds(cfgWith(DECOY), 'linux'), ['Decoy222']);
+  assert.deepEqual(pattnOobNeeds(cfgWith('oob.0;ttl.1,10', DECOY), 'linux'), ['dialMode', 'ttl', 'Decoy222']);
+  assert.deepEqual(pattnOobNeeds(cfgWith('nonsense'), 'linux'), ['dialMode']);
+  // 26.12.20: Decoy222 on Windows, and get / post / embed anywhere — the one that asks the most is named
+  assert.deepEqual(pattnOobNeeds(cfgWith(DECOY), 'win32'), ['Decoy222@win32']);
+  assert.deepEqual(pattnOobNeeds(cfgWith('Decoy222.embed.chatgpt.com'), 'darwin'), ['Decoy222+']);
+  assert.deepEqual(pattnOobNeeds(cfgWith(DECOY, 'Decoy222.get.a.example'), 'win32'), ['Decoy222+']);
+  assert.deepEqual(pattnOobNeeds(cfgWith('Decoy222.post.a.example', DECOY), 'linux'), ['Decoy222+']);
+  assert.equal(pattnNeedOf(['Decoy222@win32']), '26.12.20');
+  assert.equal(pattnOobWhat(['Decoy222@win32']), 'dialMode Decoy222 on Windows');
+  assert.equal(pattnOobWhat(['Decoy222@win32'], 'fa'), 'dialMode Decoy222 روی ویندوز');
+  assert.equal(pattnOobWhat(['ttl', 'Decoy222+']), 'dialMode ttl and dialMode Decoy222 get/post/embed');
   assert.equal(pattnNeedOf(['dialMode', 'merge']), '26.10.27');
   assert.equal(pattnNeedOf(['dialMode', 'ttl']), '26.11.30');
   assert.equal(pattnNeedOf(['ttl', 'Decoy222', 'merge']), '26.12.14');
@@ -322,16 +419,27 @@ test('Decoy222 on Xray-PattN older than 26.12.14, ttl older than 26.11.30: refus
   assert.match(en, /Xray-PattN \d+\.\d+\.\d+ /);
   assert.match(refusalOf(n, 'fa').message, /^dialMode Decoy222 این سرور به Xray-PattN نسخهٔ ≥ 26\.12\.14 نیاز دارد \(هستهٔ رسمی بدون آن وصل می‌شد\)/);
   assert.match(refusalOf(n, 'en').message, /needs Xray-PattN 26\.12\.14 or newer \(the official core would dial without it\)/);
+  // on Windows, and for get / post / embed anywhere: 26.12.20 — 26.12.15 refused Decoy222 there at load
+  const win = managerWith({ versions: { 'xray-pattn': '26.12.15' }, bins: ['xray', 'xray-pattn'], validOn: ['xray-pattn'], platform: 'win32' });
+  const w = await win.validateWithFallback(cfgWith(DECOY), 'xray');
+  assert.deepEqual([w.ok, w.pattnOutdated, w.pattnOob, w.need], [false, true, ['Decoy222@win32'], '26.12.20']);
+  assert.equal(w.error, 'Xray-PattN 26.12.15 does not know dialMode Decoy222 on Windows (26.12.20 and newer do) — update it under Required files');
+  assert.deepEqual(win.calls, []);
+  const embedOld = managerWith({ versions: { 'xray-pattn': '26.12.15' }, bins: ['xray', 'xray-pattn'], validOn: ['xray-pattn'] });
+  assert.deepEqual((await embedOld.validateWithFallback(cfgWith('Decoy222.embed.chatgpt.com'), 'xray')).pattnOob, ['Decoy222+']);
+  for (const platform of ['win32', 'linux']) {
+    const ok = managerWith({ versions: { 'xray-pattn': '26.12.20' }, bins: ['xray', 'xray-pattn'], validOn: ['xray-pattn'], platform });
+    assert.deepEqual(await ok.validateWithFallback(cfgWith(DECOY, 'Decoy222.embed.chatgpt.com'), 'xray'), { ok: true, engine: 'xray-pattn', fellBack: true }, platform);
+  }
 });
 
 /* ------------------------------ the tests (pings) ------------------------------ */
 
-test('a ping of a Decoy222 config: on Xray-PattN, alone — on Windows and macOS the row says why, as the connect would', () => {
+test('a ping of a Decoy222 config: on Xray-PattN, alone — on macOS (but embed) the row says why, as the connect would', () => {
   const a = server('a', DECOY), b = server('b', ''), o = server('o', 'oob.0');
-  for (const platform of ['win32', 'darwin']) {
-    assert.throws(() => latencyTest(a, 41090, { platform, lang: 'en' }), /^Error: "a" uses Decoy222 .*only on Linux and on the router/);
-    assert.throws(() => latencyTest([a, b], 41090, { platform, lang: 'fa' }), /«a» از Decoy222/);
-  }
+  assert.throws(() => latencyTest(a, 41090, { platform: 'darwin', lang: 'en' }), /^Error: "a" uses Decoy222 .*on macOS only its embed method does/);
+  assert.throws(() => latencyTest([a, b], 41090, { platform: 'darwin', lang: 'fa' }), /«a» از Decoy222/);
+  assert.equal(latencyTest(a, 41090, { platform: 'win32', lang: 'en' }).engine, 'xray-pattn', 'Windows runs it (26.12.20)');
   const t = latencyTest(a, 41090, { platform: 'linux', lang: 'en' });
   assert.deepEqual([t.engine, t.single], ['xray-pattn', true]);
   assert.deepEqual(t.config.outbounds.find((x) => x.tag === 'proxy').streamSettings.sockopt, { dialMode: DECOY });
@@ -353,7 +461,7 @@ test('sing-box never carries a Decoy222 (it has no dialMode): a record set to si
 });
 
 test('review fix: a malformed dialMode (a Decoy222 the parse cannot read, a typo) is tested alone and refused by name, never in a batch', () => {
-  const noDrop = server('nd', 'Decoy222.chatgpt.com'), lower = server('lc', 'decoy222.auto.chatgpt.com'), typo = server('ty', 'oob.0,300'), fine = server('ok', '');
+  const noDrop = server('nd', 'Decoy222.chatgpt'), lower = server('lc', 'decoy222.auto.chatgpt.com'), typo = server('ty', 'oob.0,300'), fine = server('ok', '');
   // alone: Xray-PattN refuses such a config at load, which would take every other row of a batch down
   assert.deepEqual([testsAlone(noDrop), testsAlone(lower), testsAlone(typo), testsAlone([fine, noDrop]), testsAlone(fine)], [true, true, true, true, false]);
   assert.equal(G.aloneIn(server('d', DECOY)), true);

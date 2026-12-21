@@ -473,7 +473,11 @@ jobs:
     # (r2 drops IP options, nft), and a server 2 hops away, where auto has no usable TTL:
     # the hello goes unchanged, or under strict the connection is closed. Root: the
     # namespaces and the captures. The suggested Xray-PattN (coreVersions.js) alone;
-    # below 26.12.14 it has no Decoy222 and the probe says so and skips.
+    # below 26.12.14 it has no Decoy222 and the probe says so and skips. First, the
+    # grammar (D-051, scripts/decoy-grammar.js): src/renderer/dialMode.js against
+    # `xray tls decoy222` on the suggested core, string for string, and against
+    # `run -test` on 26.12.15 — the last core of the first grammar, which older
+    # installs still run — with what forVersion writes for each taken by it.
     name: Decoy222 on the wire (Xray-PattN, network namespaces)
     runs-on: ubuntu-latest
     needs: changes
@@ -492,17 +496,21 @@ jobs:
         with:
           path: |
             ${{ runner.temp }}/p
-          key: cores-decoy222-${{ runner.os }}-${{ hashFiles('src/main/coreVersions.js') }}
-      - name: Fetch the suggested Xray-PattN
+            ${{ runner.temp }}/p-old
+          key: cores-decoy222-${{ runner.os }}-${{ hashFiles('src/main/coreVersions.js') }}-g1
+      - name: Fetch the suggested Xray-PattN, and 26.12.15 (Decoy222's first grammar)
         if: steps.cores.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           PV=$(node -p "require('./src/main/coreVersions').SUGGESTED['xray-pattn']")
           echo "xray-pattn $PV"
-          mkdir -p "$RUNNER_TEMP/p"
+          mkdir -p "$RUNNER_TEMP/p" "$RUNNER_TEMP/p-old"
           curl -fsSL --retry 3 -o p.zip "https://github.com/patterniha/Xray-core/releases/download/v$PV/Xray-linux-64.zip"
           unzip -q p.zip -d "$RUNNER_TEMP/p"
           chmod +x "$RUNNER_TEMP/p/xray"
+          curl -fsSL --retry 3 -o p-old.zip "https://github.com/patterniha/Xray-core/releases/download/v26.12.15/Xray-linux-64.zip"
+          unzip -q p-old.zip -d "$RUNNER_TEMP/p-old"
+          chmod +x "$RUNNER_TEMP/p-old/xray"
       - name: Keep the cores for the next run
         # saved now, as fetched, not at the end of the job: nothing a probe writes beside a core is kept
         if: steps.cores.outputs.cache-hit != 'true'
@@ -510,7 +518,11 @@ jobs:
         with:
           path: |
             ${{ runner.temp }}/p
+            ${{ runner.temp }}/p-old
           key: ${{ steps.cores.outputs.cache-primary-key }}
+      - name: The app reads Decoy222 as both grammars' cores do (tls decoy222, run -test, forVersion)
+        timeout-minutes: 4
+        run: node scripts/decoy-grammar.js "$RUNNER_TEMP/p/xray" "$RUNNER_TEMP/p-old/xray"
       - name: tcpdump and nft (the captures, and r2's rule that drops IP options)
         run: command -v tcpdump >/dev/null && command -v nft >/dev/null || { sudo apt-get update && sudo apt-get install -y tcpdump nftables; }
       - name: A decoy ClientHello with the allowed name reaches the DPI's hop first and dies before the server, and the connection still works
