@@ -172,7 +172,7 @@ jobs:
         run: IRNF_XRAY_FORK=pattn IRNF_XRAY_EXE="$RUNNER_TEMP/p/xray" node scripts/validate-configs.js
       - name: An Xray from before the flat outbound form (25.9.11) accepts the nested one, with the outbound's own mux
         # coreCompat.js writes each core the outbound form it takes: flat from 25.10.15 on (the only
-        # one Xray-PattN reads from 26.11.30, and the next official release), nested below. The two
+        # one Xray-PattN reads from 26.11.30, and the official core from 26.12.22), nested below. The two
         # suggested cores above prove the flat side; this is the nested side, on the last official
         # release before the flat form covered every protocol. Only the form-* configs: the six
         # protocols in both forms on a plain TCP stream, nothing a 2025 core never had.
