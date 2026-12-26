@@ -1278,6 +1278,8 @@
           <textarea id="edFinalMask" class="input" dir="ltr" rows="3" spellcheck="false" placeholder='{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","lengths":["3-5","6-8"],"delays":["10-20"],"maxSplit":"3-6"}}]}'></textarea>
           <select id="edFinalMaskPreset" class="select ed-preset u-mbs-8" data-i18n-title="sf.presets" title="آماده…"><option value="" data-i18n="sf.presets">آماده…</option></select>
           <p class="hint" data-i18n="edit.pattHint">دقیقاً همان JSON را بچسبان؛ برنامه دست‌کاری‌اش نمی‌کند. برای روش پترنیها: Address یک IP تمیز کلودفلر، fingerprint = unsafe، بعد cipherSuites و finalmask.</p>
+          <!-- dialMode — the Decoy222 SNI spoof, OOB, TTL — chosen part by part (dialModeCard.js) -->
+          <div class="ed-simple-dial" id="edSimpleDial" hidden></div>
         </div>
         <!-- the Simple view's last line: everything else is in the Pro view (filled by app.js) -->
         <p class="hint ed-more" id="edMoreInPro"></p>
@@ -1537,6 +1539,7 @@
   <script src="serverFields.js"></script>
   <script src="ruleValues.js"></script>
   <script src="serverEditor.js"></script>
+  <script src="dialModeCard.js"></script>
   <script src="addDialogs.js"></script>
   <script src="routingPage.js"></script>
   <script src="chainsGroups.js"></script>

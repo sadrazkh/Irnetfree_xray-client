@@ -273,7 +273,7 @@ function decoyError(server, why, lang, detail, bad) {
   switch (why) {
     case 'syntax': {
       const what = {
-        decoy: en ? 'Decoy222’s parts: Decoy222.[strict.][transmitfile.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1–255.]<host name>' : 'اجزای Decoy222: Decoy222.[strict.][transmitfile.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1 تا 255.]<نام دامنه>',
+        decoy: en ? 'Decoy222’s parts: Decoy222.[strict.][transmitfile.][cut3|cut4.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1–255.]<host name>, a cut with hello or hex only' : 'اجزای Decoy222: Decoy222.[strict.][transmitfile.][cut3|cut4.][hello|swap|hex|get|post|embed.][auto|ipopt|md5|1 تا 255.]<نام دامنه>، برش فقط با hello یا hex',
         alone: en ? 'Decoy222 stands alone, once — not with oob or ttl' : 'Decoy222 تنها و یک بار می‌آید — نه با oob یا ttl',
         twice: en ? 'an option given twice, or oob/ttl beside its 4/6 form' : 'گزینه‌ای دو بار، یا oob/ttl کنار شکل 4/6 خودش',
         list: en ? 'a value out of range: oob bytes 0–255, ttl 1–255, or _' : 'مقداری بیرون از بازه: بایت oob از 0 تا 255، ttl از 1 تا 255، یا _'

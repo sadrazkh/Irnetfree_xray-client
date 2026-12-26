@@ -11,6 +11,7 @@ Scope: all 146 git tags at commit 3e5b74d, summarised from tag messages, merge c
 
 ## Releases
 
+- [v1.51.0](releases/v1.51.0.md) (2026-12-26): The dialMode is a card: Decoy222 chosen part by part, one's own site names and ready-made values, and "find a way that works" on the server itself, on the desktop, the router and Android (D-053). Xray-PattN 26.12.25's better Decoy222 and its `cut3` / `cut4`, left out for an older core. Suggested cores Xray 26.12.22, Xray-PattN 26.12.25 and sing-box 1.14.11; the APK carries the same three (KI-008 resolved). The new Decoy222 on Windows and a phone, and sing-box 1.14 on a phone, not run by us (KI-145).
 - [v1.50.0](releases/v1.50.0.md) (2026-12-21): City on every platform (D-052); the router in two editions, Lite by default and Full with City, plus the TProxy and Router DNS add-ons; Decoy222 on Windows and `embed` on any OS with Xray-PattN 26.12.20, now suggested; both Decoy222 grammars read and each core given its own (D-051), held against the real cores in CI. Windows Decoy222, the Full router package and City on devices not run (KI-145 to KI-147). Carries v1.50.0-beta.1 to beta.3.
 - [v1.50.0-beta.3](releases/v1.50.0-beta.3.md) (2026-12-18, pre-release) publishes the optional TProxy and Router DNS packages alongside OpenWrt Full and Lite from the same commit.
 - [v1.50.0-beta.2](releases/v1.50.0-beta.2.md) (2026-12-17, pre-release) adds City on macOS, Linux and the Full OpenWrt web panel. OpenWrt Lite stays the default for new installs.

@@ -34,8 +34,21 @@ class AppSettingsTest {
             advancedRouting = true, routeDefault = "direct", perAppMode = "allow", perApps = listOf("org.example.app"),
             ipv6 = true, autoConnect = true, autoUpdateSubs = false, autoUpdateInterval = 120, lang = "en", groupProbeSeconds = 10,
             socksPort = 31000, httpPort = 31001, dnsRemote = listOf("https://dns.example/dns-query"),
-            customRules = listOf(RouteRule("domain", "example.com", "direct")))
+            customRules = listOf(RouteRule("domain", "example.com", "direct")),
+            dialModeNames = listOf("mine.example"), dialModePresets = listOf(DialModePreset("Home", "Decoy222.auto.mine.example")))
         assertEquals(s, AppSettings.fromJson(s.toJson()))
+        // through the text the store keeps
+        assertEquals(s, AppSettings.fromJson(JSONObject(s.toJson().toString())))
+    }
+
+    @Test fun onesOwnDialModesAreReadClean() {
+        val o = JSONObject()
+            .put("dialModeNames", JSONArray().put("A.Example").put("a.example ").put("chatgpt.com").put("nodot"))
+            .put("dialModePresets", JSONArray().put(JSONObject().put("name", " Home ").put("value", " oob.0 ")).put(JSONObject().put("value", "ttl.10"))
+                .put(JSONObject().put("name", "x").put("value", "oob.300")).put("oob.0").put(JSONObject.NULL))
+        val s = AppSettings.fromJson(o)
+        assertEquals(listOf("a.example"), s.dialModeNames)
+        assertEquals(listOf(DialModePreset("Home", "oob.0"), DialModePreset("ttl.10", "ttl.10")), s.dialModePresets)
     }
 
     @Test fun anOldStoresPortsAndDnsStillMove() {

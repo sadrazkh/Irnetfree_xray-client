@@ -38,6 +38,25 @@ class EngineChoiceTest {
         assertEquals("xray-pattn", EngineChoice.chooseEngine(ConnectionPlan.Single(a), "xray-pattn"))
     }
 
+    /** sing-box has no Decoy222 and would dial without it, saying nothing: such a server runs, and is measured, on Xray-PattN. */
+    @Test fun aDecoy222NeverRunsOnSingbox() {
+        fun dial(dialMode: String, protocol: String = "vless"): ServerConfig = ServerConfig(
+            id = "d", name = "d", protocol = protocol, address = "d.example", port = 443, engine = "sing-box",
+            outbound = JSONObject().put("protocol", protocol).put("streamSettings", JSONObject().put("network", "ws").put("security", "tls")
+                .put("sockopt", JSONObject().put("dialMode", dialMode))))
+        val d = dial("Decoy222.auto.www.example.com")
+        assertTrue(EngineChoice.carriesDecoy(d))
+        assertFalse(EngineChoice.carriesDecoy(sb))
+        assertEquals("xray-pattn", EngineChoice.chooseEngine(ConnectionPlan.Single(d)))
+        assertEquals("xray-pattn", EngineChoice.chooseEngine(ConnectionPlan.Single(d.copy(engine = null)), "sing-box"))
+        assertEquals("xray-pattn", EngineChoice.testEngineFor(d))
+        // on either Xray-format core's record it is PattN as well, never the official core
+        assertEquals("xray-pattn", EngineChoice.testEngineFor(d.copy(engine = "xray")))
+        // OOB bytes stay with the core asked for, as on the desktop; TUIC has no other core
+        assertEquals("sing-box", EngineChoice.chooseEngine(ConnectionPlan.Single(dial("oob.0"))))
+        assertEquals("sing-box", EngineChoice.chooseEngine(ConnectionPlan.Single(dial("Decoy222.auto.www.example.com", "tuic"))))
+    }
+
     @Test fun chainRunsOnPattnIfAnyHopWantsIt() {
         assertEquals("xray", EngineChoice.chooseEngine(ConnectionPlan.Chain("c", listOf(a, b))))
         assertEquals("xray-pattn", EngineChoice.chooseEngine(ConnectionPlan.Chain("c", listOf(a, p))))

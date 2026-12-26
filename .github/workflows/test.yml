@@ -172,7 +172,7 @@ jobs:
         run: IRNF_XRAY_FORK=pattn IRNF_XRAY_EXE="$RUNNER_TEMP/p/xray" node scripts/validate-configs.js
       - name: An Xray from before the flat outbound form (25.9.11) accepts the nested one, with the outbound's own mux
         # coreCompat.js writes each core the outbound form it takes: flat from 25.10.15 on (the only
-        # one Xray-PattN reads from 26.11.30, and the next official release), nested below. The two
+        # one Xray-PattN reads from 26.11.30, and the official core from 26.12.22), nested below. The two
         # suggested cores above prove the flat side; this is the nested side, on the last official
         # release before the flat form covered every protocol. Only the form-* configs: the six
         # protocols in both forms on a plain TCP stream, nothing a 2025 core never had.
@@ -362,7 +362,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        singbox: ['1.13.14', '1.14.9']
+        singbox: ['1.13.14', '1.14.11']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -477,7 +477,9 @@ jobs:
     # grammar (D-051, scripts/decoy-grammar.js): src/renderer/dialMode.js against
     # `xray tls decoy222` on the suggested core, string for string, and against
     # `run -test` on 26.12.15 — the last core of the first grammar, which older
-    # installs still run — with what forVersion writes for each taken by it.
+    # installs still run — with what forVersion writes for each taken by it. And
+    # 26.12.20, which v1.50.0 installed: it has no cut3 / cut4 and reads the word
+    # as part of the name, so what forVersion writes for it must leave it out (D-053).
     name: Decoy222 on the wire (Xray-PattN, network namespaces)
     runs-on: ubuntu-latest
     needs: changes
@@ -497,21 +499,26 @@ jobs:
           path: |
             ${{ runner.temp }}/p
             ${{ runner.temp }}/pold
-          key: cores-decoy222-${{ runner.os }}-${{ hashFiles('src/main/coreVersions.js') }}-g1
-      - name: Fetch the suggested Xray-PattN, and the last of Decoy222's first grammar
+            ${{ runner.temp }}/pmid
+          key: cores-decoy222-${{ runner.os }}-${{ hashFiles('src/main/coreVersions.js') }}-g2
+      - name: Fetch the suggested Xray-PattN, the last of Decoy222's first grammar and one without the cuts
         if: steps.cores.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           PV=$(node -p "require('./src/main/coreVersions').SUGGESTED['xray-pattn']")
           OV=$(node -p "require('./src/main/coreVersions').PATTN_DECOY_OLD_GRAMMAR")
-          echo "xray-pattn $PV, and $OV"
-          mkdir -p "$RUNNER_TEMP/p" "$RUNNER_TEMP/pold"
+          MV=$(node -p "require('./src/main/coreVersions').PATTN_DECOY_NO_CUT")
+          echo "xray-pattn $PV, $OV and $MV"
+          mkdir -p "$RUNNER_TEMP/p" "$RUNNER_TEMP/pold" "$RUNNER_TEMP/pmid"
           curl -fsSL --retry 3 -o p.zip "https://github.com/patterniha/Xray-core/releases/download/v$PV/Xray-linux-64.zip"
           unzip -q p.zip -d "$RUNNER_TEMP/p"
           chmod +x "$RUNNER_TEMP/p/xray"
           curl -fsSL --retry 3 -o pold.zip "https://github.com/patterniha/Xray-core/releases/download/v$OV/Xray-linux-64.zip"
           unzip -q pold.zip -d "$RUNNER_TEMP/pold"
           chmod +x "$RUNNER_TEMP/pold/xray"
+          curl -fsSL --retry 3 -o pmid.zip "https://github.com/patterniha/Xray-core/releases/download/v$MV/Xray-linux-64.zip"
+          unzip -q pmid.zip -d "$RUNNER_TEMP/pmid"
+          chmod +x "$RUNNER_TEMP/pmid/xray"
       - name: Keep the cores for the next run
         # saved now, as fetched, not at the end of the job: nothing a probe writes beside a core is kept
         if: steps.cores.outputs.cache-hit != 'true'
@@ -520,10 +527,11 @@ jobs:
           path: |
             ${{ runner.temp }}/p
             ${{ runner.temp }}/pold
+            ${{ runner.temp }}/pmid
           key: ${{ steps.cores.outputs.cache-primary-key }}
       - name: The app reads Decoy222 as both grammars' cores do (tls decoy222, run -test, forVersion)
         timeout-minutes: 4
-        run: node scripts/decoy-grammar.js "$RUNNER_TEMP/p/xray" "$RUNNER_TEMP/pold/xray"
+        run: node scripts/decoy-grammar.js "$RUNNER_TEMP/p/xray" "$RUNNER_TEMP/pold/xray" "$RUNNER_TEMP/pmid/xray"
       - name: tcpdump and nft (the captures, and r2's rule that drops IP options)
         run: command -v tcpdump >/dev/null && command -v nft >/dev/null || { sudo apt-get update && sudo apt-get install -y tcpdump nftables; }
       - name: A decoy ClientHello with the allowed name reaches the DPI's hop first and dies before the server, and the connection still works
@@ -622,7 +630,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        singbox: ['1.13.14', '1.14.9']
+        singbox: ['1.13.14', '1.14.11']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -671,7 +679,7 @@ jobs:
         # scripts/probe-lan-shape.js: the module's own commands (HTB on the LAN device, ingress + IFB for the
         # upload) run inside a router namespace; needs the runner's tc and sched modules, nft for the comparison.
         # Independent of sing-box: one run of the matrix is enough
-        if: ${{ matrix.singbox == '1.14.9' && !cancelled() }}
+        if: ${{ matrix.singbox == '1.14.11' && !cancelled() }}
         timeout-minutes: 6
         run: sudo IRNF_LS_PROBE=1 "$(command -v node)" scripts/probe-lan-shape.js
       - name: Xray (suggested) — devices ride their users' servers, the login page, blocks and caps

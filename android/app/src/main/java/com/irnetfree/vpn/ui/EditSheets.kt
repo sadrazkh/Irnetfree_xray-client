@@ -95,12 +95,14 @@ import org.json.JSONObject
 }
 
 /**
- * A server's edit sheet, Simple or Pro. [mods]: the installed extensions — the
- * anti-DPI inputs and the ECH outbound are theirs (Modules.fieldModule) and
- * are not shown without them; a value the server already has is kept as it is.
+ * A server's edit sheet, Simple or Pro. The anti-DPI inputs and the ECH
+ * outbound are the installed extensions' (Store.modules, Modules.fieldModule)
+ * and are not shown without them; a value the server already has is kept as it
+ * is. [store]: those, and the dialMode card's own names and values.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun EditConfigSheet(server: ServerConfig, mods: Map<String, Boolean>, onDismiss: () -> Unit, onSave: (ServerConfig) -> Unit) {
+@Composable internal fun EditConfigSheet(server: ServerConfig, store: Store, onDismiss: () -> Unit, onSave: (ServerConfig) -> Unit) {
+    val mods: Map<String, Boolean> = store.modules
     val antiDpiOn = Modules.isOn(mods, Modules.ANTI_DPI)
     val f = remember(server.id) { ServerEditor.read(server) }
     var name by remember { mutableStateOf(f.name) }; var address by remember { mutableStateOf(f.address) }; var port by remember { mutableStateOf(f.port) }
@@ -140,7 +142,8 @@ import org.json.JSONObject
     val pro = remember(server.id) { mutableStateMapOf<String, String>().apply { putAll(f.pro) } }
     val encOn = remember(server.id) { mutableStateOf((f.pro["encryption"] ?: "none").let { e: String -> e.isNotBlank() && e != "none" }) }
     var proView by remember { mutableStateOf(EditView.pro) }
-    val draft = remember(server.id) { mutableStateMapOf<String, String>() }
+    // filled when the Pro view opens — here too, when the sheet opens in it (EditView): its fields came up empty before
+    val draft = remember(server.id) { mutableStateMapOf<String, String>().apply { if (proView) putAll(ServerEditor.toDraft(server.protocol, f)) } }
     val tab = remember(server.id) { mutableStateOf("protocol") }
     /** The Simple view's inputs, as a save sends them. */
     fun simpleFields(): ServerEditor.Fields = ServerEditor.Fields(
@@ -167,6 +170,19 @@ import org.json.JSONObject
         f.spx = nf.spx; f.xmode = nf.xmode; f.seed = nf.seed; f.headerType = nf.headerType
         f.tcpHeader = nf.tcpHeader; f.hy2Hop = nf.hy2Hop; f.hy2Up = nf.hy2Up; f.hy2Down = nf.hy2Down; f.plugin = nf.plugin
     }
+    /** What a save of the Pro view's [d] cannot send: said, its tab shown. */
+    fun shownProblem(d: Map<String, String>): Boolean {
+        val p = ServerEditor.problem(server.protocol, d, false, encOn.value) ?: return false
+        Toast.makeText(ctx, ServerEditor.problemText(server.protocol, p, Words.SHOWN), Toast.LENGTH_LONG).show()
+        if (proView) tab.value = p.second
+        return true
+    }
+    /** The server these inputs make, over the record as it is now: a refresh while the sheet was open keeps what it changed (ServerEditor.rebase). */
+    fun made(nf: ServerEditor.Fields): ServerConfig = ServerEditor.apply(server, ServerEditor.rebase(f, nf, ServerEditor.read(server)))
+    // the dialMode card's state, and the server its finder measures: what Save would make, stored nowhere
+    val dial = rememberDialModeHost(server.id, store, draft,
+        problem = { d: Map<String, String> -> shownProblem(d) },
+        record = { d: Map<String, String> -> made(ServerEditor.fromDraft(server.protocol, d, simpleFields())) })
 
     // Open FULLY expanded: a partially-expanded sheet swallows the drag as a sheet
     // gesture instead of scrolling the content, which made everything below the
@@ -187,7 +203,7 @@ import org.json.JSONObject
             // a WARP server's account as Cloudflare told it when it was made — read-only
             val warpInfo = server.warp
             if (warpInfo != null) WarpAccountBox(t("warp.acctTitle"), warpInfo, emptyList(), null, emptyList())
-            if (proView) ProFields(server.protocol, draft, false, {}, tab, encOn, mods) else {
+            if (proView) ProFields(server.protocol, draft, false, {}, tab, encOn, mods, dial) else {
             Fld(t("f.name"), name) { name = it }; Fld(t("ed.address"), address) { address = it }; Fld(t("f.port"), port) { port = it }
             when (server.protocol) {
                 "vless", "vmess" -> Fld(t("ed.uuid"), cred) { cred = it }
@@ -384,13 +400,8 @@ import org.json.JSONObject
             Button(onClick = {
                 // the whole draft from whichever view is open; what it cannot send is said, its tab shown
                 val nf = if (proView) ServerEditor.fromDraft(server.protocol, draft, simpleFields()) else simpleFields()
-                val p = ServerEditor.problem(server.protocol, if (proView) HashMap<String, String>(draft) else ServerEditor.toDraft(server.protocol, nf), false, encOn.value)
-                if (p != null) {
-                    Toast.makeText(ctx, ServerEditor.problemText(server.protocol, p, Words.SHOWN), Toast.LENGTH_LONG).show()
-                    if (proView) tab.value = p.second
-                } else {
-                    // over the record as it is now: a refresh while the sheet was open keeps what it changed (ServerEditor.rebase)
-                    try { onSave(ServerEditor.apply(server, ServerEditor.rebase(f, nf, ServerEditor.read(server)))) }
+                if (!shownProblem(if (proView) HashMap<String, String>(draft) else ServerEditor.toDraft(server.protocol, nf))) {
+                    try { onSave(made(nf)) }
                     catch (e: Exception) { Toast.makeText(ctx, e.message ?: t("ed.saveFailed"), Toast.LENGTH_LONG).show() }
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text(t("btn.save")) }

@@ -13,7 +13,7 @@ Evidence is named in each row. The ranking itself is a **[R]** proposal.
 | OQ-2 | Should core and geo downloads be verified, knowing a stricter check can block updates on filtered networks? | Binaries run elevated | KI-005; `downloader.js` |
 | OQ-3 | Unify `main.js` and `service.js`, or keep the mirror as a deliberate cost? | Sets how every future feature is built | KI-001 |
 | OQ-4 | SNI spoof on the router: build it, or take it off the router's list? | The router offers it and refuses at connect | KI-007 |
-| OQ-5 | Android's sing-box stays at 1.13.14 while the desktop suggests 1.14.9 (1.14.3 until v1.48.1). Intentional? | Behaviour differs (`dns_mode`, spoof, hello cut) | KI-008; `fetch-libs.sh` |
+| OQ-5 | **Answered 2026-12-26:** Android's default cores go up with the desktop's; the APK has sing-box 1.14.11 since v1.51.0 (D-053). Was: Android's sing-box stays at 1.13.14 while the desktop suggests 1.14.9. Intentional? | Behaviour differs (`dns_mode`, spoof, hello cut) | KI-008; `fetch-libs.sh` |
 | OQ-6 | Pinned TUIC/AnyTLS and pinned records Xray cannot run: keep refusing, or allow unverified with a warning? | v1.35.1 and v1.36.0 leave this to you | `docs/releases/v1.35.1.md`, `v1.36.0.md` |
 | OQ-7 | How far is macOS supported, given nobody on the project has a Mac? Does `native-macos` ever become default? | Support promise vs. no way to test | `scripts/mac-selfcheck.sh` header; `tunSingbox.js` header; D-024 |
 | OQ-8 | Can you test the hev 2.17+ upgrade on a phone? | Known fix for a stop that can spin, blocked only on a device | `docs/releases/v1.40.1.md`, `v1.44.1.md` |

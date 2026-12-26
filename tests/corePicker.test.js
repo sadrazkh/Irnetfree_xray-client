@@ -137,16 +137,16 @@ test.after(() => { try { fs.rmSync(dl.destDir, { recursive: true, force: true })
 /**
  * What main answers to cores:versions — built by the real card builder. The
  * fork's default install is the previous suggested, 26.9.22: the suggested
- * 26.12.20 (GitHub's latest too) is then an upgrade that never asks, and every
+ * 26.12.25 (GitHub's latest too) is then an upgrade that never asks, and every
  * other card is older than the suggested one (it asks first).
  */
 function answer({ component = 'xray-pattn', installed = '26.9.22', prerelease = false, busy = false, releases, installing = null } = {}) {
   const list = releases || (component === 'sing-box' ? rel.singbox() : component === 'xray' ? rel.xtls() : rel.pattn());
-  const cards = buildCards({ releases: list, matchAsset: dl.assetMatcher(component), installed, latestTag: component === 'xray' ? 'v26.3.27' : component === 'sing-box' ? 'v1.14.9' : 'v26.12.20', suggested: SUGGESTED[component], prerelease });
-  return { ok: true, component, installed, suggested: SUGGESTED[component], latest: component === 'xray-pattn' ? '26.12.20' : '', platform: dl.target(component), prerelease, busy, installing, cards };
+  const cards = buildCards({ releases: list, matchAsset: dl.assetMatcher(component), installed, latestTag: component === 'xray' ? 'v26.3.27' : component === 'sing-box' ? 'v1.14.11' : 'v26.12.25', suggested: SUGGESTED[component], prerelease });
+  return { ok: true, component, installed, suggested: SUGGESTED[component], latest: component === 'xray-pattn' ? '26.12.25' : '', platform: dl.target(component), prerelease, busy, installing, cards };
 }
-/** The fork with the suggested 26.12.20 installed: every other card is a downgrade, older than the suggested one. */
-const ON_SUGGESTED = { answer: { installed: '26.12.20' } };
+/** The fork with the suggested 26.12.25 installed: every other card is a downgrade, older than the suggested one. */
+const ON_SUGGESTED = { answer: { installed: '26.12.25' } };
 
 /** What t() answers in the vm: the key, or for a key with {fields} the key and its fields, so a filled-in string can be checked. */
 const TEMPLATES = {
@@ -255,24 +255,24 @@ test('the header says what is installed and what this device downloads', async (
 /* ------------------------------ the cards ------------------------------ */
 
 test('the stable list: one card per version, newest first, with its badges, age, size and action', async () => {
-  // the suggested 26.12.20 installed — GitHub's latest too: one card with three badges
+  // the suggested 26.12.25 installed — GitHub's latest too: one card with three badges
   const h = await opened('xray-pattn', ON_SUGGESTED);
   assert.equal(h.modal().byClass('cv-skel').length, 0);
   assert.equal(h.modal().one('cv-list').getAttribute('aria-busy'), 'false');
-  assert.deepEqual(h.cards().map((c) => c.one('cv-ver').textContent), ['v26.12.20', 'v26.10.9', 'v26.10.8', 'v26.10.7', 'v26.10.3', 'v26.9.27']);
+  assert.deepEqual(h.cards().map((c) => c.one('cv-ver').textContent), ['v26.12.25', 'v26.10.9', 'v26.10.8', 'v26.10.7', 'v26.10.3', 'v26.9.27']);
   const badges = (c) => c.byClass('cv-badge').map((b) => b.textContent);
-  assert.deepEqual(badges(h.card('26.12.20')), ['cv.badge.suggested', 'cv.badge.latest', 'cv.badge.installed']);
+  assert.deepEqual(badges(h.card('26.12.25')), ['cv.badge.suggested', 'cv.badge.latest', 'cv.badge.installed']);
   assert.deepEqual(badges(h.card('26.10.9')), []);
-  assert.ok(h.card('26.12.20').classList.contains('is-installed') && h.card('26.12.20').classList.contains('is-suggested'));
+  assert.ok(h.card('26.12.25').classList.contains('is-installed') && h.card('26.12.25').classList.contains('is-suggested'));
   const act = (x, v) => { const b = x.actionOf(x.card(v)); return [b.textContent, b.className]; };
-  assert.deepEqual(act(h, '26.12.20'), ['cv.act.reinstall', 'btn small cv-btn ghost']);
+  assert.deepEqual(act(h, '26.12.25'), ['cv.act.reinstall', 'btn small cv-btn ghost']);
   assert.deepEqual(act(h, '26.9.27'), ['cv.act.downgrade', 'btn small cv-btn cv-amber']);
   // the previous suggested, 26.9.22, installed: its own card below the six, and the suggested one an upgrade
   const o = await opened('xray-pattn');
-  assert.deepEqual(o.cards().map((c) => c.one('cv-ver').textContent), ['v26.12.20', 'v26.10.9', 'v26.10.8', 'v26.10.7', 'v26.10.3', 'v26.9.27', 'v26.9.22']);
-  assert.deepEqual(badges(o.card('26.12.20')), ['cv.badge.suggested', 'cv.badge.latest']);
+  assert.deepEqual(o.cards().map((c) => c.one('cv-ver').textContent), ['v26.12.25', 'v26.10.9', 'v26.10.8', 'v26.10.7', 'v26.10.3', 'v26.9.27', 'v26.9.22']);
+  assert.deepEqual(badges(o.card('26.12.25')), ['cv.badge.suggested', 'cv.badge.latest']);
   assert.deepEqual(badges(o.card('26.9.22')), ['cv.badge.installed']);
-  assert.deepEqual(act(o, '26.12.20'), ['cv.act.upgrade', 'btn small cv-btn cv-tonal']);
+  assert.deepEqual(act(o, '26.12.25'), ['cv.act.upgrade', 'btn small cv-btn cv-tonal']);
   assert.deepEqual(act(o, '26.9.22'), ['cv.act.reinstall', 'btn small cv-btn ghost']);
   const c = o.card('26.10.8');
   assert.equal(c.one('cv-size').textContent, '19.6 MB');
@@ -285,11 +285,11 @@ test('the stable list: one card per version, newest first, with its badges, age,
 
 test('a version newer than the suggested one carries “not tested with this version of the app” — and installs like any other, no question asked (D-048)', async () => {
   const newer = rel.releases('patterniha/Xray-core', [['v26.12.30', '2026-12-30']], (tag) => rel.xrayAssets('patterniha/Xray-core', tag));
-  const h = await opened('xray-pattn', { answer: { installed: '26.12.20', releases: [...newer, ...rel.pattn()] } });
+  const h = await opened('xray-pattn', { answer: { installed: '26.12.25', releases: [...newer, ...rel.pattn()] } });
   const badges = (c) => c.byClass('cv-badge').map((b) => b.textContent);
   assert.deepEqual(badges(h.card('26.12.30')), ['cv.badge.untested']);
   assert.ok(h.card('26.12.30').one('cv-badge-untested'), 'its own class, styled as a warning');
-  assert.ok(!badges(h.card('26.12.20')).includes('cv.badge.untested'), 'the suggested one is the tested one');
+  assert.ok(!badges(h.card('26.12.25')).includes('cv.badge.untested'), 'the suggested one is the tested one');
   assert.ok(h.cards().filter((c) => c !== h.card('26.12.30')).every((c) => !badges(c).includes('cv.badge.untested')), 'nor anything older');
   // never blocked: the button installs at once — the "older than suggested" question is not asked
   const b = h.actionOf(h.card('26.12.30'));
@@ -314,8 +314,8 @@ test('With pre-releases asks again with prerelease, marks the pre-releases, and 
   assert.equal(h.modal().byClass('cv-skel').length, 0, 'switching keeps the cards on screen while it asks');
   await h.answerVersions(answer({ component: 'xray', installed: '26.3.27', prerelease: true }));
   assert.equal(h.cards().length, 10);
-  assert.deepEqual(h.cards().filter((c) => c.classList.contains('is-pre')).map((c) => c.one('cv-ver').textContent), ['v26.11.9', 'v26.9.30', 'v26.9.9', 'v26.9.8']);
-  assert.ok(h.card('26.11.9').byClass('cv-badge').some((b) => b.textContent === 'cv.badge.pre'));
+  assert.deepEqual(h.cards().filter((c) => c.classList.contains('is-pre')).map((c) => c.one('cv-ver').textContent), ['v26.12.22', 'v26.9.30', 'v26.9.9', 'v26.9.8']);
+  assert.ok(h.card('26.12.22').byClass('cv-badge').some((b) => b.textContent === 'cv.badge.pre'));
   stable.click();
   await flush();
   assert.deepEqual(h.calls.at(-1), ['versions', 'xray', { prerelease: false }]);
@@ -331,12 +331,12 @@ test('With pre-releases asks again with prerelease, marks the pre-releases, and 
 /* ------------------------------ installing ------------------------------ */
 
 test('Upgrade: installs that tag with progress in its card, then says so and refreshes the list and the page', async () => {
-  const h = await opened('xray-pattn');   // 26.9.22 installed: the suggested 26.12.20 is the upgrade
+  const h = await opened('xray-pattn');   // 26.9.22 installed: the suggested 26.12.25 is the upgrade
   assert.equal(h.actionOf(h.card('26.10.9')).textContent, 'cv.act.upgrade');
-  h.actionOf(h.card('26.12.20')).click();
+  h.actionOf(h.card('26.12.25')).click();
   await flush();
-  assert.deepEqual(h.calls.at(-1), ['install', 'xray-pattn', 'v26.12.20']);
-  const c = h.card('26.12.20');
+  assert.deepEqual(h.calls.at(-1), ['install', 'xray-pattn', 'v26.12.25']);
+  const c = h.card('26.12.25');
   assert.ok(c.classList.contains('is-busy'));
   assert.equal(c.visible('cv-progress').length, 1);
   assert.equal(c.one('cv-track').getAttribute('role'), 'progressbar');
@@ -346,21 +346,21 @@ test('Upgrade: installs that tag with progress in its card, then says so and ref
   assert.ok(h.modal().one('cv-seg').children.every((b) => b.disabled));
   // the existing asset-progress event: the picker takes its own, nobody else's
   assert.equal(h.picker.progress({ component: 'xray-pattn', pct: 42 }), true);
-  assert.equal(h.card('26.12.20').one('cv-progress-text').textContent, 'cv.downloading 42%');
-  assert.equal(h.card('26.12.20').one('cv-track').getAttribute('aria-valuenow'), '42');
-  assert.equal(h.card('26.12.20').one('cv-fill').style.width, '42%');
+  assert.equal(h.card('26.12.25').one('cv-progress-text').textContent, 'cv.downloading 42%');
+  assert.equal(h.card('26.12.25').one('cv-track').getAttribute('aria-valuenow'), '42');
+  assert.equal(h.card('26.12.25').one('cv-fill').style.width, '42%');
   assert.equal(h.picker.progress({ component: 'geo', pct: 10 }), false);
   assert.equal(h.picker.progress({ component: 'app', pct: 10 }), false);
   h.picker.progress({ component: 'xray-pattn', pct: 100 });
-  assert.equal(h.card('26.12.20').one('cv-progress-text').textContent, 'cv.verifying', 'extracting and running it after the download');
+  assert.equal(h.card('26.12.25').one('cv-progress-text').textContent, 'cv.verifying', 'extracting and running it after the download');
   // done
-  const res = { ok: true, component: 'xray-pattn', tag: 'v26.12.20', version: '26.12.20', assets: { 'xray-pattn': true }, tunAvailable: true, xrayReady: true };
+  const res = { ok: true, component: 'xray-pattn', tag: 'v26.12.25', version: '26.12.25', assets: { 'xray-pattn': true }, tunAvailable: true, xrayReady: true };
   h.pending.install.shift().resolve(res);
   await flush();
   assert.deepEqual(h.installed, [res], 'the page refreshes its rows and versions');
   assert.deepEqual(h.calls.at(-1), ['versions', 'xray-pattn', { prerelease: false }], 'and the list its badges');
-  await h.answerVersions(answer({ installed: '26.12.20' }));
-  const done = h.card('26.12.20');
+  await h.answerVersions(answer({ installed: '26.12.25' }));
+  const done = h.card('26.12.25');
   assert.ok(done.classList.contains('is-done'));
   assert.equal(done.one('cv-done').textContent, 'cv.done');
   assert.ok(done.byClass('cv-badge').some((b) => b.textContent === 'cv.badge.installed'));
@@ -381,7 +381,7 @@ test('a version older than the suggested one asks first, inside its card — Can
   let c = h.card('26.9.27');
   assert.ok(c.classList.contains('is-confirm'));
   assert.equal(c.one('cv-warn').getAttribute('role'), 'alert');
-  assert.equal(c.one('cv-warn-text').textContent, tt('cv.older', { v: 'v26.12.20' }));
+  assert.equal(c.one('cv-warn-text').textContent, tt('cv.older', { v: 'v26.12.25' }));
   assert.equal(h.document.activeElement, c.one('cv-go'), 'the focus is on the choice');
   c.one('cv-cancel').click();
   await flush();
@@ -396,9 +396,9 @@ test('a version older than the suggested one asks first, inside its card — Can
   assert.ok(h.card('26.9.27').classList.contains('is-busy'));
   // one that is not older never asks — the suggested itself, an upgrade from 26.9.22
   const g = await opened('xray-pattn');
-  g.actionOf(g.card('26.12.20')).click();
+  g.actionOf(g.card('26.12.25')).click();
   await flush();
-  assert.deepEqual(g.calls.at(-1), ['install', 'xray-pattn', 'v26.12.20']);
+  assert.deepEqual(g.calls.at(-1), ['install', 'xray-pattn', 'v26.12.25']);
 });
 
 test('a failed install says why in its card — the core that was there is untouched — and Retry tries again without asking', async () => {
@@ -433,7 +433,7 @@ test('connected or connecting: the list shows, every action is off, and the moda
   assert.equal(note.hidden, false);
   assert.equal(note.textContent, 'cv.busy');
   assert.ok(h.cards().length > 0 && h.cards().every((c) => h.actionOf(c).disabled));
-  h.actionOf(h.card('26.12.20')).click();   // when free, an install without a question
+  h.actionOf(h.card('26.12.25')).click();   // when free, an install without a question
   await flush();
   assert.equal(h.calls.filter((c) => c[0] === 'install').length, 0);
   // disconnecting while it is open frees them
@@ -449,20 +449,20 @@ test('connected or connecting: the list shows, every action is off, and the moda
 
 test('refused because a connection started meanwhile: the card is back and the modal says to disconnect first', async () => {
   const h = await opened('xray-pattn');
-  h.actionOf(h.card('26.12.20')).click();
+  h.actionOf(h.card('26.12.25')).click();
   await flush();
-  h.pending.install.shift().resolve({ ok: false, refused: 'connected', component: 'xray-pattn', tag: 'v26.12.20' });
+  h.pending.install.shift().resolve({ ok: false, refused: 'connected', component: 'xray-pattn', tag: 'v26.12.25' });
   await flush();
   assert.equal(h.modal().one('cv-busy').hidden, false);
-  assert.equal(h.card('26.12.20').has('cv-progress'), false);
+  assert.equal(h.card('26.12.25').has('cv-progress'), false);
   assert.ok(h.cards().every((c) => h.actionOf(c).disabled));
   // another install somewhere else (the router's other tab) is said in the card
   const g = await opened('xray-pattn');
-  g.actionOf(g.card('26.12.20')).click();
+  g.actionOf(g.card('26.12.25')).click();
   await flush();
-  g.pending.install.shift().resolve({ ok: false, refused: 'installing', component: 'xray-pattn', tag: 'v26.12.20', installing: { component: 'sing-box', tag: 'v1.13.14' } });
+  g.pending.install.shift().resolve({ ok: false, refused: 'installing', component: 'xray-pattn', tag: 'v26.12.25', installing: { component: 'sing-box', tag: 'v1.13.14' } });
   await flush();
-  assert.equal(g.card('26.12.20').one('cv-fail-text').textContent, 'cv.oneAtATime');
+  assert.equal(g.card('26.12.25').one('cv-fail-text').textContent, 'cv.oneAtATime');
 });
 
 /* ------------------------------ the list could not be read ------------------------------ */
@@ -471,7 +471,7 @@ test('GitHub unreachable or rate-limited: a friendly message with the reason, an
   const h = harness();
   h.picker.open('sing-box', h.hooks);
   await flush();
-  await h.answerVersions({ ok: false, component: 'sing-box', installed: '1.13.14', suggested: '1.14.9', platform: dl.target('sing-box'), busy: false, installing: null, cards: [], error: 'GitHub: HTTP 403 — API rate limit exceeded for 5.6.7.8', reason: 'rate-limit' });
+  await h.answerVersions({ ok: false, component: 'sing-box', installed: '1.13.14', suggested: '1.14.11', platform: dl.target('sing-box'), busy: false, installing: null, cards: [], error: 'GitHub: HTTP 403 — API rate limit exceeded for 5.6.7.8', reason: 'rate-limit' });
   const err = h.modal().one('cv-error');
   assert.equal(err.one('cv-empty-title').textContent, 'cv.rateLimited');
   assert.equal(err.one('cv-fail-why').textContent, 'GitHub: HTTP 403 — API rate limit exceeded for 5.6.7.8');
@@ -480,7 +480,7 @@ test('GitHub unreachable or rate-limited: a friendly message with the reason, an
   await flush();
   assert.deepEqual(h.calls.at(-1), ['versions', 'sing-box', { prerelease: false, force: true }]);
   assert.equal(h.modal().byClass('cv-skel').length, 4);
-  await h.answerVersions({ ok: false, cards: [], error: 'getaddrinfo ENOTFOUND api.github.com', reason: 'network', installed: '', suggested: '1.14.9', platform: dl.target('sing-box') });
+  await h.answerVersions({ ok: false, cards: [], error: 'getaddrinfo ENOTFOUND api.github.com', reason: 'network', installed: '', suggested: '1.14.11', platform: dl.target('sing-box') });
   assert.equal(h.modal().one('cv-error').one('cv-empty-title').textContent, 'cv.loadFailed');
   h.modal().one('cv-retry').click();
   await flush();
@@ -544,80 +544,80 @@ test('Esc, ✕ and the backdrop close it; the focus goes back to the button that
 
 test('closed during an install: it goes on, its progress stays out of the toasts, and the end is a toast and a refresh', async () => {
   const h = await opened('sing-box', { answer: { installed: '1.14.2' } });
-  h.actionOf(h.card('1.14.9')).click();
+  h.actionOf(h.card('1.14.11')).click();
   await flush();
   h.picker.close();
   h.runTimers();
   assert.equal(h.picker.progress({ component: 'sing-box', pct: 30 }), true, 'still its own: no "Downloading sing-box 30%" toast');
-  h.pending.install.shift().resolve({ ok: true, component: 'sing-box', tag: 'v1.14.9', version: '1.14.9', assets: {}, tunAvailable: true, xrayReady: true });
+  h.pending.install.shift().resolve({ ok: true, component: 'sing-box', tag: 'v1.14.11', version: '1.14.11', assets: {}, tunAvailable: true, xrayReady: true });
   await flush();
   assert.equal(h.installed.length, 1);
-  assert.deepEqual(h.toasts, [[tt('cv.installedToast', { core: 'sing-box', v: 'v1.14.9' }), 'ok']]);
+  assert.deepEqual(h.toasts, [[tt('cv.installedToast', { core: 'sing-box', v: 'v1.14.11' }), 'ok']]);
   // reopened while another install runs: the card shows it
   const g = await opened('xray-pattn');
-  g.actionOf(g.card('26.12.20')).click();
+  g.actionOf(g.card('26.12.25')).click();
   await flush();
   g.picker.close();
   g.runTimers();
   g.picker.open('xray-pattn', g.hooks);
   await flush();
   await g.answerVersions(answer());
-  assert.ok(g.card('26.12.20').classList.contains('is-busy'));
+  assert.ok(g.card('26.12.25').classList.contains('is-busy'));
   g.pending.install.shift().resolve({ ok: false, error: 'HTTP 404' });
   await flush();
-  assert.ok(g.card('26.12.20').classList.contains('is-failed'));
+  assert.ok(g.card('26.12.25').classList.contains('is-failed'));
   // a failure while closed is a toast
   const f = await opened('xray-pattn');
-  f.actionOf(f.card('26.12.20')).click();
+  f.actionOf(f.card('26.12.25')).click();
   await flush();
   f.picker.close();
   f.pending.install.shift().resolve({ ok: false, error: 'the download was cut off' });
   await flush();
-  assert.deepEqual(f.toasts, [[tt('cv.failedToast', { core: 'Xray-PattN', v: 'v26.12.20' }) + ': the download was cut off', 'err']]);
+  assert.deepEqual(f.toasts, [[tt('cv.failedToast', { core: 'Xray-PattN', v: 'v26.12.25' }) + ': the download was cut off', 'err']]);
 });
 
 /* ------------------------------ review fixes (I1, M1, M2, M3) ------------------------------ */
 
 test('I1: a lost answer (the relay’s 504, a dropped call) is never “untouched” — the card asks the service until it knows how the install ended', async () => {
   const h = await opened('xray-pattn');
-  h.actionOf(h.card('26.12.20')).click();
+  h.actionOf(h.card('26.12.25')).click();
   await flush();
   h.pending.install.shift().reject(new Error('Gateway Timeout'));
   await flush();
-  let c = h.card('26.12.20');
+  let c = h.card('26.12.25');
   assert.ok(c.classList.contains('is-busy') && !c.classList.contains('is-failed'), 'still going, not failed');
   assert.equal(c.one('cv-progress-text').textContent, 'cv.checking');
   assert.equal(c.has('cv-fail'), false);
   assert.ok(h.cards().filter((x) => x !== c).every((x) => h.actionOf(x).disabled), 'nothing else starts meanwhile');
   assert.equal(h.picker.progress({ component: 'xray-pattn', pct: 80 }), true, 'its progress is still its own');
-  assert.equal(h.card('26.12.20').one('cv-progress-text').textContent, 'cv.checking');
+  assert.equal(h.card('26.12.25').one('cv-progress-text').textContent, 'cv.checking');
   // it asks the service: that tag is still being installed
   h.runTimers();
   await flush();
   assert.deepEqual(h.calls.at(-1), ['versions', 'xray-pattn', { prerelease: false }]);
-  await h.answerVersions(answer({ installing: { component: 'xray-pattn', tag: 'v26.12.20' } }));
-  assert.equal(h.card('26.12.20').one('cv-progress-text').textContent, 'cv.checking');
+  await h.answerVersions(answer({ installing: { component: 'xray-pattn', tag: 'v26.12.25' } }));
+  assert.equal(h.card('26.12.25').one('cv-progress-text').textContent, 'cv.checking');
   assert.deepEqual(h.installed, []);
   // …then the installed version is the chosen one: done, and the page refreshes
   h.runTimers();
   await flush();
-  await h.answerVersions(answer({ installed: '26.12.20' }));
-  c = h.card('26.12.20');
+  await h.answerVersions(answer({ installed: '26.12.25' }));
+  c = h.card('26.12.25');
   assert.ok(c.classList.contains('is-done'));
   assert.equal(c.one('cv-done').textContent, 'cv.done');
   assert.ok(c.byClass('cv-badge').some((b) => b.textContent === 'cv.badge.installed'), 'the answer it asked for is the list now');
   assert.equal(h.installed.length, 1);
-  assert.equal(h.installed[0].version, '26.12.20');
+  assert.equal(h.installed[0].version, '26.12.25');
   assert.ok(h.cards().every((x) => !h.actionOf(x).disabled));
 });
 
 test('I1: lost, and the service then shows another version installed — said as what is installed now, with Retry; an answer with no ok is lost too', async () => {
   const h = await opened('xray-pattn');
-  h.actionOf(h.card('26.12.20')).click();
+  h.actionOf(h.card('26.12.25')).click();
   await flush();
   h.pending.install.shift().resolve(null);
   await flush();
-  assert.equal(h.card('26.12.20').one('cv-progress-text').textContent, 'cv.checking');
+  assert.equal(h.card('26.12.25').one('cv-progress-text').textContent, 'cv.checking');
   h.runTimers();
   await flush();
   h.pending.versions.shift().reject(new Error('Failed to fetch'));   // the router out of reach for a moment: asked again
@@ -625,7 +625,7 @@ test('I1: lost, and the service then shows another version installed — said as
   h.runTimers();
   await flush();
   await h.answerVersions(answer({ installed: '26.9.22' }));
-  const c = h.card('26.12.20');
+  const c = h.card('26.12.25');
   assert.ok(c.classList.contains('is-failed'));
   assert.equal(c.one('cv-fail-text').textContent, tt('cv.lostNot', { v: 'v26.9.22' }));
   assert.equal(c.has('cv-fail-why'), false);
@@ -633,33 +633,33 @@ test('I1: lost, and the service then shows another version installed — said as
   assert.deepEqual(h.installed, []);
   // a service that reports a failure is still the "untouched" one
   const g = await opened('xray-pattn');
-  g.actionOf(g.card('26.12.20')).click();
+  g.actionOf(g.card('26.12.25')).click();
   await flush();
-  g.pending.install.shift().resolve({ ok: false, component: 'xray-pattn', tag: 'v26.12.20', error: 'HTTP 404', assets: {} });
+  g.pending.install.shift().resolve({ ok: false, component: 'xray-pattn', tag: 'v26.12.25', error: 'HTTP 404', assets: {} });
   await flush();
-  assert.equal(g.card('26.12.20').one('cv-fail-text').textContent, 'cv.failed');
+  assert.equal(g.card('26.12.25').one('cv-fail-text').textContent, 'cv.failed');
   assert.equal(g.timers.length, 0, 'nothing to ask: the service said it');
 });
 
 test('M1/M2: the service’s own reasons read in the user’s language — another download of this core, the core file in use', async () => {
   const h = await opened('xray-pattn');
-  h.actionOf(h.card('26.12.20')).click();
+  h.actionOf(h.card('26.12.25')).click();
   await flush();
-  h.pending.install.shift().resolve({ ok: false, refused: 'core-busy', component: 'xray-pattn', tag: 'v26.12.20' });
+  h.pending.install.shift().resolve({ ok: false, refused: 'core-busy', component: 'xray-pattn', tag: 'v26.12.25' });
   await flush();
-  assert.equal(h.card('26.12.20').one('cv-fail-text').textContent, 'cv.coreBusy');
-  assert.equal(h.card('26.12.20').has('cv-fail-why'), false);
-  h.card('26.12.20').one('cv-retry').click();
+  assert.equal(h.card('26.12.25').one('cv-fail-text').textContent, 'cv.coreBusy');
+  assert.equal(h.card('26.12.25').has('cv-fail-why'), false);
+  h.card('26.12.25').one('cv-retry').click();
   await flush();
-  h.pending.install.shift().resolve({ ok: false, component: 'xray-pattn', tag: 'v26.12.20', reason: 'in-use', error: 'the core file is in use — nothing was replaced', assets: {} });
+  h.pending.install.shift().resolve({ ok: false, component: 'xray-pattn', tag: 'v26.12.25', reason: 'in-use', error: 'the core file is in use — nothing was replaced', assets: {} });
   await flush();
-  assert.equal(h.card('26.12.20').one('cv-fail-text').textContent, 'cv.inUse');
-  assert.equal(h.card('26.12.20').has('cv-fail-why'), false, 'no raw EPERM on screen');
+  assert.equal(h.card('26.12.25').one('cv-fail-text').textContent, 'cv.inUse');
+  assert.equal(h.card('26.12.25').has('cv-fail-why'), false, 'no raw EPERM on screen');
 });
 
 test('M3: while another install runs — another core in this window, or another client of the router — the modal says so and waits', async () => {
   const h = await opened('xray-pattn');
-  h.actionOf(h.card('26.12.20')).click();
+  h.actionOf(h.card('26.12.25')).click();
   await flush();
   h.picker.close();
   h.runTimers();
@@ -668,9 +668,9 @@ test('M3: while another install runs — another core in this window, or another
   await h.answerVersions(answer({ component: 'sing-box', installed: '1.14.2' }));
   const note = h.modal().one('cv-other');
   assert.equal(note.hidden, false);
-  assert.equal(note.textContent, tt('cv.otherInstall', { core: 'Xray-PattN', v: 'v26.12.20' }));
+  assert.equal(note.textContent, tt('cv.otherInstall', { core: 'Xray-PattN', v: 'v26.12.25' }));
   assert.ok(h.cards().every((c) => h.actionOf(c).disabled));
-  h.pending.install.shift().resolve({ ok: true, component: 'xray-pattn', tag: 'v26.12.20', version: '26.12.20', assets: {}, tunAvailable: true, xrayReady: true });
+  h.pending.install.shift().resolve({ ok: true, component: 'xray-pattn', tag: 'v26.12.25', version: '26.12.25', assets: {}, tunAvailable: true, xrayReady: true });
   await flush();
   assert.equal(h.modal().one('cv-other').hidden, true, 'free once it ended');
   assert.ok(h.cards().every((c) => !h.actionOf(c).disabled));

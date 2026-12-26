@@ -382,7 +382,12 @@ data class AppSettings(
     // (ConfigBuilder.GROUP_PROBE_CHOICES: 10, 30 or 60; plan 06 O8, the
     // owner's OQ-28). 30 here — the desktop's is 10 — so the phone's battery
     // pays a third of the probes. Read by the next connect (SettingsApply).
-    val groupProbeSeconds: Int = ConfigBuilder.GROUP_PROBE_DEFAULT
+    val groupProbeSeconds: Int = ConfigBuilder.GROUP_PROBE_DEFAULT,
+    // The person's own decoy names and ready-made values on the editor's dialMode
+    // card (DialModeBuilder.ownNames / ownPresets clean them): offered there,
+    // never part of a connection.
+    val dialModeNames: List<String> = emptyList(),
+    val dialModePresets: List<DialModePreset> = emptyList()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("socksPort", socksPort); put("httpPort", httpPort); put("apiPort", apiPort); put("portsMoved", true)
@@ -399,6 +404,7 @@ data class AppSettings(
         put("ipv6", ipv6); put("autoConnect", autoConnect); put("autoUpdateSubs", autoUpdateSubs); put("autoUpdateInterval", autoUpdateInterval)
         put("lang", lang)
         put("groupProbeSeconds", groupProbeSeconds)
+        put("dialModeNames", JSONArray(dialModeNames)); put("dialModePresets", JSONArray(dialModePresets.map { p: DialModePreset -> p.toJson() }))
     }
     companion object {
         /** The DoH endpoint of a public resolver the old store may have listed as a plain address. */
@@ -474,7 +480,9 @@ data class AppSettings(
                 autoUpdateSubs = o.optBoolean("autoUpdateSubs", d.autoUpdateSubs),
                 autoUpdateInterval = o.optInt("autoUpdateInterval", d.autoUpdateInterval),
                 lang = o.optString("lang", d.lang),
-                groupProbeSeconds = o.optInt("groupProbeSeconds", d.groupProbeSeconds)
+                groupProbeSeconds = o.optInt("groupProbeSeconds", d.groupProbeSeconds),
+                dialModeNames = DialModeBuilder.ownNames(strList(o.optJSONArray("dialModeNames"))),
+                dialModePresets = DialModeBuilder.ownPresets(DialModePreset.listFrom(o.optJSONArray("dialModePresets")))
             )
         }
     }

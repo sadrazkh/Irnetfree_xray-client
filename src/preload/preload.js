@@ -108,6 +108,8 @@ contextBridge.exposeInMainWorld('api', {
   pingReal: (id) => ipcRenderer.invoke('ping:real', id),
   pingRealMany: (ids) => ipcRenderer.invoke('ping:realMany', ids),
   pingUpload: (id) => ipcRenderer.invoke('ping:upload', id),
+  // one dialMode measured for the server in the editor, nothing saved: { id, fields, dialMode } → { ok, ms, error, why? }
+  tryDialMode: (req) => ipcRenderer.invoke('dialmode:try', req),
   checkIp: (viaProxy) => ipcRenderer.invoke('ip:check', viaProxy),
 
   // xray binary

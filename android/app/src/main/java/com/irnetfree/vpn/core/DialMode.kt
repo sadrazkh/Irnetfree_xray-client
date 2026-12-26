@@ -24,7 +24,7 @@ import org.json.JSONObject
  * with `oob4`/`oob6` (`ttl4`/`ttl6`), each at most once; Decoy222 stands alone
  * and at most once.
  *
- * Decoy222 has two grammars (the desktop's D-051):
+ * Decoy222 has three grammars (the desktop's D-051, D-053):
  *
  *   26.12.14–26.12.15  Decoy222.[strict.][<method>.]<drop>.<name>
  *       method clienthello (the default), fullhello, hellostart, hostname, hex;
@@ -37,18 +37,25 @@ import org.json.JSONObject
  *       refuses them). embed takes auto or a TTL only. transmitfile is Windows'
  *       (the core reads it anywhere and does nothing with it here). A hex decoy
  *       may start with 0x.
+ *   26.12.25 and newer the same with [cut3|cut4.] before the method: how the real
+ *       hello is cut into TLS records — cut4 (the default) always cuts its server
+ *       name too, cut3 only when the name comes after the first cut. With hello or
+ *       hex only; cut1 and cut2 are refused. 26.12.20 reads the word as the
+ *       name's first label ("cut4.chatgpt.com"), so it is left out there.
  *
  * A value either grammar takes is taken here ([parse]), and [forVersion] writes
  * it the way the core that runs reads it, at the last step (CoreCompat): a
  * 26.12.15-style value on 26.12.20 (hellostart / hostname → swap, auto-ipopt →
  * auto), a 26.12.20-style one on 26.12.15 where it can be said there (hello →
  * clienthello, swap → fullhello, the default drop said, transmitfile and 0x left
- * out). get, post and embed have no older form: they need 26.12.20
- * ([decoyNeed]). <name> is a host name — never an IP literal, letters, digits,
+ * out), a cut left out before 26.12.25. get, post and embed have no older form:
+ * they need 26.12.20 ([decoyNeed]). <name> is a host name — never an IP literal, letters, digits,
  * `-` and `.` only, no empty label; the hex method's is the decoy's own bytes,
  * 6 bytes or more.
  *
- * The APK bundles Xray-PattN 26.12.20 (fetch-libs.sh), so every family runs on
+ * The editor's builder — a value in parts, and back — is DialModeBuilder.kt.
+ *
+ * The APK bundles Xray-PattN 26.12.25 (fetch-libs.sh), so every family runs on
  * it; any dialMode moves a connection onto it (EngineChoice.needsPattn). What
  * the core would refuse, or silently not do, is refused here by name instead:
  * in the editor ([draftRefusal], ServerFields.validate), at a connect
@@ -85,8 +92,10 @@ object DialMode {
     const val SINCE_DECOY = "26.12.14"
     /** Decoy222's second grammar, and get / post / embed. */
     const val SINCE_DECOY2 = "26.12.20"
+    /** Decoy222's cut3 / cut4 word; a Decoy222 without one runs on any of them. */
+    const val SINCE_CUT = "26.12.25"
     /** The same by family, as the desktop's SINCE names them. */
-    val SINCE: Map<String, String> = mapOf("oob" to SINCE_OOB, "ttl" to SINCE_TTL, "decoy" to SINCE_DECOY, "decoy2" to SINCE_DECOY2)
+    val SINCE: Map<String, String> = mapOf("oob" to SINCE_OOB, "ttl" to SINCE_TTL, "decoy" to SINCE_DECOY, "decoy2" to SINCE_DECOY2, "cut" to SINCE_CUT)
     /** Decoy222's methods from 26.12.20 (decoy.go methods); the first is the default. */
     val METHODS: List<String> = listOf("hello", "swap", "hex", "get", "post", "embed")
     /** 26.12.15's names that 26.12.20 still reads (decoy.go methods' `old`). */
@@ -95,6 +104,11 @@ object DialMode {
     val GONE_METHODS: Map<String, String> = mapOf("hellostart" to "swap", "hostname" to "swap")
     /** Decoy222's drops by name from 26.12.20 (decoy.go dropWords); a TTL 1–255 is the other kind. */
     val DROPS: List<String> = listOf("auto", "ipopt", "md5")
+    /** How the real hello is cut into TLS records, from 26.12.25 (decoy.go cutWords); none said is cut4. */
+    val CUTS: List<String> = listOf("cut3", "cut4")
+    /** The cuts the core refuses by name, and the methods that take one (decoy.go Parse). */
+    val GONE_CUTS: List<String> = listOf("cut1", "cut2")
+    val CUT_METHODS: List<String> = listOf("hello", "hex")
     /** 26.12.15's drop that 26.12.20 refuses: its `auto` falls back to ipopt and md5 itself. */
     val GONE_DROPS: Map<String, String> = mapOf("auto-ipopt" to "auto")
     /** 26.12.15's grammar: its methods (clienthello the default) and drops (decoy.go methodNames / dropNames). */
@@ -116,11 +130,12 @@ object DialMode {
      * post, embed; hellostart and hostname kept as they are); [drop] auto,
      * ipopt, md5, auto-ipopt or "ttl" ([ttl]); [name] the decoy SNI, lower-cased,
      * or [hex] its bytes; [grammar] "both", "new" (26.12.20 only) or "old"
-     * (26.12.15 only: hellostart, hostname, auto-ipopt); [said] the words as written.
+     * (26.12.15 only: hellostart, hostname, auto-ipopt); [said] the words as written;
+     * [cut] "cut3", "cut4" or "" when none is said.
      */
     data class Decoy(
         val strict: Boolean, val method: String, val drop: String, val ttl: Int = 0, val name: String = "", val hex: String = "",
-        val transmitFile: Boolean = false, val grammar: String = "both", val said: Said = Said()
+        val transmitFile: Boolean = false, val grammar: String = "both", val said: Said = Said(), val cut: String = ""
     )
 
     /**
@@ -218,11 +233,15 @@ object DialMode {
         return Decoy(strict, method, drop, ttl, name = rest.lowercase(), said = said)
     }
 
-    /** What follows `Decoy222.` as 26.12.20's decoy.Parse reads it, step for step, or null ([Decoy.grammar] left as "both"). */
+    /**
+     * What follows `Decoy222.` as 26.12.25's decoy.Parse reads it, step for step
+     * (26.12.20's is the same without the cut), or null ([Decoy.grammar] left as "both").
+     */
     fun parseNew(spec: String): Decoy? {
         var (word, rest) = cut(spec)
         var strict = false
         var transmitFile = false
+        var cutWord = ""
         var method = METHODS[0]
         var drop = "auto"
         var ttl = 0
@@ -236,12 +255,17 @@ object DialMode {
             transmitFile = true
             val c = cut(rest); word = c.first; rest = c.second
         }
-        if ((word == "hellostart" || word == "hostname") && rest.contains('.')) return null
+        if (word in CUTS && rest.contains('.')) {
+            cutWord = word
+            val c = cut(rest); word = c.first; rest = c.second
+        }
+        if ((word in GONE_CUTS || word == "hellostart" || word == "hostname") && rest.contains('.')) return null
         val m = if (word in METHODS) word else ALIASES[word]
         if (m != null && (m == "hex" || rest.contains('.'))) {
             method = m; methodWord = word
             val c = cut(rest); word = c.first; rest = c.second
         }
+        if (cutWord.isNotEmpty() && method !in CUT_METHODS) return null
         var name = word
         var explicitDrop = false
         if (rest.isNotEmpty()) {
@@ -262,14 +286,14 @@ object DialMode {
         val said = Said(methodWord, dropWord, name)
         if (method == "hex") {
             val h = hexBytes(if (name.startsWith("0x")) name.substring(2) else name) ?: return null
-            return Decoy(strict, method, drop, ttl, hex = h, transmitFile = transmitFile, said = said)
+            return Decoy(strict, method, drop, ttl, hex = h, transmitFile = transmitFile, said = said, cut = cutWord)
         }
         if (!validName(name) || (!explicitDrop && !name.contains('.'))) return null
-        return Decoy(strict, method, drop, ttl, name = name.lowercase(), transmitFile = transmitFile, said = said)
+        return Decoy(strict, method, drop, ttl, name = name.lowercase(), transmitFile = transmitFile, said = said, cut = cutWord)
     }
 
     /**
-     * What follows `Decoy222.`, read by either grammar — 26.12.20's first — or
+     * What follows `Decoy222.`, read by either grammar — the newest first — or
      * null when neither core takes it. [Decoy.method] in 26.12.20's words where
      * it has one (an old-only value keeps hellostart / hostname).
      */
@@ -289,12 +313,26 @@ object DialMode {
     /** Does this text name Decoy222 at all (the core's own test before it parses: CheckDialMode)? */
     fun namesDecoy(v: String?): Boolean = (v ?: "").lowercase().contains(DECOY.lowercase())
 
-    /** A parsed decoy in 26.12.20's grammar, its gone words replaced. */
+    /**
+     * A parsed decoy written in 26.12.20's grammar: its gone words replaced, no
+     * cut (that core reads the word as a name's label). Where leaving the cut out
+     * would make the core read the next word as something else
+     * ("cut4.strict.a.example" names strict.a.example), the method and the drop
+     * are said.
+     */
     private fun writeNew(d: Decoy): String {
-        val method = GONE_METHODS[d.said.method] ?: d.said.method
-        val drop = GONE_DROPS[d.said.drop] ?: d.said.drop
-        return listOf(DECOY, if (d.strict) "strict" else "", method, drop, d.said.text).filter { p: String -> p.isNotEmpty() }.joinToString(".")
+        val said = joinNew(d, GONE_METHODS[d.said.method] ?: d.said.method, GONE_DROPS[d.said.drop] ?: d.said.drop)
+        if (d.cut.isEmpty()) return said
+        val back = parseNew(said.substring(DECOY.length + 1))
+        if (back != null && back.strict == d.strict && back.transmitFile == d.transmitFile && back.method == d.method &&
+            back.drop == d.drop && back.name == d.name) return said
+        return joinNew(d, d.method, if (d.drop == "ttl") d.ttl.toString() else d.drop)
     }
+
+    /** [d]'s parts in 26.12.20's order, with these words for its method and drop ("" left out). */
+    private fun joinNew(d: Decoy, method: String, drop: String): String =
+        listOf(DECOY, if (d.strict) "strict" else "", if (d.transmitFile) "transmitfile" else "", method, drop, d.said.text)
+            .filter { p: String -> p.isNotEmpty() }.joinToString(".")
 
     /** A parsed 26.12.20 decoy in 26.12.15's grammar, or null when it has none (get, post, embed). */
     private fun writeOld(d: Decoy): String? {
@@ -315,9 +353,9 @@ object DialMode {
      * A dialMode written the way Xray-PattN [version] reads it: its Decoy222
      * part in that core's grammar where the other one wrote it (see the top);
      * anything else, a value neither grammar reads, a version not read or one
-     * older than [SINCE_DECOY] — as it is. A part with no form there (get, post
-     * or embed below 26.12.20) is left as it is too. Only what reads back in the
-     * target grammar is written.
+     * older than [SINCE_DECOY] — as it is. A cut is left out below [SINCE_CUT]. A
+     * part with no form there (get, post or embed below 26.12.20) is left as it is
+     * too. Only what reads back in the target grammar is written.
      */
     fun forVersion(v: String?, version: String?): String {
         val s = v ?: ""
@@ -326,7 +364,9 @@ object DialMode {
         if (p.bad != null) return s
         val d = p.decoy ?: return s
         val neu = !CoreCompat.below(version, SINCE_DECOY2)
-        if (if (neu) d.grammar != "old" else d.grammar != "new") return s
+        val uncut = d.cut.isNotEmpty() && CoreCompat.below(version, SINCE_CUT)
+        val asItIs = if (neu) d.grammar != "old" && !uncut else d.grammar != "new"
+        if (asItIs) return s
         val said = (if (neu) writeNew(d) else writeOld(d)) ?: return s
         val back = said.substring(DECOY.length + 1)
         val ok = if (neu) parseNew(back) else parseOld(back)

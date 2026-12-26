@@ -132,6 +132,7 @@
     pingReal: (id) => invoke('ping:real', id),
     pingRealMany: (ids) => invoke('ping:realMany', ids),
     pingUpload: (id) => invoke('ping:upload', id),
+    tryDialMode: (req) => invoke('dialmode:try', req),
     cityArt: (code, name, night) => invoke('city:art', { code, name, night }),
     checkIp: (viaProxy) => invoke('ip:check', viaProxy),
 

@@ -6,7 +6,7 @@
  * with (android/scripts/fetch-libs.sh) and the sing-box lines CI runs on a real
  * TUN (.github/workflows/test.yml). A core bumped on one side only fails here.
  * A difference that is meant (or not yet decided) is a waiver in the fixture,
- * with its reason and both values — KI-008 is the one today.
+ * with its reason and both values — none today (KI-008 was the last, until v1.51.0).
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');

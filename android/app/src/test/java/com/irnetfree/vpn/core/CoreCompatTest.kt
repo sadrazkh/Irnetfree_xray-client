@@ -135,6 +135,18 @@ class CoreCompatTest {
         assertEquals(notes.toString(), 1, notes.size)
         assertTrue(notes[0], notes[0].startsWith("dialMode of proxy is sent as \"Decoy222.swap.auto.www.example.com\" (saved as \"Decoy222.hostname.auto.www.example.com\")"))
         assertTrue(CoreCompat.compatNotes(dial("Decoy222.chatgpt.com"), "26.12.20").isEmpty())
+        // 26.12.25's cut: kept there (and on an unread version: the APK's, the newest), left out before it, and the log says which
+        val withCut = dial("Decoy222.cut3.auto.www.example.com")
+        for (v in listOf("26.12.25", "v27.1.1", "")) {
+            assertSame(v, withCut, CoreCompat.adaptForCore(withCut, v))
+            assertTrue(v, CoreCompat.compatNotes(withCut, v).isEmpty())
+        }
+        for (v in listOf("26.12.20", "26.12.22", "26.12.15")) assertEquals(v, "Decoy222.auto.www.example.com", dialOf(CoreCompat.adaptForCore(withCut, v)))
+        assertEquals(listOf("dialMode of proxy is sent as \"Decoy222.auto.www.example.com\" (saved as \"Decoy222.cut3.auto.www.example.com\"): cut3 is Xray-PattN 26.12.25's and newer"),
+            CoreCompat.compatNotes(withCut, "26.12.20"))
+        val older = CoreCompat.compatNotes(withCut, "26.12.15")
+        assertEquals(older.toString(), 1, older.size)
+        assertTrue(older[0], older[0].contains("Xray-PattN 26.12.20 changed Decoy222's words"))
         // beside the server's own shape, both are written
         val nested = outs(VLESS_NESTED); first(nested).getJSONObject("streamSettings").put("sockopt", JSONObject().put("dialMode", "Decoy222.hostname.auto.www.example.com"))
         val both = first(CoreCompat.adaptForCore(nested, "26.12.20"))
@@ -222,7 +234,7 @@ class CoreCompatTest {
                 o.getJSONObject("settings").getJSONObject("multiplex")))
             assertEquals(v, UUID, o.getJSONObject("settings").getString("id"))
         }
-        // the official core the APK carries (26.11.9) still reads the outbound's mux
+        // the official core up to 26.11.23 (the APK's until v1.51.0 was 26.11.9) still reads the outbound's mux
         for (v in listOf("26.11.23", "Lib v37, Xray-core v26.11.9")) {
             val o = first(CoreCompat.adaptForCore(outs(VLESS_NESTED, MUX), v))
             assertTrue(v, Canon.same(MUX, o.getJSONObject("mux")))

@@ -5,19 +5,22 @@
  * app's src/renderer/dialMode.js held against Xray-PattN itself, string for
  * string, in the `decoy222` CI job:
  *
- *  - Xray-PattN 26.12.20 and newer: `xray tls decoy222 <dialMode>` says whether
- *    the value is valid and how it reads it (strict, transmitfile, method, drop,
- *    the decoy name). Every string of the corpus below goes through it and
+ *  - Xray-PattN 26.12.25 and newer: `xray tls decoy222 <dialMode>` says whether
+ *    the value is valid and how it reads it (strict, transmitfile, cuts, method,
+ *    drop, the decoy name). Every string of the corpus below goes through it and
  *    through dialMode.parse; a value valid to one and not the other, or read
  *    another way, fails the run.
  *  - Xray-PattN 26.12.14–26.12.15 (no such command): `xray run -test` on a
  *    config carrying the value — its load checks the dialMode (CheckDialMode);
  *    a sample of the corpus.
+ *  - Xray-PattN 26.12.20–26.12.22 (the second grammar, no cut3 / cut4: it reads
+ *    the word as part of the name, D-053): what forVersion writes for it, it
+ *    reads as the app reads the value itself — less the cut.
  *  - and what dialMode.forVersion writes for each core, that core takes: a
  *    26.12.15-style value on 26.12.20, a 26.12.20-style one on 26.12.15 (but
  *    get / post / embed, which have no older form).
  *
- * Usage: node scripts/decoy-grammar.js <xray-pattn ≥ 26.12.20> [<xray-pattn 26.12.14–26.12.15>]
+ * Usage: node scripts/decoy-grammar.js <xray-pattn ≥ 26.12.25> [<xray-pattn 26.12.14–26.12.15>] [<xray-pattn 26.12.20–26.12.22>]
  * Linux (26.12.15 refuses Decoy222 at load anywhere else). Starts no proxy,
  * opens no socket: `tls decoy222` without -addr and `run -test` only read.
  */
@@ -40,6 +43,14 @@ function corpus() {
     for (const m of methods) for (const n of names) out.add(`Decoy222.${p}${t}${m}${d}${n}`);
     for (const h of hexes) out.add(`Decoy222.${p}${t}hex.${d}${h}`);
   }
+  // 26.12.25's cuts, with every method — hello and hex alone take one — and the two words it refuses
+  for (const c of ['cut3.', 'cut4.', 'cut1.', 'cut2.']) for (const p of pre) for (const t of tf) for (const d of ['', 'auto.', 'md5.', '17.']) {
+    for (const m of methods) for (const n of ['chatgpt.com', 'localhost']) out.add(`Decoy222.${p}${t}${c}${m}${d}${n}`);
+    for (const h of hexes.slice(1, 3)) out.add(`Decoy222.${p}${t}${c}hex.${d}${h}`);
+  }
+  for (const s of ['Decoy222.cut4.com', 'Decoy222.cut1.com', 'Decoy222.cut5.a.example', 'Decoy222.CUT3.a.example', 'Decoy222.cut3', 'Decoy222.cut3.cut4.a.example', 'Decoy222.cut3.cut1.a.example',
+    'Decoy222.hello.cut4.a.example', 'Decoy222.auto.cut1.a.example', 'Decoy222.cut4.strict.a.example', 'Decoy222.cut4.transmitfile.a.example', 'Decoy222.cut4.strict.auto.a.example',
+    'Decoy222.cut3.transmitfile.md5.a.example', 'Decoy222.strict.cut4.strict.17.a.example']) out.add(s);
   for (const s of ['Decoy222.transmitfile.com', 'Decoy222.hostname.com', 'Decoy222.swap.com', 'Decoy222.99999999999999999999.a.example',
     'Decoy222.auto', 'Decoy222.strict', 'Decoy222.chatgpt', 'decoy222.auto.a.example', 'Decoy222.transmitfile.strict.auto.a.example',
     'Decoy222.clienthello.hostname.auto.a.example', 'Decoy222.1.2.3.4', 'Decoy222.hex.auto', 'Decoy222.embed', 'Decoy222.auto-ipopt',
@@ -47,14 +58,14 @@ function corpus() {
   return [...out];
 }
 
-/** What the app reads of a value in one grammar ('new' for ≥ 26.12.20, 'old' for 26.12.14–15), in `tls decoy222`'s words; null: refused. */
+/** What the app reads of a value in one grammar ('new' for ≥ 26.12.25, 'old' for 26.12.14–15), in `tls decoy222`'s words; null: refused. */
 function appReads(v, grammar) {
   const p = DM.parse(v);
   if (!p || p.bad || !p.decoy) return null;
   const d = p.decoy;
   if (d.grammar !== 'both' && d.grammar !== grammar) return null;
   return {
-    strict: d.strict, transmitfile: grammar === 'new' && d.transmitFile, method: d.method,
+    strict: d.strict, transmitfile: grammar === 'new' && d.transmitFile, cut: d.cut || '', method: d.method,
     drop: d.drop === 'ttl' ? 'ttl ' + d.ttl : d.drop, name: d.method === 'hex' ? '' : d.name
   };
 }
@@ -63,8 +74,11 @@ function appReads(v, grammar) {
 function coreSays(stdout) {
   const line = (k) => { const m = new RegExp(`^${k}: (.*)$`, 'm').exec(stdout); return m ? m[1].trim() : ''; };
   if (line('dialMode') !== 'valid') return null;
+  // the cuts in the core's own sentence (decoy.go cutWords); no line without one
+  const cuts = line('cuts');
   return {
-    strict: line('strict') === 'true', transmitfile: line('transmitfile').startsWith('true'), method: line('method'),
+    strict: line('strict') === 'true', transmitfile: line('transmitfile').startsWith('true'),
+    cut: !cuts ? '' : /only when/.test(cuts) ? 'cut3' : /always/.test(cuts) ? 'cut4' : cuts, method: line('method'),
     drop: line('drop'), name: line('decoy name')
   };
 }
@@ -112,15 +126,15 @@ async function loads(bin, dialMode, dir, k) {
 }
 
 async function main() {
-  const [newBin, oldBin] = process.argv.slice(2);
-  if (!newBin) { console.error('usage: node scripts/decoy-grammar.js <xray-pattn ≥ 26.12.20> [<xray-pattn 26.12.14–26.12.15>]'); process.exit(2); }
+  const [newBin, oldBin, midBin] = process.argv.slice(2);
+  if (!newBin) { console.error('usage: node scripts/decoy-grammar.js <xray-pattn ≥ 26.12.25> [<xray-pattn 26.12.14–26.12.15>] [<xray-pattn 26.12.20–26.12.22>]'); process.exit(2); }
   const bad = [];
   const all = corpus();
   const nv = await versionOf(newBin);
   console.log(`corpus: ${all.length} strings · new core ${nv || '?'}${oldBin ? '' : ' (no old core given)'}`);
-  if (!nv || DM.SINCE.decoy2 && /^\d/.test(nv) && cmp(nv, DM.SINCE.decoy2) < 0) { console.error(`the first core must be Xray-PattN ${DM.SINCE.decoy2} or newer (it says "${nv}")`); process.exit(2); }
+  if (!nv || cmp(nv, DM.SINCE.cut) < 0) { console.error(`the first core must be Xray-PattN ${DM.SINCE.cut} or newer (it says "${nv}")`); process.exit(2); }
 
-  // 26.12.20: every string, as `tls decoy222` reads it
+  // the newest: every string, as `tls decoy222` reads it
   let valid = 0;
   await pool(all, 8, async (v) => {
     const r = await run(newBin, ['tls', 'decoy222', v]);
@@ -131,7 +145,7 @@ async function main() {
   });
   console.log(`${nv}: ${valid} valid, ${all.length - valid} refused`);
 
-  // what forVersion writes for 26.12.20, 26.12.20 takes — the load itself on a sample too
+  // what forVersion writes for the newest, it takes — the load itself on a sample too
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'irnf-decoy-grammar-'));
   try {
     const appValid = all.filter((v) => { const p = DM.parse(v); return p && !p.bad && p.decoy; });
@@ -146,6 +160,23 @@ async function main() {
       if (ok !== !!appReads(v, 'new')) bad.push(`${nv} run -test ${ok ? 'loads' : 'refuses'} ${JSON.stringify(v)}, the app ${appReads(v, 'new') ? 'takes' : 'refuses'} it`);
     });
     console.log(`${nv}: forVersion of ${appValid.length} values taken back; run -test on ${sample.length}`);
+
+    // 26.12.20–22: a value written for it is read there as the app reads the value, without its cut
+    if (midBin) {
+      const mv = await versionOf(midBin);
+      if (!mv || cmp(mv, DM.SINCE.decoy2) < 0 || cmp(mv, DM.SINCE.cut) >= 0) { console.error(`the third core must be Xray-PattN ${DM.SINCE.decoy2}–26.12.24 (it says "${mv}")`); process.exit(2); }
+      const cuts = appValid.filter((v) => DM.parse(v).decoy.cut);
+      const toMid = cuts.concat(appValid.filter((v, i) => !DM.parse(v).decoy.cut && i % 4 === 0));
+      await pool(toMid, 8, async (v) => {
+        const w = DM.forVersion(v, mv);
+        const r = await run(midBin, ['tls', 'decoy222', w]);
+        const core = r.code === 0 ? coreSays(r.stdout) : null;
+        const app = appReads(w, 'new'), meant = appReads(v, 'new');
+        if (!same(core, app)) bad.push(`${mv} reads forVersion(${JSON.stringify(v)}) = ${JSON.stringify(w)} as ${JSON.stringify(core)}, the app as ${JSON.stringify(app)}`);
+        else if (meant && !same(core, Object.assign({}, meant, { cut: '' }))) bad.push(`${mv}: ${JSON.stringify(v)} became ${JSON.stringify(w)}, read as ${JSON.stringify(core)} instead of ${JSON.stringify(meant)}`);
+      });
+      console.log(`${mv}: forVersion of ${toMid.length} values (${cuts.length} with a cut) read as they were meant`);
+    }
 
     // 26.12.14–15: run -test on a sample; forVersion's old form loads
     if (oldBin) {

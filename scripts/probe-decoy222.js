@@ -32,6 +32,7 @@
  *                    captures — so the reader sees hellos at all;
  *   ttl (2)          at the DPI's hop: a decoy ClientHello naming allowed.example on the
  *   strict (3)       real hello's flow, at ISN + 1, BEFORE every segment that carries
+ *   cut3 (2)         (cut3: Xray-PattN 26.12.25 and newer alone)
  *   auto (→ 2)       the real hello's bytes, with the TTL asked for (auto: 2; and its SYN
  *                    probes on the wire, the low ones dying before the server); the real
  *                    hello with the default TTL; at the server's link: allowed.example
@@ -51,6 +52,8 @@
  *                    ipopt, then md5, when no TTL works: both rounds then see a decoy with
  *                    IP options or an MD5 option at the default TTL, the core names the
  *                    drop it used, and the page answers — strict has a decoy to send.
+ * From Xray-PattN 26.12.25 (NAME_CUT_SINCE) the real name is cut across two TLS records:
+ * in every far round but cut3's, no segment at the DPI's hop holds it whole.
  * md5 and ipopt are skipped, with the reason, when the core itself says it sent the hello
  * unchanged (the runner's kernel refused the option) or nft is missing; the TTL rounds are
  * never skipped.
@@ -78,8 +81,10 @@ const P = { socks: BASE, page: BASE + 1 };
 const APP_PORTS = [10808, 10809, 10085, 30808, 30809, 30085];
 const TLS_PORT = 443;   // inside the servers' namespaces: the port a real server would have
 const DECOY_SINCE = '26.12.14';
-/** Xray-PattN 26.12.20 and newer: auto with no usable TTL falls back to ipopt, then md5 (decoy.go), instead of sending the hello unchanged. */
+/** Xray-PattN 26.12.20 and newer: auto with no usable TTL falls back to ipopt or md5 (decoy.go; md5 first from 26.12.25), instead of sending the hello unchanged. */
 const AUTO_FALLBACK_SINCE = '26.12.20';
+/** Xray-PattN 26.12.25 and newer: the real name is cut across two TLS records (cut4, the default), and cut3 / cut4 say so. */
+const NAME_CUT_SINCE = '26.12.25';
 /** The core under test (x.y.z), set by main from its banner. */
 let CORE = '';
 const REAL = 'real.example';
@@ -129,13 +134,15 @@ const NFT_RULES = [
 
 /**
  * The rounds, in order. `ttl` is the TTL the decoy must leave with (auto: the far server's
- * 4 hops less the margin); `far` false is the server in r2, 2 hops away.
+ * 4 hops less the margin); `far` false is the server in r2, 2 hops away; `since` the first
+ * core that reads the round's words.
  */
 const ROUNDS = [
   { id: 'control', mode: '', far: true },
   { id: 'ttl', mode: `Decoy222.2.${DECOY}`, far: true, ttl: 2 },
   { id: 'strict', mode: `Decoy222.strict.3.${DECOY}`, far: true, ttl: 3 },
   { id: 'auto', mode: `Decoy222.auto.${DECOY}`, far: true, ttl: SERVER_HOPS - AUTO_MARGIN, auto: true },
+  { id: 'cut3', mode: `Decoy222.cut3.2.${DECOY}`, far: true, ttl: 2, since: NAME_CUT_SINCE },
   { id: 'md5', mode: `Decoy222.md5.${DECOY}`, far: true, md5: true },
   { id: 'ipopt', mode: `Decoy222.ipopt.${DECOY}`, far: true, ipopt: true },
   { id: 'near', mode: `Decoy222.auto.${DECOY}`, far: false },
@@ -424,10 +431,11 @@ function readFlow(flow) {
  * (readFlow), `main` the first that starts with a ClientHello (or else the first with
  * any data), the client's SYNs, how many segments carried data, and `raw`, every
  * segment whose payload holds the decoy name's bytes anywhere (whatever the reader made
- * of it: what must never reach the server).
+ * of it: what must never reach the server), and `whole`, every one that holds the real
+ * name's bytes in one piece (none once it is cut across two TLS records).
  */
-function analyze(packets, port, decoyName) {
-  const name = Buffer.from(decoyName);
+function analyze(packets, port, decoyName, realName = REAL) {
+  const name = Buffer.from(decoyName), real = Buffer.from(realName);
   const toPort = packets.filter((p) => p.dport === port);
   const flows = flowsOf(toPort).map(readFlow);
   return {
@@ -436,7 +444,8 @@ function analyze(packets, port, decoyName) {
     syns: toPort.filter((p) => p.syn),
     dataFlows: flows.filter((f) => f.data > 0).length,
     dataSegs: toPort.filter((p) => p.len > 0).length,
-    raw: toPort.filter((p) => p.len > 0 && p.payload.includes(name))
+    raw: toPort.filter((p) => p.len > 0 && p.payload.includes(name)),
+    whole: toPort.filter((p) => p.len > 0 && p.payload.includes(real))
   };
 }
 
@@ -647,6 +656,9 @@ function checkDecoy(r, g) {
   if (r.ipopt) gate(d.ipOptions && d.ttl === DEFAULT_TTL, `${L}: the decoy carries IPv4 options and the default TTL`, segText(d));
   const odd = f.carriers.filter((s) => s.ttl !== DEFAULT_TTL || s.md5 || s.ipOptions);
   gate(!odd.length, `${L}: the real hello went with the default TTL (${DEFAULT_TTL}), no MD5 option, no IP options`, odd.map(segText).join(', '));
+  if (CORE && cmpVersion(CORE, NAME_CUT_SINCE) >= 0 && r.id !== 'cut3') {
+    gate(!g.dpi.whole.length, `${L}: no segment at the DPI’s hop holds ${REAL} whole — it is cut across two TLS records (${NAME_CUT_SINCE})`, g.dpi.whole.map((x) => `#${x.i} ${x.len} B`).join(', '));
+  }
   const s = g.srv.main;
   if (r.md5) {
     const sd = s && s.decoys.find((x) => x.name === DECOY);
@@ -734,6 +746,7 @@ async function main() {
     for (const r of ROUNDS) {
       console.log(`\n## ${r.id}: ${r.mode ? `dialMode "${r.mode}"` : 'no dialMode'} → the ${r.far ? 'server' : 'near server'} ${r.far ? IP_S : IP_R2}:${TLS_PORT}`);
       if (r.ipopt && ipoptNote) { skip(`${r.id}: the decoy and its drop`, ipoptNote); continue; }
+      if (r.since && CORE && cmpVersion(CORE, r.since) < 0) { skip(`${r.id}: the round`, `Xray-PattN ${CORE} reads its words as a name; ${r.since} and newer`); continue; }
       const g = await round(r);
       for (const l of g.said.slice(0, 8)) console.log(`    [client] ${l}`);
       if (r.id === 'control') checkControl(g);
@@ -763,6 +776,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  BASE, P, APP_PORTS, TLS_PORT, DECOY_SINCE, AUTO_FALLBACK_SINCE, REAL, DECOY, SERVER_HOPS, NEAR_HOPS, AUTO_NEAREST, AUTO_MARGIN, ROUNDS, LINKS, ROUTES, NFT_RULES,
+  BASE, P, APP_PORTS, TLS_PORT, DECOY_SINCE, AUTO_FALLBACK_SINCE, NAME_CUT_SINCE, REAL, DECOY, SERVER_HOPS, NEAR_HOPS, AUTO_NEAREST, AUTO_MARGIN, ROUNDS, LINKS, ROUTES, NFT_RULES,
   hasDecoy222, clientConfig, serverConfig, helloName, parseHello, clientHelloSni, decoyName, tcpOptionKinds, readPcap, flowsOf, readFlow, analyze, seqDiff
 };

@@ -39,7 +39,7 @@ const PORTS = { socksPort: 41081, httpPort: 41082, apiPort: 41083 };
 /* ------------------------------ the core's grammar ------------------------------ */
 
 test('DialMode.parse reads what Xray-PattN reads: oob/ttl lists with _, their 4/6 forms, ; between options, Decoy222 alone', () => {
-  assert.deepEqual(DM.SINCE, { oob: '26.10.27', ttl: '26.11.30', decoy: '26.12.14', decoy2: '26.12.20' });
+  assert.deepEqual(DM.SINCE, { oob: '26.10.27', ttl: '26.11.30', decoy: '26.12.14', decoy2: '26.12.20', cut: '26.12.25' });
   assert.equal(DM.parse(''), null);
   assert.equal(DM.parse('   '), null);
   assert.deepEqual(DM.parse('oob.0,0'), { oob: [{ family: '', steps: [0, 0] }], ttl: [], decoy: null });
@@ -57,8 +57,8 @@ test('DialMode.parse reads what Xray-PattN reads: oob/ttl lists with _, their 4/
   ]) assert.equal((DM.parse(v) || {}).bad, bad, v);
 });
 
-/** A parsed Decoy222 without the words it was written in (forVersion's business). */
-const decoyOf = (v) => { const d = Object.assign({}, DM.parse(v).decoy); delete d.words; return d; };
+/** A parsed Decoy222 without the words it was written in (forVersion's business), and without a cut that is none. */
+const decoyOf = (v) => { const d = Object.assign({}, DM.parse(v).decoy); delete d.words; if (!d.cut) delete d.cut; return d; };
 
 test('Decoy222\'s parts as decoy.Parse reads them, both grammars: 26.12.15\'s [strict.][method.]<drop>.<name> and 26.12.20\'s [strict.][transmitfile.][method.][drop.]<name>', () => {
   assert.deepEqual(decoyOf(DECOY), { strict: false, transmitFile: false, method: 'hello', drop: 'auto', name: 'chatgpt.com', grammar: 'both' });
@@ -102,6 +102,54 @@ test('Decoy222\'s parts as decoy.Parse reads them, both grammars: 26.12.15\'s [s
   assert.deepEqual(['decoy', 'alone', 'twice', 'list', 'unknown'].map(DM.reasonKey),
     ['edit.err.dialModeDecoy', 'edit.err.dialModeAlone', 'edit.err.dialModeTwice', 'edit.err.dialMode', 'edit.err.dialMode']);
   assert.equal(DM.namesDecoy('decoy222.x'), true, 'CheckDialMode looks for the name in any case');
+});
+
+test('26.12.25\'s cut3 / cut4: before the method, with hello or hex only; cut1 and cut2 refused; left out for an older core, which reads the word as a name', () => {
+  assert.deepEqual(decoyOf('Decoy222.cut4.chatgpt.com'), { strict: false, transmitFile: false, cut: 'cut4', method: 'hello', drop: 'auto', name: 'chatgpt.com', grammar: 'new' });
+  assert.deepEqual(decoyOf('Decoy222.strict.transmitfile.cut3.hex.17.160301000102'), { strict: true, transmitFile: true, cut: 'cut3', method: 'hex', drop: 'ttl', ttl: 17, hex: '160301000102', grammar: 'new' });
+  assert.deepEqual([decoyOf('Decoy222.cut3.clienthello.md5.a.example').method, decoyOf('Decoy222.cut3.clienthello.md5.a.example').drop], ['hello', 'md5'], 'the old names still name them');
+  // a word needs a dot after it, only the first is the cut, and only before the method
+  assert.deepEqual([decoyOf('Decoy222.cut4.com').cut, decoyOf('Decoy222.cut4.com').name], [undefined, 'cut4.com']);
+  assert.deepEqual([decoyOf('Decoy222.cut3.cut4.a.example').cut, decoyOf('Decoy222.cut3.cut4.a.example').name], ['cut3', 'cut4.a.example']);
+  assert.deepEqual([decoyOf('Decoy222.hello.cut4.a.example').cut, decoyOf('Decoy222.hello.cut4.a.example').name], [undefined, 'cut4.a.example']);
+  assert.equal(decoyOf('Decoy222.auto.cut1.a.example').name, 'cut1.a.example', 'after a drop it is a name');
+  for (const bad of ['Decoy222.cut1.a.example', 'Decoy222.strict.cut2.auto.a.example', 'Decoy222.cut3.cut1.a.example', 'Decoy222.cut4.swap.a.example', 'Decoy222.cut4.get.a.example', 'Decoy222.cut3.post.auto.a.example',
+    'Decoy222.cut4.embed.a.example', 'Decoy222.cut3.hostname.auto.a.example']) assert.equal((DM.parse(bad) || {}).bad, 'decoy', bad);
+  // an older core: the same without the cut, in its own words
+  const at = (v, version) => DM.forVersion(v, version);
+  for (const ver of ['26.12.25', '26.12.26', '27.1.1']) assert.equal(at('Decoy222.cut4.chatgpt.com', ver), 'Decoy222.cut4.chatgpt.com', ver);
+  for (const ver of ['26.12.20', '26.12.22']) {
+    assert.equal(at('Decoy222.cut4.chatgpt.com', ver), 'Decoy222.chatgpt.com', ver);
+    assert.equal(at('Decoy222.strict.transmitfile.cut3.hex.17.0x160301000102', ver), 'Decoy222.strict.transmitfile.hex.17.0x160301000102', ver);
+    // without the cut the next word would be read as strict, or as transmitfile: the method and the drop are said
+    assert.equal(at('Decoy222.cut4.strict.a.example', ver), 'Decoy222.hello.auto.strict.a.example', ver);
+    assert.deepEqual([decoyOf(at('Decoy222.cut3.transmitfile.a.example', ver)).name, decoyOf(at('Decoy222.cut3.transmitfile.a.example', ver)).transmitFile], ['transmitfile.a.example', false]);
+  }
+  assert.equal(at('Decoy222.cut4.chatgpt.com', '26.12.15'), 'Decoy222.auto.chatgpt.com');
+  assert.equal(at('Decoy222.cut3.hex.0x160301000102', '26.12.14'), 'Decoy222.hex.auto.160301000102');
+  // the last step says why
+  const { adaptForCore, compatNotes } = require('../src/main/coreCompat');
+  const cfg = { outbounds: [{ tag: 'p0', protocol: 'vless', streamSettings: { network: 'ws', security: 'tls', sockopt: { dialMode: 'Decoy222.cut3.auto.a.example' } } }] };
+  assert.equal(adaptForCore(cfg, '26.12.25'), cfg);
+  assert.equal(adaptForCore(cfg, ''), cfg, 'an unknown version is the newest');
+  assert.equal(adaptForCore(cfg, '26.12.20').outbounds[0].streamSettings.sockopt.dialMode, 'Decoy222.auto.a.example');
+  assert.deepEqual(compatNotes(cfg, '26.12.20'), ['p0: dialMode "Decoy222.cut3.auto.a.example" is written "Decoy222.auto.a.example" for this core 26.12.20 — cut3 is Xray-PattN 26.12.25\'s and newer']);
+  assert.match(compatNotes(cfg, '26.12.15').join(), /changed Decoy222's words in 26\.12\.20$/);
+});
+
+test('the CI check of the grammar (scripts/decoy-grammar.js): its corpus has the cuts, a cut left out is the only change for 26.12.20, and the core\'s sentences read back', () => {
+  const G = require('../scripts/decoy-grammar');
+  const { SUGGESTED, PATTN_DECOY_NO_CUT, PATTN_DECOY_OLD_GRAMMAR } = require('../src/main/coreVersions');
+  assert.deepEqual([PATTN_DECOY_OLD_GRAMMAR, PATTN_DECOY_NO_CUT], ['26.12.15', DM.SINCE.decoy2]);
+  assert.equal(SUGGESTED['xray-pattn'], DM.SINCE.cut, 'the suggested core reads the cuts');
+  const cut = G.corpus().filter((v) => { const r = G.appReads(v, 'new'); return r && r.cut; });
+  assert.ok(cut.length > 50, String(cut.length));
+  for (const v of cut) {
+    const w = DM.forVersion(v, PATTN_DECOY_NO_CUT);
+    assert.deepEqual(G.appReads(w, 'new'), Object.assign({}, G.appReads(v, 'new'), { cut: '' }), v + ' → ' + w);
+  }
+  const says = (cuts) => G.coreSays(`dialMode: valid\nstrict: false\n${cuts}method: hello\ndrop: auto\ndecoy name: a.example\n`).cut;
+  assert.deepEqual([says(''), says('cuts: first cut, name cut only when the name comes after it\n'), says('cuts: first cut, name cut always\n')], ['', 'cut3', 'cut4']);
 });
 
 test('forVersion writes a Decoy222 the way the installed Xray-PattN reads it; anything else, and an unknown version, as it is', () => {

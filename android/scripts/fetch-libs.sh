@@ -32,10 +32,10 @@ mkdir -p "$libs"
 # CI runners share IPs, which was killing the build with a 403). A release-asset
 # download redirects to a CDN and is not rate-limited. Override the tag with
 # LIBV2RAY_TAG=vX.Y.Z if you want a different core version.
-# v26.11.9 carries Xray-core 26.11.9 (its go.mod: xray-core 676eaf66, uTLS a13c59f,
-# where "chrome" is Chrome 155) — the desktop's default Xray (SUGGESTED.xray in
-# src/main/coreVersions.js).
-TAG="${LIBV2RAY_TAG:-v26.11.9}"
+# v26.12.22 carries Xray-core 26.12.22 — the desktop's default Xray (SUGGESTED.xray in
+# src/main/coreVersions.js). It reads only the flat outbound form, which CoreCompat.kt
+# writes for it by its version.
+TAG="${LIBV2RAY_TAG:-v26.12.22}"
 url="https://github.com/2dust/AndroidLibXrayLite/releases/download/${TAG}/libv2ray.aar"
 echo "==> Fetching libv2ray.aar (Xray core, $TAG)"
 if curl -fSL --retry 3 --retry-delay 2 "$url" -o "$libs/libv2ray.aar"; then
@@ -89,8 +89,9 @@ fetch_singbox() {
 
 echo "==> Fetching sing-box (optional alternate core)"
 # Pinned (like libv2ray) so we never hit the rate-limited GitHub API on shared CI
-# runners. Bump SINGBOX_TAG to update the bundled sing-box.
-SINGBOX_TAG="${SINGBOX_TAG:-v1.13.14}"
+# runners. Kept equal to the desktop's (SUGGESTED['sing-box']) since v1.51.0, by
+# tests/corePins.test.js.
+SINGBOX_TAG="${SINGBOX_TAG:-v1.14.11}"
 echo "    sing-box $SINGBOX_TAG"
 for pair in ${SINGBOX_ABIS:-"arm64-v8a:arm64"}; do
   fetch_singbox "${pair%%:*}" "${pair##*:}" "$SINGBOX_TAG"
@@ -126,13 +127,13 @@ fetch_pattn() {
 
 echo "==> Fetching Xray-PattN (the second Xray-format core)"
 # Pinned like the others so a shared CI runner never hits the rate-limited API.
-# v26.12.20 is the fork's latest stable release (published 2026-12-21). It reads only the flat
+# v26.12.25 is the fork's latest stable release (published 2026-12-25). It reads only the flat
 # outbound form and settings.multiplex, which CoreCompat.kt writes for it by its version
 # (v1.48.1), and Decoy222's second grammar (hello/swap/get/post/embed, the drop optional;
-# hellostart, hostname and auto-ipopt refused), which CoreCompat.kt writes for it by its version
-# too (DialMode.forVersion); its release still carries Xray-android-arm64-v8a.zip. Kept equal
+# hellostart, hostname and auto-ipopt refused; cut3 / cut4 since this one), which CoreCompat.kt
+# writes for it by its version too (DialMode.forVersion); its release still carries Xray-android-arm64-v8a.zip. Kept equal
 # to the desktop's ⭐ (SUGGESTED['xray-pattn']) by tests/corePins.test.js.
-PATTN_TAG="${PATTN_TAG:-v26.12.20}"
+PATTN_TAG="${PATTN_TAG:-v26.12.25}"
 echo "    Xray-PattN $PATTN_TAG"
 for pair in ${PATTN_ABIS:-"arm64-v8a:Xray-android-arm64-v8a.zip"}; do
   fetch_pattn "${pair%%:*}" "${pair##*:}" "$PATTN_TAG"
@@ -149,7 +150,7 @@ done
 # the app then runs without geo rules, and says so.
 assets="$here/app/src/main/assets"
 mkdir -p "$assets"
-GEO_TAG="${GEO_TAG:-202612032204}"
+GEO_TAG="${GEO_TAG:-202612252203}"
 echo "==> Fetching geoip.dat / geosite.dat (Loyalsoldier/v2ray-rules-dat $GEO_TAG)"
 for dat in geoip.dat geosite.dat; do
   url="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/${GEO_TAG}/${dat}"

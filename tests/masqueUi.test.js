@@ -453,13 +453,14 @@ function proHarness(lang = 'en') {
   const els = new Map();
   const get = (id) => { if (!els.has(id)) { const e = fakeEl('div'); e.id = id; els.set(id, e); } return els.get(id); };
   const ctx = vm.createContext({
-    $: (sel) => get(String(sel).replace(/^#/, '')), window: { ServerFields: SF }, document: { createElement: fakeEl },
+    $: (sel) => get(String(sel).replace(/^#/, '')), window: { ServerFields: SF, DialMode: require('../src/renderer/dialMode') }, document: { createElement: fakeEl },
     t: (k) => TR(lang, k), renderSimpleExtras() {}, crypto: crypto.webcrypto, JSON, String, Array, Object, Number, Uint8Array, Set
   });
   vm.runInContext([
     "let editDraft = null; let editView = 'pro'; let editTab = 'protocol'; let editNew = false; let editBad = null; let editOriginal = null; let editClearPin = false;",
     ...['PROTO_NAMES', 'NEW_PROTOCOLS', 'WARP_FIELDS'].map(constSource),
     ...PRO_FNS.map(fnSource),
+    rendererSource.file('dialModeCard.js'),
     'function open(s, tab) { editDraft = s ? draftOf(s) : newDraft("masque"); editNew = !s; editTab = tab; renderEditPro(); return editDraft; }',
     'function tab(t) { editTab = t; renderEditPro(); }'
   ].join('\n'), ctx);
@@ -579,12 +580,12 @@ test('Pro, Advanced: the cores MASQUE runs on (no sing-box), Mux shown off with 
 });
 
 // (v1.41: the presets are every stream server's, not MASQUE's alone — the Pro harness above draws them too)
-test('Pro, Advanced: PattNG’s presets beside cipherSuites and dialMode, under finalmask — a pick fills the field, typing says which one it holds; dialMode refused unless oob.<byte>', () => {
+test('Pro, Advanced: PattNG’s presets beside cipherSuites, under finalmask — a pick fills the field, typing says which one it holds (dialMode’s are in its card: dialModeCard.test.js)', () => {
   const v = proHarness('fa');
   vm.runInContext('editDraft = newDraft("vless"); editTab = "advanced"; renderEditPro();', v.ctx);
   const picker = (id) => one(fieldEl(v.pane(), id), (e) => e.tagName === 'SELECT' && hasClass(e, 'ed-preset'), `${id}'s presets`);
   const draft = () => vm.runInContext('editDraft', v.ctx);
-  for (const id of ['cipherSuites', 'finalMask', 'dialMode']) {
+  for (const id of ['cipherSuites', 'finalMask']) {
     const sel = picker(id);
     const f = SF.FIELDS.find((x) => x.id === id);
     assert.deepEqual(sel.children.map((o) => o.attrs.value), [''].concat(f.presets.map((p) => p.name)), id);
@@ -593,9 +594,7 @@ test('Pro, Advanced: PattNG’s presets beside cipherSuites and dialMode, under 
   }
   assert.equal(all(fieldEl(v.pane(), 'tcpFastOpen'), (e) => hasClass(e, 'ed-preset')).length, 0, 'a field with none has no picker');
   // beside the input (one cell of the subgrid), under finalmask's text
-  for (const id of ['cipherSuites', 'dialMode']) {
-    assert.equal(all(fieldEl(v.pane(), id), (e) => hasClass(e, 'ed-inline') && e.children[0].tagName === 'INPUT' && e.children[1] === picker(id)).length, 1, id);
-  }
+  assert.equal(all(fieldEl(v.pane(), 'cipherSuites'), (e) => hasClass(e, 'ed-inline') && e.children[0].tagName === 'INPUT' && e.children[1] === picker('cipherSuites')).length, 1);
   assert.equal(all(fieldEl(v.pane(), 'finalMask'), (e) => hasClass(e, 'ed-json') && e.children[0].tagName === 'TEXTAREA' && e.children[1] === picker('finalMask')).length, 1);
   // a pick: the field holds the preset's value, the picker names it
   const merge = SF.FINALMASK_PRESETS.find((p) => p.name === 'merge');
@@ -614,78 +613,19 @@ test('Pro, Advanced: PattNG’s presets beside cipherSuites and dialMode, under 
   ta.oninput();
   assert.equal(fm.value, '');
   assert.equal(draft().finalMask, ta.value, 'the field stays free to edit');
-  // the placeholder picked over a preset's value: the picker says the value's again
-  const dm = picker('dialMode');
-  dm.value = 'oob';
-  dm.onchange();
-  assert.equal(draft().dialMode, 'oob.0');
-  assert.equal(one(fieldEl(v.pane(), 'dialMode'), (e) => e.tagName === 'INPUT', 'input').value, 'oob.0');
-  dm.value = '';
-  dm.onchange();
-  assert.deepEqual([dm.value, draft().dialMode], ['oob', 'oob.0']);
   const cs = picker('cipherSuites');
   const inp = one(fieldEl(v.pane(), 'cipherSuites'), (e) => e.tagName === 'INPUT', 'input');
   inp.value = SF.CIPHER_PRESETS[0].value.split(':').join(' : ');
   inp.oninput();
   assert.equal(cs.value, 'semi-python-cipherSuites');
+  // the placeholder picked over a preset's value: the picker says the value's again
+  cs.value = '';
+  cs.onchange();
+  assert.equal(cs.value, 'semi-python-cipherSuites');
   // a dialMode the core does not take is refused, in the window's words
   vm.runInContext('editDraft.dialMode = "oob.300"', v.ctx);
   assert.equal(fa('edit.err.dialMode') !== 'edit.err.dialMode' && en('edit.err.dialMode') !== 'edit.err.dialMode', true);
   assert.equal(SF.validate(SF.FIELDS.find((x) => x.id === 'dialMode'), draft().dialMode), 'edit.err.dialMode');
-});
-
-test('Pro, Advanced: under dialMode, what Xray-PattN reads of it as it is typed — OOB, TTL, the Decoy222 name, or why the core refuses it; Decoy222 says how it runs here (Windows: WinDivert or TransmitFile; macOS: embed only)', () => {
-  const v = proHarness('en');
-  vm.runInContext('editDraft = newDraft("vless"); editDraft.network = "ws"; editDraft.security = "tls"; editTab = "advanced"; renderEditPro();', v.ctx);
-  const field = () => fieldEl(v.pane(), 'dialMode');
-  const read = () => one(field(), (e) => hasClass(e, 'ed-dm-read'), 'the read');
-  const inp = one(field(), (e) => e.tagName === 'INPUT', 'input');
-  const chips = () => read().children.map((c) => [hasClass(c, 'bad') ? 'bad' : (hasClass(c, 'pq') ? 'pq' : ''), c.textContent]);
-  assert.deepEqual(chips(), [], 'empty: nothing said');
-  inp.value = 'oob.0;ttl.1,10';
-  inp.oninput();
-  assert.deepEqual(chips(), [['', en('edit.dm.oob').replace('{n}', '1')], ['', en('edit.dm.ttl').replace('{n}', '2')]]);
-  inp.value = 'Decoy222.chatgpt';
-  inp.oninput();
-  assert.deepEqual(chips(), [['bad', '✗ ' + en('edit.err.dialModeDecoy')]]);
-  // 26.12.20's own words: get / post / embed need it; 26.12.15's are rewritten
-  const dec = en('edit.dm.decoy').replace('{name}', 'chatgpt.com');
-  inp.value = 'Decoy222.embed.chatgpt.com';
-  inp.oninput();
-  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.needsNew')]]);
-  inp.value = 'Decoy222.hostname.auto.chatgpt.com';
-  inp.oninput();
-  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.oldWords')]]);
-  // macOS: only embed
-  v.ctx.state = { platform: 'darwin' };
-  inp.value = 'Decoy222.chatgpt.com';
-  inp.oninput();
-  assert.deepEqual(chips(), [['pq', dec], ['bad', en('edit.dm.macEmbed')]]);
-  inp.value = 'Decoy222.embed.chatgpt.com';
-  inp.oninput();
-  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.needsNew')]], 'embed runs on macOS');
-  // Windows: the WinDivert driver, or TransmitFile; md5 never on TransmitFile
-  v.ctx.state = { platform: 'win32' };
-  inp.value = 'Decoy222.transmitfile.auto.chatgpt.com';
-  inp.oninput();
-  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.winTransmit')]]);
-  inp.value = 'Decoy222.transmitfile.md5.chatgpt.com';
-  inp.oninput();
-  assert.deepEqual(chips(), [['pq', dec], ['bad', en('edit.dm.winMd5')]]);
-  // a preset picked: read at once
-  const pick = one(field(), (e) => e.tagName === 'SELECT' && hasClass(e, 'ed-preset'), 'presets');
-  pick.value = 'Decoy222.auto.chatgpt.com';
-  pick.onchange();
-  assert.equal(vm.runInContext('editDraft.dialMode', v.ctx), 'Decoy222.auto.chatgpt.com');
-  assert.deepEqual(chips(), [['pq', dec], ['', en('edit.dm.winDivert')]]);
-  v.ctx.state = { platform: 'linux' };
-  inp.oninput();
-  assert.deepEqual(chips(), [['pq', en('edit.dm.decoy').replace('{name}', 'chatgpt.com')]], 'the router and Linux run it');
-  for (const k of ['edit.dm.oob', 'edit.dm.ttl', 'edit.dm.decoy', 'edit.dm.macEmbed', 'edit.dm.winDivert', 'edit.dm.winTransmit', 'edit.dm.winMd5', 'edit.dm.oldWords', 'edit.dm.needsNew',
-    'edit.err.decoyEmbedTls', 'edit.err.decoyEmbedMask', 'edit.err.dialModeDecoy', 'edit.err.dialModeAlone', 'edit.err.dialModeTwice',
-    'edit.err.decoyTls', 'edit.err.decoyTfo', 'edit.err.decoyFragment', 'edit.err.decoySniSpoof', 'sf.tcpUserTimeout', 'sf.enableSessionResumption']) {
-    assert.ok(en(k) !== k && fa(k) !== k, k);
-  }
 });
 
 test('the Simple form’s MASQUE markup, and its wiring: the HTTP cards, the WARP summary or a user and password, one anti-DPI field, no sing-box', () => {

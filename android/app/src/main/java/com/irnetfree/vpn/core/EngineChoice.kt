@@ -195,11 +195,15 @@ object EngineChoice {
      * "ttl.10", its Decoy222 SNI spoof "Decoy222.<name>" — DialMode.kt; the
      * official core has no such key and dials without it, an older PattN refuses
      * it at dial time) or a finalmask with the fork's `merge` TCP mask. The
-     * bundled PattN (26.12.20) runs every one of them, Decoy222 in either
+     * bundled PattN (26.12.25) runs every one of them, Decoy222 in either
      * grammar (CoreCompat writes it in the core's own).
      */
     fun needsPattn(server: ServerConfig?): Boolean =
         server != null && outboundsOf(server).any { o: JSONObject -> carriesPattnDial(o) }
+
+    /** A Decoy222 dialMode in any outbound [server] brings: only Xray-PattN sends the decoy. */
+    fun carriesDecoy(server: ServerConfig): Boolean =
+        outboundsOf(server).any { o: JSONObject -> DialMode.namesDecoy(DialMode.dialModeOf(o)) }
 
     private fun carriesPattnDial(o: JSONObject): Boolean {
         val st = o.optJSONObject("streamSettings") ?: return false
@@ -217,8 +221,8 @@ object EngineChoice {
      * prohibited …" (xrayManager.PLAINTEXT_REJECT), runs the config on PattN
      * — the fork's one change is that it does not refuse it. The phone's
      * in-process core cannot be asked first, so this is upstream's rule itself
-     * (infra/conf/xray.go validateOutboundTransportSecurity, read at v26.11.9,
-     * the bundled libv2ray's version), and nothing wider:
+     * (infra/conf/xray.go validateOutboundTransportSecurity, read at v26.11.9;
+     * the APK bundles a newer libv2ray), and nothing wider:
      *  - VLESS or Trojan only;
      *  - no transport security: `streamSettings.security` is neither tls nor
      *    reality (none, empty or absent);
@@ -336,7 +340,10 @@ object EngineChoice {
      *
      * sing-box keeps what it is given (a record that names it, a Hysteria2
      * that needs it): the desktop's PattN moves only ever leave an Xray-format
-     * core. Everything else that lands on an Xray-format core goes to PattN
+     * core. One exception, the desktop's too (singboxBuilder.js refuses such a
+     * record, so it runs on Xray-PattN): a Decoy222 ([carriesDecoy]), which
+     * sing-box would dial without, saying nothing.
+     * Everything else that lands on an Xray-format core goes to PattN
      * when a server in it needs PattN ([needsPattn]) or is refused by the
      * official core ([needsPlaintextCore]) — whatever core its record names
      * ("Xray-PattN runs them, whatever core was asked", xrayManager.js).
@@ -356,6 +363,7 @@ object EngineChoice {
             // chooseEngine decides it before any PattN move is looked at)
             single.engine?.takeIf { e: String -> e.isNotBlank() } ?: if (needsInsecureCore(single)) SINGBOX else def
         }
+        if (chosen == SINGBOX && single != null && !isSingboxOnly(single) && carriesDecoy(single)) return PATTN
         if (chosen == SINGBOX || chosen == PATTN) return chosen
         val servers: List<ServerConfig> = if (single != null) listOf(single) else configServers(plan)
         return if (servers.any { s: ServerConfig -> needsPattn(s) || needsPlaintextCore(s) }) PATTN else chosen

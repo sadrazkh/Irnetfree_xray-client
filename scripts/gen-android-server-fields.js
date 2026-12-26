@@ -76,6 +76,8 @@ function render() {
     'edit.err.number', 'edit.err.range', 'edit.err.json', 'edit.err.encPrefix', 'edit.err.encMode', 'edit.err.encRtt', 'edit.err.encKey', 'edit.err.dialMode',
     'edit.err.required', 'edit.err.in', 'edit.view.simple', 'edit.view.pro', 'edit.local', 'edit.localNote', 'edit.newTitle', 'btn.addManual',
     'edit.protoFixed', 'edit.protoPick', 'edit.noTransport', 'edit.noSecurity', 'edit.noTls', 'edit.genUuid', 't.serverCreated']) keys.add(k);
+  // the dialMode card's (dialModeCard.js; on Android ui/DialModeCard.kt): every one of its keys
+  for (const m of fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'i18n.js'), 'utf8').matchAll(/^ {4}'(edit\.dm\.[\w.]+)':/gm)) keys.add(m[1]);
   const labels = [...keys].sort().map((k) => {
     const v = t(k);
     if (v === k) throw new Error('no English string for ' + k);

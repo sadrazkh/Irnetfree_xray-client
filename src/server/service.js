@@ -24,6 +24,7 @@ const { createConnState } = require('../main/host/connState');                  
 const { pathReadsHello, wouldCut } = require('../main/helloCut');
 const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf, echResolverIpsOf, pinnedEntryIps, buildRawConfig, rawServerOf, rawModeNotes, rawApplies, dialerTagsOf, unreadableRuleNote } = require('../main/configBuilder');
 const { latencyTest, testsAlone, testEngineOf, udpOnly } = require('../main/latencyTest');
+const { tryDialMode } = require('../main/dialModeTry');
 const { adapterDnsServers, guardPeers, resolverIp, routerDnsTuning } = require('../main/dnsBuilder');
 const { buildSingboxConfig } = require('../main/singboxBuilder');
 const { engineFormat } = require('../main/engines');
@@ -3851,6 +3852,11 @@ function createService(opts = {}) {
       } catch (err) { return { ok: false, error: err.message }; }
       finally { if (test) test.cleanup(); }
     },
+    // the editor's "find one that works" (mirrors main.js; dialModeTry.js)
+    'dialmode:try': (req) => tryDialMode(req, {
+      servers: store.get('servers', []), measure: testRecordDelay,
+      pattnVersion: async () => (xray.resolveBin('xray-pattn') ? (await xray.version('xray-pattn')) || 'installed' : '')
+    }),
     'ping:upload': async (id) => {
       const { server, chain } = resolveTarget(id);
       if (!server) return { ok: false, error: 'not found' };

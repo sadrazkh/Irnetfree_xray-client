@@ -32,7 +32,16 @@ const CORE_NAMES = { xray: 'Xray', 'xray-pattn': 'Xray-PattN', 'sing-box': 'sing
  * with. One value per core; each comment says where it was verified.
  */
 const SUGGESTED = Object.freeze({
-  // XTLS/Xray-core 26.11.9 — the uTLS fingerprint "chrome" is Chrome 155 now:
+  // XTLS/Xray-core 26.12.22 — GitHub's latest stable (2026-12-22), the first
+  // stable official release that reads only the flat outbound form
+  // (`settings.vnext` / `servers` refused) and Mux in settings.multiplex:
+  // coreCompat.js has written both for every core from its version on since
+  // v1.48.1. Also in it: a Chromium-like HTTP/2, a fix in Vision at a TLS
+  // record's boundary, mKCP no longer panics on an empty segment, a MASQUE dial
+  // is tried again, UDP datagrams too large for Windows. The `blackhole`
+  // outbound this app writes for a block rule only warns there. To be verified
+  // in CI as 26.11.9 was before it (the `cores` job and its probes, below).
+  // 26.11.9 before it — the uTLS fingerprint "chrome" is Chrome 155 now:
   // the core moved to uTLS a13c59f, whose HelloChrome_Auto is HelloChrome_155
   // (#7135, 924a5e78; "untargeted by TSPU yet", the release says), and every
   // config this app writes without a fingerprint of its own says "chrome"
@@ -77,9 +86,19 @@ const SUGGESTED = Object.freeze({
   // hijack rules (dnsBuilder.js), the certificate pins (certPin.js), the
   // finalmask line (xrayManager.js FINALMASK_SINCE), the router's LAN DNS
   // (service.js CORE_DNS_VERIFIED, openwrt/install.sh).
-  xray: '26.11.9',
+  xray: '26.12.22',
 
-  // patterniha/Xray-core 26.12.20 — Decoy222 on Windows (the WinDivert driver
+  // patterniha/Xray-core 26.12.25 — Decoy222 again: the decoy is Chrome 120's
+  // hello in one packet, the real name is cut across two TLS records as well
+  // (cut4, the default; cut3 as 26.12.20 did — dialMode.js SINCE.cut, left out
+  // for an older core by forVersion; D-053), at least 30 ms between the decoy
+  // and the rest, a connection that stays silent after the decoy is closed and
+  // dialled again, `auto` falls back to md5 before ipopt, and on Windows the
+  // real hello is sent after the server's SACK and the decoy once more. Upstream
+  // merged to 26.12.22. To be verified in CI like 26.12.20 before it: the
+  // `cores` job, the decoy222 job on the wire, the grammar on this core, on
+  // 26.12.20 and on 26.12.15.
+  // 26.12.20 before it — Decoy222 on Windows (the WinDivert driver
   // embedded in xray.exe, loaded as administrator unless `transmitfile`; the
   // TransmitFile path without it) and its embed method on any OS, and a second
   // Decoy222 grammar: hello / swap / get / post / embed, a drop that may be
@@ -120,12 +139,14 @@ const SUGGESTED = Object.freeze({
   // 26.9.1 is where the desktop's DNS hijack rules, certificate pins and chained
   // WireGuard were first verified (dnsBuilder.js, certPin.js,
   // docs/releases/v1.7.2.md).
-  'xray-pattn': '26.12.20',
+  'xray-pattn': '26.12.25',
 
-  // SagerNet/sing-box 1.14.9 — the latest stable of the 1.14 line: with Update
+  // SagerNet/sing-box 1.14.11 — the latest stable of the 1.14 line (2026-12-23;
+  // "fixes and improvements", as 1.14.9 before it): with Update
   // held at this table (D-048) 1.14.3 would have been where every install
   // stays. Patch releases of the line 1.14.3 was verified on; no config this app
-  // writes changes for it. Verified the same way as 1.14.3, which was
+  // writes changes for it. Android bundles it too since v1.51.0
+  // (fetch-libs.sh). Verified the same way as 1.14.3, which was
   // verified on a REAL TUN in CI (test.yml `tun-dns`,
   // scripts/tun-dns-probe.js): with the dns_mode "disabled" tunSingbox writes
   // from 1.14 on (by the installed binary's version), a WireGuard's private
@@ -135,7 +156,7 @@ const SUGGESTED = Object.freeze({
   // (scripts/probe-wg-base.js). 1.13.14 stays verified the same way (tun-dns
   // runs both lines) and is still what the macOS app bundles
   // (scripts/build-mac-native.js VERSION — its own TUN config, not tunSingbox's).
-  'sing-box': '1.14.9'
+  'sing-box': '1.14.11'
 });
 
 /** Stable: the 6 newest with this platform's build. With pre-releases: also the 4 newest pre-releases. */
@@ -351,8 +372,14 @@ async function keepsNewerCore(id, currentVersion) {
  * cache key (this file's hash) sees it.
  */
 const PATTN_DECOY_OLD_GRAMMAR = '26.12.15';
+/**
+ * An Xray-PattN of the second grammar without cut3 / cut4 (26.12.20–26.12.22;
+ * D-053) — what v1.50.0 installed. The same job holds forVersion against it: a
+ * cut left in would be read there as part of the decoy's name.
+ */
+const PATTN_DECOY_NO_CUT = '26.12.20';
 
 module.exports = {
-  CORE_IDS, CORE_NAMES, SUGGESTED, PATTN_DECOY_OLD_GRAMMAR, STABLE_COUNT, PRERELEASE_COUNT, TAG_RE,
+  CORE_IDS, CORE_NAMES, SUGGESTED, PATTN_DECOY_OLD_GRAMMAR, PATTN_DECOY_NO_CUT, STABLE_COUNT, PRERELEASE_COUNT, TAG_RE,
   fullVersion, isPrerelease, latestOf, buildCards, createCoreVersionsApi, keepsNewerCore
 };

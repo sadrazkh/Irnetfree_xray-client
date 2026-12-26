@@ -872,6 +872,30 @@ if ((sb || DRY) && !ONLY) {
       if (!sbCheck(`singbox-${name}-${variant}`, buildSingboxConfig(server, s))) sbOutFailed++;
     }
   }
+  // The phone's own config around a server (SingboxConfig.kt build): both local inbounds with the session's
+  // credentials, LAN sharing's two with their user, and the rules that keep those off loopback. No desktop
+  // config has this shape, and the APK's sing-box runs nowhere else in CI.
+  {
+    const user = (username) => [{ username, password: 'irnf-ci-pass' }];
+    const lan = ['socks-lan', 'http-lan'];
+    const phone = buildSingboxConfig(parseLink('vless://11111111-1111-1111-1111-111111111111@a.example.com:443?type=ws&security=tls&sni=a.example.com&host=a.example.com&path=/ws&fp=chrome#phone'), SB_SETTINGS.connect);
+    sbOutTotal++;
+    if (!sbCheck('singbox-phone-lan', {
+      log: { level: 'warn', timestamp: false },
+      dns: { servers: [{ type: 'https', tag: 'dns-direct', server: '1.1.1.1', path: '/dns-query' }], final: 'dns-direct' },
+      inbounds: [
+        { type: 'socks', tag: 'socks-in', listen: '127.0.0.1', listen_port: 10808, users: user('session') },
+        { type: 'http', tag: 'http-in', listen: '127.0.0.1', listen_port: 10809, users: user('session') },
+        { type: 'socks', tag: lan[0], listen: '0.0.0.0', listen_port: 10818, users: user('lan') },
+        { type: 'http', tag: lan[1], listen: '0.0.0.0', listen_port: 10819, users: user('lan') }
+      ],
+      outbounds: [phone.outbounds.find((o) => o.tag === 'proxy'), { type: 'direct', tag: 'direct' }],
+      route: {
+        final: 'proxy', default_domain_resolver: 'dns-direct',
+        rules: [{ inbound: lan, ip_cidr: ['127.0.0.0/8', '0.0.0.0/8', '::1/128'], action: 'reject' }, { inbound: lan, domain_suffix: ['localhost'], action: 'reject' }]
+      }
+    })) sbOutFailed++;
+  }
   // SNI spoof (src/main/sniSpoof.js): tls.spoof / spoof_method with every method, on a VLESS over ws,
   // a Trojan over TCP and an AnyTLS — sing-box 1.14+ only (an older one refuses the field; 1.14.4
   // refused an unknown method at `check`: "tls_spoof: unknown method")
