@@ -19,7 +19,7 @@ Scope: terms as used in `src/`, `android/`, `openwrt/` and `docs/releases/`, at 
 | Dead route | The way out stopped answering | `routeWatch.js` |
 | Direct ports | Local ports that leave outside the VPN | `directPorts.js` |
 | `dialMode` | Xray-PattN socket option: `oob` sends out-of-band bytes, `ttl` sends the first writes with a given IP TTL, `Decoy222` is its SNI spoof | `src/renderer/dialMode.js`, `pattnOobNeeds` |
-| Decoy222 | Xray-PattN's SNI spoof (a `dialMode` value): a decoy ClientHello that dies before the server, then the real one; Linux and the router only | `dialModeGate.js` |
+| Decoy222 | Xray-PattN's SNI spoof (a `dialMode` value): a decoy ClientHello that dies before the server, then the real one; Linux, the router, Android and Windows, `embed` alone on macOS | `dialModeGate.js`, `dialModeCard.js` |
 | dns-out | Xray outbound that answers every port-53 packet | `dnsBuilder.js` |
 | ECH / ECH outbound | Encrypted ClientHello; fetching the ECH key through an outbound | `applyEchOutbounds` |
 | Entry address | An address the machine itself dials, which must bypass the tunnel | `entryAddressesOf` |
