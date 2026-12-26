@@ -1725,7 +1725,7 @@ const I18N = {
     'edit.err.decoyEmbedMask': 'روش embed زیر finalmaskِ TCP کار نمی‌کند: ماسک TCP را بردار یا روش دیگری بگذار',
     'edit.dm.oob': 'بایت OOB روی {n} نوشتن اول',
     'edit.dm.ttl': 'TTL روی {n} نوشتن اول',
-    'edit.dm.decoy': 'Decoy222: ClientHello فریب با {name}',
+    'edit.dm.decoy': 'فریب با نام {name} (Decoy222)',
     'edit.dm.macEmbed': 'روی مک Decoy222 فقط با روش embed اجرا می‌شود (Decoy222.embed.<نام>، Xray-PattN 26.12.20 به بعد)؛ یا از جعل SNI (sing-box) استفاده کن',
     'edit.dm.winDivert': 'ویندوز: Xray-PattN 26.12.20 به بعد؛ چون برنامه با دسترسی ادمین اجرا می‌شود، هسته درایور WinDivert را بار می‌کند (با transmitfile. نه)',
     'edit.dm.winTransmit': 'ویندوز: Xray-PattN 26.12.20 به بعد، از راه TransmitFile و بدون درایور WinDivert',

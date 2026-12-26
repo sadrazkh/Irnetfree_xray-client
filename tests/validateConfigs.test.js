@@ -49,6 +49,23 @@ function freshRun(env) {
   };
 }
 
+/**
+ * An outbound's Mux in the app's words (mux.js MUX), read where the suggested core
+ * reads it: settings.multiplex of VLESS and VMess from 26.11.24 on (coreCompat.js
+ * MULTIPLEX_SINCE), both spellings of its numbers there; undefined for none.
+ */
+function muxOf(o) {
+  const m = o.settings && o.settings.multiplex;
+  if (!m) return undefined;
+  for (const [a, b] of [['concurrency', 'maxInnerConns'], ['xudpConcurrency', 'xudpMaxInnerConns']]) assert.equal(m[a], m[b], o.tag + ': ' + b);
+  const out = { enabled: true, concurrency: m.maxInnerConns };
+  if (m.xudpMaxInnerConns !== undefined) out.xudpConcurrency = m.xudpMaxInnerConns;
+  if (m.xudpProxyUDP443 !== undefined) out.xudpProxyUDP443 = m.xudpProxyUDP443;
+  return out;
+}
+/** No Mux anywhere in a config's text, in either form. */
+const noMux = (text) => !text.includes('"mux"') && !text.includes('"multiplex"');
+
 const FORMS = ['ech-udp', 'ech-doh', 'ech-b64', 'pins', 'grpc-authority', 'kcp', 'hy2', 'ss-obfs', 'ss-v2ray', 'reality-pqv'];
 
 test('the core gate builds every config without a core — the v1.18 link forms plain, under TUN and under the strict leak guard', { timeout: 60000 }, (t) => {
@@ -97,24 +114,25 @@ test('the core gate hands the cores every mux shape (v1.18, spec §4): a single 
   const { MUX } = require('../src/main/mux');
   const run = dryRun(t);
   assert.equal(run.status, 0, run.out);
-  const muxed = (name) => run.read(name).outbounds.filter((o) => o.mux).map((o) => o.tag);
-  assert.deepEqual(run.proxy('shape-single-mux').mux, MUX);
+  const muxed = (name) => run.read(name).outbounds.filter((o) => muxOf(o)).map((o) => o.tag);
+  assert.deepEqual(muxOf(run.proxy('shape-single-mux')), MUX);
+  assert.ok(!run.built.some((n) => JSON.stringify(run.read(n.replace(/\.json$/, ''))).includes('"mux"')), 'the outbound’s own `mux` is no longer read: nowhere');
   assert.deepEqual(muxed('shape-single-mux-pinned-fragment-bound'), ['proxy']);
   const frag = run.proxy('shape-single-mux-pinned-fragment-bound').streamSettings.sockopt;
   assert.deepEqual([frag.dialerProxy, frag.domainStrategy], ['dpi-1', 'UseIPv4'], 'mux beside the dialer and the pin');
   assert.deepEqual(muxed('shape-advanced-mux').sort(), ['out-sv-vless'], 'the default; the chain’s VLESS hop never');
   assert.deepEqual(muxed('shape-pool-mux'), ['out-sv-vless']);
-  for (const v of ['plain', 'tun', 'strict']) assert.deepEqual(run.proxy(`link-ech-udp-mux-${v}`).mux, MUX, v);
+  for (const v of ['plain', 'tun', 'strict']) assert.deepEqual(muxOf(run.proxy(`link-ech-udp-mux-${v}`)), MUX, v);
   assert.equal(run.proxy('link-ech-udp-mux-tun').streamSettings.tlsSettings.echConfigList, 'cloudflare-ech.com+udp://1.1.1.1');
   const probe = run.read('mux-probe');
-  assert.deepEqual(probe.outbounds.find((o) => o.tag === 'proxy').mux, MUX);
+  assert.deepEqual(muxOf(probe.outbounds.find((o) => o.tag === 'proxy')), MUX);
   assert.deepEqual(probe.dns, { hosts: { 'a.example.com': ['203.0.113.10', '203.0.113.11'] } }, 'the probe dials the names its connect resolved');
   // and not one of the configs built without the setting carries mux — but a
   // JSON server's own: its main outbound is kept as written, its mux with it
   // (the "via a base" shapes carry mux under TUN on purpose, and JSON servers: their own test)
   // the editor's servers are set to Mux on, with their own numbers
-  assert.deepEqual(run.proxy('editor-vless-ws-tls').mux, Object.assign({}, MUX, { concurrency: 4, xudpConcurrency: 16 }));
-  for (const name of run.built.filter((n) => !/mux/.test(n) && !/^(json|via|editor)-/.test(n))) assert.equal(JSON.stringify(run.read(name.replace(/\.json$/, ''))).includes('"mux"'), false, name);
+  assert.deepEqual(muxOf(run.proxy('editor-vless-ws-tls')), Object.assign({}, MUX, { concurrency: 4, xudpConcurrency: 16 }));
+  for (const name of run.built.filter((n) => !/mux/.test(n) && !/^(json|via|editor)-/.test(n))) assert.ok(noMux(JSON.stringify(run.read(name.replace(/\.json$/, '')))), name);
 });
 
 test('the core gate writes every config for the core’s own version: mKCP’s header and seed, Hysteria’s hopping — as the suggested Xray takes them, and as a January 2026 core did', { timeout: 60000 }, (t) => {
@@ -215,7 +233,7 @@ test('the core gate hands the cores every MASQUE shape: HTTP/3 and HTTP/2 with a
   assert.equal(ed.streamSettings.tlsSettings.useSystemCA, true);
   for (const name of run.built.filter((n) => /^editor-masque/.test(n))) {
     const text = JSON.stringify(run.read(name.replace(/\.json$/, '')));
-    assert.equal(text.includes('"mux"'), false, name);
+    assert.ok(noMux(text), name);
     assert.equal(text.includes('allowInsecure'), false, name);
   }
 });
@@ -250,14 +268,14 @@ test('the core gate hands the cores every "via a base" shape (routing profiles):
   const tun = outs('via-server-base-tun');
   assert.equal(tun.find((o) => o.tag === 'base-sv-vless').streamSettings.sockopt.interface, 'Wi-Fi');
   assert.equal(tun.find((o) => o.tag === 'out-sv-trojan@sv-vless').streamSettings.sockopt.interface, undefined);
-  assert.deepEqual(tun.filter((o) => o.mux).map((o) => o.tag), ['out-sv-vless']);
+  assert.deepEqual(tun.filter((o) => muxOf(o)).map((o) => o.tag), ['out-sv-vless']);
   assert.deepEqual(Object.keys(run.read('via-server-base-tun').dns.hosts).sort(), ['a.example.com']);
   // the app's mux never on a base or a target behind one (a JSON server's own, as written, is its own)
   const { MUX } = require('../src/main/mux');
   for (const n of names) for (const v of ['managed', 'tun', 'strict']) {
-    for (const o of outs(`via-${n}-${v}`)) if (o.tag.includes('@') || o.tag.startsWith('base-')) assert.notDeepEqual(o.mux, MUX, `${n}-${v}: ${o.tag}`);
+    for (const o of outs(`via-${n}-${v}`)) if (o.tag.includes('@') || o.tag.startsWith('base-')) assert.notDeepEqual(muxOf(o), MUX, `${n}-${v}: ${o.tag}`);
   }
-  assert.deepEqual(outs('via-json-through-base-tun').find((o) => o.tag === 'out-jc@sv-vless').mux, { enabled: true, concurrency: 8 });
+  assert.deepEqual(outs('via-json-through-base-tun').find((o) => o.tag === 'out-jc@sv-vless').settings.multiplex, { concurrency: 8, maxInnerConns: 8 });
 });
 
 test('the core gate hands the cores every multi-internet shape (v1.32.0): balance with a backup link, failover, split over XHTTP TLS and REALITY, a group, the pool, advanced, the dialer per interface — plain and under TUN', { timeout: 60000 }, (t) => {

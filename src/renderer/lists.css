@@ -337,11 +337,12 @@
 .ed-dm-go { flex-wrap: wrap; }
 .ed-dm-rows { display: flex; flex-direction: column; margin-top: 6px; }
 .ed-dm-row {
-  display: grid; grid-template-columns: minmax(96px, auto) minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
+  display: grid; grid-template-columns: 140px minmax(0, 1fr) 84px 58px; align-items: center; gap: 10px;
   min-height: 34px; padding: 4px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink2);
 }
 .ed-dm-row code { font: 500 11px var(--mono); color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ed-dm-row .ms { font-size: 11px; color: var(--ink3); }
+.ed-dm-row .nm { justify-self: start; }   /* by the row's side, whichever way the label itself reads */
+.ed-dm-row .ms { justify-self: end; font-size: 11px; color: var(--ink3); }
 .ed-dm-row.ok .ms { color: var(--ok); font-weight: 600; }
 .ed-dm-row.fail .ms { color: var(--danger); }
 .ed-dm-row.run .ms { color: var(--accentInk); }
@@ -358,7 +359,7 @@
   .ed-http, .ed-http.three { grid-template-columns: minmax(0, 1fr); }
   .ed-dm .ed-http.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ed-dm .ed-seg-wide { flex-wrap: wrap; }
-  .ed-dm-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .ed-dm-row { grid-template-columns: minmax(0, 1fr) auto 58px; }
   .ed-dm-row code { grid-column: 1 / -1; grid-row: 2; }
 }
 

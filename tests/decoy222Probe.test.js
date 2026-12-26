@@ -159,6 +159,8 @@ test('the version gate: Decoy222 from Xray-PattN 26.12.14 on; an older core is a
   assert.equal(D.DECOY_SINCE, '26.12.14');
   // auto's own fallback to ipopt / md5 came with the second grammar
   assert.equal(D.AUTO_FALLBACK_SINCE, require('../src/renderer/dialMode').SINCE.decoy2);
+  // the real name cut across two records, and the words that say how, with 26.12.25
+  assert.equal(D.NAME_CUT_SINCE, require('../src/renderer/dialMode').SINCE.cut);
   const cases = [
     ['Xray 26.12.15 (Xray, Penetrates Everything.) 0123abc (go1.25.5 linux/amd64)', true], ['26.12.14', true], ['v27.1.2', true],
     ['26.12.13', false], ['Xray 26.11.1 (Xray, Penetrates Everything.)', false], ['26.12.14-beta.1', false], ['', false], ['Xray', false]
@@ -249,6 +251,12 @@ test('a capture with no decoy: one hello, in one segment or two; nothing read as
   const real = handHello(D.REAL, 2000);
   const one = D.analyze(D.readPcap(pcap([frame({ seq: 9, flags: 0x02 }), frame({ seq: 10, payload: real })])), 443, D.DECOY);
   assert.deepEqual([one.main.hello, one.main.decoys.length, one.main.carriers.map((s) => s.i), one.raw.length], [D.REAL, 0, [1], 0]);
+  assert.deepEqual(one.whole.map((s) => s.i), [1], 'the real name in one piece, as a hello of one record has it');
+  // cut in the middle of the name into two records (cut4): the same hello, its name in no segment whole
+  const at = real.indexOf(D.REAL) + 6;
+  const rec = (b) => Buffer.concat([Buffer.from([0x16, 3, 1, b.length >> 8, b.length & 255]), b]);
+  const cut = D.analyze(D.readPcap(pcap([frame({ seq: 9, flags: 0x02 }), frame({ seq: 10, payload: Buffer.concat([rec(real.subarray(5, at)), rec(real.subarray(at))]) })])), 443, D.DECOY);
+  assert.deepEqual([cut.main.hello, cut.whole.length], [D.REAL, 0]);
   // a hello longer than a segment (Chrome's is ~1.8 kB), its segments out of order on the wire
   const two = D.analyze(D.readPcap(pcap([
     frame({ seq: 9, flags: 0x02 }), frame({ seq: 10 + 1400, payload: real.subarray(1400) }), frame({ seq: 10, payload: real.subarray(0, 1400) })
@@ -313,13 +321,14 @@ test('the topology: the DPI’s hop is 1 from the client, the server 4, the near
 });
 
 test('the rounds: every dialMode one Decoy222 parses; each TTL dies after the DPI’s hop and before the server; auto has a TTL for the far server only', () => {
-  const GRAMMAR = /^Decoy222\.(strict\.)?((clienthello|fullhello|hellostart|hostname|hex)\.)?(auto|auto-ipopt|ipopt|md5|[1-9]\d{0,2})\.([a-z0-9-]+\.)+[a-z0-9-]+$/;
-  assert.deepEqual(D.ROUNDS.map((r) => r.id), ['control', 'ttl', 'strict', 'auto', 'md5', 'ipopt', 'near', 'near-strict']);
+  const GRAMMAR = /^Decoy222\.(strict\.)?(cut3\.)?((clienthello|fullhello|hellostart|hostname|hex)\.)?(auto|auto-ipopt|ipopt|md5|[1-9]\d{0,2})\.([a-z0-9-]+\.)+[a-z0-9-]+$/;
+  assert.deepEqual(D.ROUNDS.map((r) => r.id), ['control', 'ttl', 'strict', 'auto', 'cut3', 'md5', 'ipopt', 'near', 'near-strict']);
   assert.equal(D.ROUNDS[0].mode, '', 'the control has no dialMode');
   for (const r of D.ROUNDS.slice(1)) {
     assert.match(r.mode, GRAMMAR, r.id);
     assert.ok(r.mode.endsWith('.' + D.DECOY), r.id);
-    const drop = r.mode.split('.')[r.mode.startsWith('Decoy222.strict.') ? 2 : 1];
+    const drop = r.mode.split('.')[/^Decoy222\.(strict|cut3)\./.test(r.mode) ? 2 : 1];
+    if (/\.cut3\./.test(r.mode)) assert.equal(r.since, D.NAME_CUT_SINCE, 'an older core reads the word as part of the name');
     if (/^\d+$/.test(drop)) assert.equal(r.ttl, Number(drop), `${r.id}: the TTL gated is the one asked`);
   }
   for (const r of D.ROUNDS.filter((x) => x.ttl)) assert.ok(r.ttl >= 1 && r.ttl < D.SERVER_HOPS, `${r.id}: TTL ${r.ttl}`);

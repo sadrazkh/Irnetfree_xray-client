@@ -444,7 +444,7 @@ internal object ServerFieldsTable {
         "edit.dm.cut.hint" to "cut4 (پیش‌فرض) نام واقعی را همیشه دو تکه می‌کند؛ cut3 فقط وقتی نام بعد از برش اول باشد. Xray-PattN 26.12.25 به بعد.",
         "edit.dm.cut.none" to "پیش‌فرض",
         "edit.dm.cutSince" to "{cut}: Xray-PattN 26.12.25 به بعد — روی هستهٔ قدیمی‌تر کنار گذاشته می‌شود",
-        "edit.dm.decoy" to "Decoy222: ClientHello فریب با {name}",
+        "edit.dm.decoy" to "فریب با نام {name} (Decoy222)",
         "edit.dm.drop" to "فریب چطور به سرور نرسد",
         "edit.dm.drop.auto" to "هسته TTL مناسب را خودش پیدا می‌کند؛ نشد، اول md5 و بعد ipopt را امتحان می‌کند (از 26.12.25؛ پیش از آن اول ipopt).",
         "edit.dm.drop.auto.embed" to "هسته TTL را خودش انتخاب می‌کند.",

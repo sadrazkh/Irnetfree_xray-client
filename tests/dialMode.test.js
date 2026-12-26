@@ -137,6 +137,21 @@ test('26.12.25\'s cut3 / cut4: before the method, with hello or hex only; cut1 a
   assert.match(compatNotes(cfg, '26.12.15').join(), /changed Decoy222's words in 26\.12\.20$/);
 });
 
+test('the CI check of the grammar (scripts/decoy-grammar.js): its corpus has the cuts, a cut left out is the only change for 26.12.20, and the core\'s sentences read back', () => {
+  const G = require('../scripts/decoy-grammar');
+  const { SUGGESTED, PATTN_DECOY_NO_CUT, PATTN_DECOY_OLD_GRAMMAR } = require('../src/main/coreVersions');
+  assert.deepEqual([PATTN_DECOY_OLD_GRAMMAR, PATTN_DECOY_NO_CUT], ['26.12.15', DM.SINCE.decoy2]);
+  assert.equal(SUGGESTED['xray-pattn'], DM.SINCE.cut, 'the suggested core reads the cuts');
+  const cut = G.corpus().filter((v) => { const r = G.appReads(v, 'new'); return r && r.cut; });
+  assert.ok(cut.length > 50, String(cut.length));
+  for (const v of cut) {
+    const w = DM.forVersion(v, PATTN_DECOY_NO_CUT);
+    assert.deepEqual(G.appReads(w, 'new'), Object.assign({}, G.appReads(v, 'new'), { cut: '' }), v + ' → ' + w);
+  }
+  const says = (cuts) => G.coreSays(`dialMode: valid\nstrict: false\n${cuts}method: hello\ndrop: auto\ndecoy name: a.example\n`).cut;
+  assert.deepEqual([says(''), says('cuts: first cut, name cut only when the name comes after it\n'), says('cuts: first cut, name cut always\n')], ['', 'cut3', 'cut4']);
+});
+
 test('forVersion writes a Decoy222 the way the installed Xray-PattN reads it; anything else, and an unknown version, as it is', () => {
   const at = (v, version) => DM.forVersion(v, version);
   // 26.12.15's gone words on 26.12.20 and newer

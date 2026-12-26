@@ -124,7 +124,7 @@ function dialModeCard(fld) {
     if (!drop) return b;
     const x = edNode('button', { type: 'button', class: 'ed-chip-x', 'data-dm': 'x-' + key, title: dmText('remove', { name: text }), 'aria-label': dmText('remove', { name: text }), text: '×' });
     x.onclick = drop;
-    return edNode('span', { class: 'ed-chip-own' }, [b, x]);
+    return edNode('span', { class: 'ed-chip-own', dir: 'ltr' }, [b, x]);
   };
   const keepOwn = async (partial, key) => { await saveSettings(partial, { silent: true }); if (editDraft === d) draw(key); };
 

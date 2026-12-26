@@ -194,7 +194,7 @@ test('CI: the `lan-users` job runs the router probe with sudo on both sing-box l
   const j = job('lan-users');
   assert.match(j, /runs-on: ubuntu-latest/);
   assert.match(j, /timeout-minutes: \d+/);
-  assert.match(j, /singbox: \['1\.13\.14', '1\.14\.9'\]/);
+  assert.match(j, /singbox: \['1\.13\.14', '1\.14\.11'\]/);
   assert.match(j, /fail-fast: false/);
   for (const read of ['SUGGESTED.xray', "SUGGESTED['xray-pattn']"]) assert.ok(j.includes(`require('./src/main/coreVersions').${read}`), read);
   assert.match(j, /sing-box-\$SV-linux-amd64\.tar\.gz/);
