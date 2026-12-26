@@ -573,7 +573,19 @@ function teardown() {
   if (work) { try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* best effort */ } work = null; }
 }
 
-const tcpdumpArgs = (ifc, file) => ['-i', ifc, '-U', '--immediate-mode', '-s', '0', '-w', file, 'tcp', 'port', String(TLS_PORT)];
+// -B: 32 MiB for the kernel's ring. With whole packets (-s 0) its slots are large and the default 2 MiB
+// holds a few dozen: the ~30 packets of an `auto` round's hop probes, on a busy runner, pushed four out —
+// the decoy among them — and the round read a wire that never was (v1.51.0's tag, 2026-12-26).
+const tcpdumpArgs = (ifc, file) => ['-i', ifc, '-B', '32768', '-U', '--immediate-mode', '-s', '0', '-w', file, 'tcp', 'port', String(TLS_PORT)];
+
+/** How many packets a capture lost, by tcpdump's own last lines ("4 packets dropped by kernel"); 0 when it names none. */
+function captureLost(text) {
+  let n = 0;
+  for (const m of String(text || '').matchAll(/(\d+) packets? dropped by (?:kernel|interface)/g)) n += Number(m[1]);
+  return n;
+}
+/** Runs of one round at most: a capture that lost packets says nothing about the wire, either way. */
+const CAPTURE_TRIES = 3;
 
 /** A capture file, read; an unreadable one is an empty capture with its error. */
 function readSide(file) {
@@ -611,7 +623,7 @@ async function round(r) {
   await stop(client);
   for (const d of dumps) await stop(d, 'SIGINT');
   const said = client.text().split('\n').filter((l) => /Decoy222/i.test(l)).map((l) => l.trim());
-  return { fetched, dpi: readSide(dpiFile), srv: readSide(srvFile), said, clientTail: client.tail() };
+  return { fetched, dpi: readSide(dpiFile), srv: readSide(srvFile), said, clientTail: client.tail(), lost: dumps.reduce((n, d) => n + captureLost(d.text()), 0) };
 }
 
 let DEFAULT_TTL = 64;
@@ -747,7 +759,12 @@ async function main() {
       console.log(`\n## ${r.id}: ${r.mode ? `dialMode "${r.mode}"` : 'no dialMode'} → the ${r.far ? 'server' : 'near server'} ${r.far ? IP_S : IP_R2}:${TLS_PORT}`);
       if (r.ipopt && ipoptNote) { skip(`${r.id}: the decoy and its drop`, ipoptNote); continue; }
       if (r.since && CORE && cmpVersion(CORE, r.since) < 0) { skip(`${r.id}: the round`, `Xray-PattN ${CORE} reads its words as a name; ${r.since} and newer`); continue; }
-      const g = await round(r);
+      let g = await round(r);
+      for (let n = 1; g.lost && n < CAPTURE_TRIES; n++) {
+        console.log(`    tcpdump lost ${g.lost} packet(s) of this round: it is run again`);
+        g = await round(r);
+      }
+      if (g.lost) console.log(`    tcpdump lost ${g.lost} packet(s) again: what follows was read from a capture with holes`);
       for (const l of g.said.slice(0, 8)) console.log(`    [client] ${l}`);
       if (r.id === 'control') checkControl(g);
       else if (r.far) checkDecoy(r, g);
@@ -777,5 +794,5 @@ if (require.main === module) {
 
 module.exports = {
   BASE, P, APP_PORTS, TLS_PORT, DECOY_SINCE, AUTO_FALLBACK_SINCE, NAME_CUT_SINCE, REAL, DECOY, SERVER_HOPS, NEAR_HOPS, AUTO_NEAREST, AUTO_MARGIN, ROUNDS, LINKS, ROUTES, NFT_RULES,
-  hasDecoy222, clientConfig, serverConfig, helloName, parseHello, clientHelloSni, decoyName, tcpOptionKinds, readPcap, flowsOf, readFlow, analyze, seqDiff
+  hasDecoy222, clientConfig, serverConfig, helloName, parseHello, clientHelloSni, decoyName, tcpOptionKinds, readPcap, flowsOf, readFlow, analyze, seqDiff, captureLost
 };

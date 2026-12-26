@@ -384,3 +384,14 @@ test('the workflow: decoy222 after sni-spoof, gated as it is, the suggested Xray
   assert.match(j, /apt-get install -y tcpdump nftables/);
   assert.match(j, /run: sudo IRNF_DECOY_PROBE=1 IRNF_XRAY_EXE="\$RUNNER_TEMP\/p\/xray" "\$\(command -v node\)" scripts\/probe-decoy222\.js/);
 });
+
+test('a capture that lost packets is known by tcpdump’s own words, and its round is run again', () => {
+  const said = 'tcpdump: listening on dc-m1, link-type EN10MB (Ethernet), snapshot length 262144 bytes\n36 packets captured\n40 packets received by filter\n';
+  assert.equal(D.captureLost(said + '4 packets dropped by kernel\n'), 4);
+  assert.equal(D.captureLost(said + '1 packet dropped by kernel\n2 packets dropped by interface\n'), 3);
+  assert.equal(D.captureLost(said + '0 packets dropped by kernel\n'), 0);
+  for (const none of ['', undefined, said]) assert.equal(D.captureLost(none), 0);
+  const src = fs.readFileSync(PROBE_FILE, 'utf8');
+  assert.match(src, /'-B', '32768'/, 'room for a round’s packets in the kernel');
+  assert.match(src, /for \(let n = 1; g\.lost && n < CAPTURE_TRIES; n\+\+\)/);
+});
