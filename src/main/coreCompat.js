@@ -25,7 +25,8 @@
  * And Xray-PattN's Decoy222 (v1.50.0, D-051): its dialMode grammar changed in
  * 26.12.20 — hellostart, hostname and auto-ipopt are refused there, and hello,
  * swap, a drop left out, transmitfile and 0x are new. src/renderer/dialMode.js
- * forVersion writes a Decoy222 part the way the running core reads it.
+ * forVersion writes a Decoy222 part the way the running core reads it — and
+ * leaves its cut3 / cut4 out before 26.12.25, which reads it as a name (D-053).
  *
  * And at the end of 2026 the OUTBOUNDS themselves (v1.48.1):
  *
@@ -475,7 +476,7 @@ function hasDecoy(ss) {
 }
 
 /** The version a Decoy222 is written for: an unknown one is the newest, as everywhere here. */
-const decoyVersion = (version) => (/\d+\.\d+\.\d+/.test(String(version || '')) ? version : DialMode.SINCE.decoy2);
+const decoyVersion = (version) => (/\d+\.\d+\.\d+/.test(String(version || '')) ? version : DialMode.SINCE.cut);
 
 /** A Decoy222 dialMode in the grammar of the core of `version`. Mutates `ss`; true when it changed. */
 function adaptDialMode(ss, version) {
@@ -539,7 +540,12 @@ function compatNotes(config, version) {
     if (!hasDecoy(ss)) continue;
     const dm = ss.sockopt.dialMode;
     const said = DialMode.forVersion(dm, decoyVersion(version));
-    if (said !== dm) notes.push(`${o.tag || '?'}: dialMode "${dm.trim()}" is written "${said.trim()}" for this core${v} — Xray-PattN changed Decoy222's words in ${DialMode.SINCE.decoy2}`);
+    if (said === dm) continue;
+    const p = DialMode.parse(dm);
+    // a cut left out is the only change a 26.12.20 needs; an older core's words changed as well
+    const uncut = !!(p && p.decoy && p.decoy.cut) && !below(decoyVersion(version), DialMode.SINCE.decoy2);
+    notes.push(`${o.tag || '?'}: dialMode "${dm.trim()}" is written "${said.trim()}" for this core${v} — ${uncut
+      ? `${p.decoy.cut} is Xray-PattN ${DialMode.SINCE.cut}'s and newer` : `Xray-PattN changed Decoy222's words in ${DialMode.SINCE.decoy2}`}`);
   }
   return notes;
 }

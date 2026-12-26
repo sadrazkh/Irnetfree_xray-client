@@ -1088,6 +1088,7 @@ function dialModeChips(box, v) {
   const d = r.decoy;
   appendSome(box, edNode('span', { class: 'pq', dir: 'auto', text: t('edit.dm.decoy').replace('{name}', d.name || 'hex') }));
   if (d.grammar === 'old') appendSome(box, edNode('span', { text: t('edit.dm.oldWords') }));
+  if (d.cut) appendSome(box, edNode('span', { text: t('edit.dm.cutSince').replace('{cut}', d.cut) }));
   // dialMode.js NEW_ONLY: no form before Xray-PattN 26.12.20
   if (['get', 'post', 'embed'].includes(d.method)) appendSome(box, edNode('span', { text: t('edit.dm.needsNew') }));
   const plat = typeof state === 'object' && state ? state.platform : '';
@@ -1108,8 +1109,8 @@ function newUuid() {
 }
 
 /**
- * A field's presets (the table's `presets`: PattNG's finalmask, cipherSuites
- * and dialMode values) as a small picker beside its control. A pick hands
+ * A field's presets (the table's `presets`: PattNG's finalmask and
+ * cipherSuites values) as a small picker beside its control. A pick hands
  * `fill` the preset's value — the field stays free to edit — and the picker
  * shows the preset the control's text (`current()`) equals
  * (serverFields.presetOf: JSON by its canonical form, cipherSuites by its
@@ -1135,6 +1136,8 @@ function presetPicker(fld, sel, fill, current) {
 
 /** One field of the draft, as the form shows it; every input writes straight back to the draft. */
 function fieldNode(fld) {
+  // dialMode is chosen part by part, in a card of its own (dialModeCard.js)
+  if (fld.id === 'dialMode') return dialModeCard(fld);
   const d = editDraft;
   const id = 'edf-' + fld.id;
   const bad = editBad && editBad.id === fld.id;
@@ -1288,15 +1291,12 @@ function fieldNode(fld) {
         return wrap;
       }
       if (fld.presets && fld.presets.length) {
-        // cipherSuites' and dialMode's presets (PattNG's) beside the input; typing says which one it holds
+        // cipherSuites' presets (PattNG's) beside the input; typing says which one it holds
         const inp = text(fld.kind);
         const typed = inp.oninput;
-        // dialMode: what Xray-PattN reads of it, under the field as it is typed (dialModeChips)
-        const read = fld.id === 'dialMode' ? edNode('div', { class: 'ed-enc-read ed-dm-read', 'aria-live': 'polite' }) : null;
-        const pre = presetPicker(fld, null, (v) => { inp.value = v; typed(); if (read) dialModeChips(read, v); put(v); }, () => inp.value);
-        inp.oninput = () => { typed(); pre.sync(); if (read) dialModeChips(read, inp.value); };
-        if (read) dialModeChips(read, inp.value);
-        appendSome(wrap, fieldHead(fld, id), edNode('div', { class: 'ed-inline' }, [inp, pre.sel]), read, hint);
+        const pre = presetPicker(fld, null, (v) => { inp.value = v; typed(); put(v); }, () => inp.value);
+        inp.oninput = () => { typed(); pre.sync(); };
+        appendSome(wrap, fieldHead(fld, id), edNode('div', { class: 'ed-inline' }, [inp, pre.sel]), hint);
         return wrap;
       }
       appendSome(wrap, fieldHead(fld, id), text(fld.kind), hint);
@@ -1535,6 +1535,13 @@ function renderSimpleExtras() {
   box.textContent = '';
   if (ids.length) appendSome(box, fieldGrid(ids.map((id) => F.FIELDS.find((f) => f.id === id))));
   box.hidden = !ids.length;
+  // …and the dialMode card, under the form's own patterniha fields
+  const dm = $('#edSimpleDial');
+  const fld = F.FIELDS.find((f) => f.id === 'dialMode');
+  if (!dm) return;
+  dm.textContent = '';
+  dm.hidden = !fieldShown(fld);
+  if (!dm.hidden) appendSome(dm, dialModeCard(fld));
 }
 
 /** The Simple form's inputs, into the draft (the parser's names, as a save sends them). */
@@ -1627,6 +1634,7 @@ function showEditView() {
     b.setAttribute('aria-checked', String(on));
   }
   $('#edFootNote').textContent = pro ? t('edit.localNote') : '';
+  if (pro && $('#edSimpleDial')) $('#edSimpleDial').textContent = '';   // one dialMode card at a time: its ids are the Pro view's now
   if (pro) renderEditPro(); else { fillSimple(); fillMoreInPro(); }
 }
 

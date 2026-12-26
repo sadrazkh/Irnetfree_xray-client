@@ -118,6 +118,11 @@ const DEFAULT_SETTINGS = {
   skin: 'console',
   theme: 'dark',
   defaultEngine: 'xray',
+  // the editor's dialMode card (dialModeCard.js): the decoy names and the
+  // ready-made dialModes the person keeps for themselves — [name], [{ name,
+  // value }]. Only offered in the editor, so neither is a reconnect key.
+  dialModeNames: [],
+  dialModePresets: [],
   // several internets used together (multiWan.js): off, no links, until the
   // user turns it on in Settings. Written into the config: a reconnect key
   // (its data caps excepted — settingsMeta.js). The router's is the same.

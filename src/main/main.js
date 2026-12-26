@@ -10,6 +10,7 @@ const { buildConfig, buildTestConfig, buildMultiTestConfig, resolverBypassIpsOf,
 // Raw JSON mode (configBuilder.rawApplies): in proxy mode only — the desktop is no router.
 const RAW_OPTS = { openwrt: false };
 const { latencyTest, testsAlone, testEngineOf, udpOnly } = require('./latencyTest');
+const { tryDialMode } = require('./dialModeTry');
 const { adapterDnsServers, guardPeers } = require('./dnsBuilder');
 const { buildSingboxConfig } = require('./singboxBuilder');
 const { engineFormat } = require('./engines');
@@ -3523,6 +3524,12 @@ function registerIpc() {
       if (test) test.cleanup();
     }
   });
+
+  // The editor's "find one that works": one dialMode, on the server as the form holds it, nothing saved (dialModeTry.js)
+  ipcMain.handle('dialmode:try', (e, req) => tryDialMode(req, {
+    servers: store.get('servers', []), measure: testRecordDelay,
+    pattnVersion: async () => (xray.resolveBin('xray-pattn') ? (await xray.version('xray-pattn')) || 'installed' : '')
+  }));
 
   // Upload delay: throwaway xray on a free port, push ~1.5MB through it and time
   // the flush. Surfaces configs with slow/broken UPLOAD (download can look fine).
