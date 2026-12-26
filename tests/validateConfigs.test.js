@@ -73,6 +73,10 @@ test('the core gate builds every config without a core — the v1.18 link forms 
   assert.equal(run.status, 0, run.out);
   assert.equal(fs.readdirSync(run.dir).length, run.built.length, 'every config it names is on disk');
   assert.match(run.out, new RegExp(`^${run.built.length} configs built for xray ${SUGGESTED.xray.replace(/\./g, '\\.')} \\(19 of them sing-box TUN configs, \\d+ sing-box TUIC / AnyTLS configs\\)`, 'm'));
+  // the phone's inbounds, credentials and LAN rules (SingboxConfig.kt), around a real sing-box outbound
+  const phone = run.read('singbox-phone-lan');
+  assert.equal(phone.outbounds[0].type, 'vless');
+  assert.deepEqual(phone.inbounds.map((i) => [i.tag, i.users.length]), [['socks-in', 1], ['http-in', 1], ['socks-lan', 1], ['http-lan', 1]]);
   // every desktop TUN's loopback API with find_process — alone, and beside the per-app split's process_name rule
   for (const name of ['tun-windows-watch', 'tun-watch-apps']) {
     const cfg = run.read(name);

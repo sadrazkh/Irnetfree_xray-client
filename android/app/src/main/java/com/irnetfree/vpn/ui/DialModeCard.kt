@@ -206,7 +206,7 @@ internal class DialModeHost(
         }
         if (one.ask.isNotEmpty()) {
             val bundled: Boolean = withContext(Dispatchers.IO) { XrayPattnCore.available(ctx) }
-            if (!bundled) return DialModeFinder.Answer(false, error = t("edit.dm.noPattn"), last = true)
+            if (!bundled) return DialModeFinder.Answer(false, error = tf("engine.pattnMissing", "name" to rec.name.ifBlank { rec.address }), last = true)
             val why: String? = DialMode.planRefusal(ConnectionPlan.Single(rec), Words.SHOWN)
             if (why != null) return DialModeFinder.Answer(false, error = why)
         }
