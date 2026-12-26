@@ -91,11 +91,14 @@ private fun proOption(fld: SfField, o: String): String {
     }
 }
 
-/** One field of the draft, by its kind; every input writes straight back to [d]. */
-@Composable private fun ProField(protocol: String, fld: SfField, d: SnapshotStateMap<String, String>, encOn: MutableState<Boolean>) {
+/** One field of the draft, by its kind; every input writes straight back to [d]. [dial]: the dialMode card's own state. */
+@Composable private fun ProField(protocol: String, fld: SfField, d: SnapshotStateMap<String, String>, encOn: MutableState<Boolean>, dial: DialModeHost) {
     val label = proLabel(protocol, d, fld)
     val v = d[fld.id] ?: ""
-    when (fld.kind) {
+    // Xray-PattN's dialMode: a card of its own (DialModeCard.kt), its presets inside it
+    val isDial = fld.id == "dialMode"
+    if (isDial) DialModeCard(label, fld, dial)
+    else when (fld.kind) {
         "switch" -> SwitchRow(label, v == "true") { on: Boolean -> d[fld.id] = if (on) "true" else "" }
         "select", "seg" -> {
             Text(label, color = MUTED, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
@@ -128,8 +131,8 @@ private fun proOption(fld: SfField, o: String): String {
         "json" -> if (fld.id == "echOutbound") EchOutboundField(label, fld.placeholder, d) else Fld(label, v) { x: String -> d[fld.id] = x }
         else -> Fld(label, v) { x: String -> d[fld.id] = x }
     }
-    // PattNG's presets (finalmask, cipherSuites, dialMode) under the field: a pick fills it, still editable
-    if (fld.presets.isNotEmpty()) PresetPick(fld, v) { x: String -> d[fld.id] = x }
+    // PattNG's presets (finalmask, cipherSuites) under the field: a pick fills it, still editable
+    if (!isDial && fld.presets.isNotEmpty()) PresetPick(fld, v) { x: String -> d[fld.id] = x }
     // a protocol's own hint where the table has one (`sf.<id>.hint.<protocol>`: TUIC's and
     // AnyTLS' pin, core and insecure), else the field's
     val ownHint = t("sf.${fld.id}.hint.$protocol").takeIf { x: String -> !x.startsWith("sf.") }
@@ -138,11 +141,11 @@ private fun proOption(fld: SfField, o: String): String {
 }
 
 /**
- * A field's presets (the table's `presets`, PattNG's: finalmask, cipherSuites,
- * dialMode) as a small picker under it: a pick hands [onPick] the preset's
- * value — the field stays free to edit — and the picker names the preset the
- * value equals (ServerFields.presetOf), "Presets…" for a value of one's own.
- * Nothing for a field with none (or no field at all).
+ * A field's presets (the table's `presets`, PattNG's: finalmask, cipherSuites)
+ * as a small picker under it: a pick hands [onPick] the preset's value — the
+ * field stays free to edit — and the picker names the preset the value equals
+ * (ServerFields.presetOf), "Presets…" for a value of one's own. Nothing for a
+ * field with none (or no field at all). dialMode's are chips on its own card.
  */
 @Composable internal fun PresetPick(fld: SfField?, value: String, onPick: (String) -> Unit) {
     if (fld != null && fld.presets.isNotEmpty()) {
@@ -183,8 +186,9 @@ private fun proOption(fld: SfField, o: String): String {
  * extensions — a field of one that is not installed is not drawn (by its id,
  * Modules.fieldModule: the generated table carries no module), and MASQUE is
  * the warp extension's protocol; what the draft holds for them is kept.
+ * [dial]: the dialMode card's state, the sheet's own ([rememberDialModeHost]).
  */
-@Composable internal fun ProFields(protocol: String, d: SnapshotStateMap<String, String>, isNew: Boolean, onProtocol: (String) -> Unit, tab: MutableState<String>, encOn: MutableState<Boolean>, mods: Map<String, Boolean>) {
+@Composable internal fun ProFields(protocol: String, d: SnapshotStateMap<String, String>, isNew: Boolean, onProtocol: (String) -> Unit, tab: MutableState<String>, encOn: MutableState<Boolean>, mods: Map<String, Boolean>, dial: DialModeHost) {
     val noTransport = !ServerFields.hasTransport(protocol)
     val noSecurity = ServerFields.securitiesOf(protocol).isEmpty()
     // a tab this protocol has none of shows the Protocol tab (never written to the state while composing)
@@ -221,7 +225,7 @@ private fun proOption(fld: SfField, o: String): String {
                 val g = fld.group
                 if (g != null && g != group) Text(t("sfg.$g"), color = PRIMARY, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp, bottom = 2.dp))
                 group = g
-                ProField(protocol, fld, d, encOn)
+                ProField(protocol, fld, d, encOn, dial)
             }
         }
     }
@@ -237,6 +241,17 @@ private fun proOption(fld: SfField, o: String): String {
     val draft = remember { mutableStateMapOf<String, String>().apply { putAll(ServerEditor.newDraft("vless")) } }
     val tab = remember { mutableStateOf("basics") }
     val encOn = remember { mutableStateOf(false) }
+    /** What a save of [d] cannot send: said, its tab shown. */
+    fun shownProblem(d: Map<String, String>): Boolean {
+        val p = ServerEditor.problem(protocol, d, true, encOn.value) ?: return false
+        Toast.makeText(ctx, ServerEditor.problemText(protocol, p, Words.SHOWN), Toast.LENGTH_LONG).show()
+        tab.value = p.second
+        return true
+    }
+    // one per protocol: another one starts the form, and with it the card, over
+    val dial = rememberDialModeHost(protocol, store, draft,
+        problem = { d: Map<String, String> -> shownProblem(d) },
+        record = { d: Map<String, String> -> ServerEditor.create(protocol, ServerEditor.fromDraft(protocol, d, ServerEditor.Fields())) })
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = CARD) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).verticalScroll(rememberScrollState()).imePadding().padding(16.dp).padding(bottom = 24.dp)) {
@@ -246,14 +261,10 @@ private fun proOption(fld: SfField, o: String): String {
                 draft.clear(); draft.putAll(ServerEditor.newDraft(p, keep))
                 encOn.value = false
                 protocol = p
-            }, tab, encOn, store.modules)
+            }, tab, encOn, store.modules, dial)
             Spacer(Modifier.height(10.dp))
             Button(onClick = {
-                val p = ServerEditor.problem(protocol, draft, true, encOn.value)
-                if (p != null) {
-                    Toast.makeText(ctx, ServerEditor.problemText(protocol, p, Words.SHOWN), Toast.LENGTH_LONG).show()
-                    tab.value = p.second
-                } else {
+                if (!shownProblem(draft)) {
                     try {
                         val s = ServerEditor.create(protocol, ServerEditor.fromDraft(protocol, draft, ServerEditor.Fields()))
                         AppWork.addServers(store, listOf(s))

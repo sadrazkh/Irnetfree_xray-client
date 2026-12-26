@@ -14,6 +14,7 @@ import com.irnetfree.vpn.core.Mux
 import com.irnetfree.vpn.core.ServerConfig
 import com.irnetfree.vpn.core.SingboxConfig
 import com.irnetfree.vpn.core.TrustedDns
+import com.irnetfree.vpn.core.Words
 import com.irnetfree.vpn.net.Diagnostics
 import kotlinx.coroutines.sync.Mutex
 import org.json.JSONObject
@@ -131,6 +132,15 @@ object XrayTester {
             VpnState.addLog("Test not started — $why")
             return null
         }
+        // What only Xray-PattN runs — a dialMode, the `merge` mask (EngineChoice.needsPattn) —
+        // is measured on it or not at all, as its connect is refused without it (ConnectPrepare):
+        // the official core dials without either, and its answer would say nothing about them.
+        // A group keeps the fallback below, as its connect does.
+        val pattnOnly = !Groups.isGroupRecord(server) && EngineChoice.needsPattn(server)
+        if (pattnOnly && !XrayPattnCore.available(ctx)) {
+            VpnState.addLog("Test not started — " + Words.EN.of("engine.pattnMissing", "name" to server.name.ifBlank { server.address }))
+            return null
+        }
         // While a tunnel is up or on its way, on the PattN subprocess whenever it is
         // bundled, whichever core the server asks for, latency and mux tests alike:
         // a throwaway libv2ray shares this process with the live tunnel, and a Go
@@ -138,7 +148,7 @@ object XrayTester {
         // one. The price: PattN accepts plaintext VLESS/Trojan that the official core
         // refuses, so such a server can test alive here and still fail to connect on
         // the official core.
-        val onPattn = (EngineChoice.testEngineFor(server, s.defaultEngine) == EngineChoice.PATTN || VpnState.isActive) && XrayPattnCore.available(ctx)
+        val onPattn = pattnOnly || ((EngineChoice.testEngineFor(server, s.defaultEngine) == EngineChoice.PATTN || VpnState.isActive) && XrayPattnCore.available(ctx))
         // every outbound in the form the testing core takes (CoreCompat): flat or nested,
         // its Mux in settings.multiplex or beside it, mKCP's, Hysteria's and XDNS's settings
         val config = (if (CoreCompat.needsCoreVersion(built))

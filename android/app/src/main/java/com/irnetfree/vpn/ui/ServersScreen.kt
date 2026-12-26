@@ -355,7 +355,7 @@ internal fun ServersScreen(store: Store) {
     if (editing != null) {
         // a JSON server is edited as its config, never through link fields
         if (editing.isJson) EditJsonSheet(editing, onDismiss = { editId = null }, onSave = saveEdit)
-        else EditConfigSheet(editing, store.modules, onDismiss = { editId = null }, onSave = saveEdit)
+        else EditConfigSheet(editing, store, onDismiss = { editId = null }, onSave = saveEdit)
     }
 }
 

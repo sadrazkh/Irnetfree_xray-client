@@ -37,7 +37,8 @@ import org.json.JSONObject
  * And Xray-PattN's Decoy222 (`sockopt.dialMode`), whose grammar changed in
  * 26.12.20 (DialMode.kt): a value written for the other grammar is written in
  * this core's ([DialMode.forVersion]) — hellostart / hostname / auto-ipopt are
- * refused from 26.12.20, hello / swap / a left-out drop are not read before it.
+ * refused from 26.12.20, hello / swap / a left-out drop are not read before it,
+ * and cut3 / cut4 are left out before 26.12.25, which reads the word as a name.
  * The record keeps what the user wrote.
  *
  * The record keeps a link's own terms (kcp) or the newest core's form (hysteria);
@@ -536,7 +537,7 @@ object CoreCompat {
      * the newest grammar's first core, as everything else here takes an
      * unknown version for the newest (the APK bundles that core).
      */
-    private fun decoyVersion(version: String?): String = if (parse(version) != null) version ?: "" else DialMode.SINCE_DECOY2
+    private fun decoyVersion(version: String?): String = if (parse(version) != null) version ?: "" else DialMode.SINCE_CUT
 
     /** Decoy222 in this core's grammar. Mutates [o]; true when it changed. */
     private fun adaptDialMode(o: JSONObject, version: String?): Boolean {
@@ -594,7 +595,11 @@ object CoreCompat {
             if (!decoyDial(o)) continue
             val dm = DialMode.dialModeOf(o)
             val w = DialMode.forVersion(dm, decoyVersion(version))
-            if (w != dm) out.add("dialMode of ${o.optString("tag").ifEmpty { "?" }} is sent as \"$w\" (saved as \"$dm\"): Xray-PattN ${DialMode.SINCE_DECOY2} changed Decoy222's words, and this core$v reads these")
+            if (w == dm) continue
+            val cut: String = DialMode.parse(dm)?.decoy?.cut ?: ""
+            val why: String = if (cut.isNotEmpty() && !below(decoyVersion(version), DialMode.SINCE_DECOY2)) "$cut is Xray-PattN ${DialMode.SINCE_CUT}'s and newer"
+                else "Xray-PattN ${DialMode.SINCE_DECOY2} changed Decoy222's words, and this core$v reads these"
+            out.add("dialMode of ${o.optString("tag").ifEmpty { "?" }} is sent as \"$w\" (saved as \"$dm\"): $why")
         }
         return out
     }

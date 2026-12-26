@@ -274,7 +274,7 @@ internal fun RoutingScreen(store: Store, back: () -> Unit, openChains: () -> Uni
             AppWork.touch()
         }
         if (editing.isJson) EditJsonSheet(editing, onDismiss = { editServerId = null }, onSave = saveEdit)
-        else EditConfigSheet(editing, store.modules, onDismiss = { editServerId = null }, onSave = saveEdit)
+        else EditConfigSheet(editing, store, onDismiss = { editServerId = null }, onSave = saveEdit)
     }
     AddConfigSheets(store, sheet, { v: String? -> sheet = v })
 }

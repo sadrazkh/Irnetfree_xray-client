@@ -14,8 +14,9 @@ import org.junit.Test
 
 /**
  * Xray-PattN's dialMode on the phone (DialMode.kt): the core's grammar
- * (patterniha/Xray-core v26.12.15 dialmode.go parseDialMode, decoy.go Parse —
- * the desktop's src/renderer/dialMode.js and tests/dialMode.test.js), what a
+ * (patterniha/Xray-core dialmode.go parseDialMode, decoy.go Parse, as 26.12.15,
+ * 26.12.20 and 26.12.25 have them — the desktop's src/renderer/dialMode.js, held
+ * to the same cases as tests/dialMode.test.js), what a
  * Decoy222 is refused beside, by name and in the app's language, and PattNG's
  * link keys (dialMode, tut, cp, esr).
  */
@@ -197,6 +198,42 @@ class DialModeTest {
         }
     }
 
+    /** 26.12.25's cut3 / cut4: before the method, with hello or hex only; left out for an older core, which reads the word as a name. */
+    @Test fun theCut_isRead_andLeftOutForAnOlderCore() {
+        assertEquals(mapOf("oob" to "26.10.27", "ttl" to "26.11.30", "decoy" to "26.12.14", "decoy2" to "26.12.20", "cut" to "26.12.25"), DialMode.SINCE)
+        val c4 = decoyOf("cut4.chatgpt.com")
+        assertEquals(listOf<Any>(false, false, "cut4", "hello", "auto", "chatgpt.com", "new"),
+            listOf<Any>(c4.strict, c4.transmitFile, c4.cut, c4.method, c4.drop, c4.name, c4.grammar))
+        val c3 = decoyOf("strict.transmitfile.cut3.hex.17.160301000102")
+        assertEquals(listOf<Any>(true, true, "cut3", "hex", "ttl", 17, "160301000102", "new"),
+            listOf<Any>(c3.strict, c3.transmitFile, c3.cut, c3.method, c3.drop, c3.ttl, c3.hex, c3.grammar))
+        val alias = decoyOf("cut3.clienthello.md5.a.example")
+        assertEquals("the old names still name them", listOf("cut3", "hello", "md5"), listOf(alias.cut, alias.method, alias.drop))
+        // a word needs a dot after it, only the first is the cut, and only before the method
+        for ((spec, cut, name) in listOf(
+            Triple("cut4.com", "", "cut4.com"), Triple("cut3.cut4.a.example", "cut3", "cut4.a.example"),
+            Triple("hello.cut4.a.example", "", "cut4.a.example"), Triple("auto.cut1.a.example", "", "cut1.a.example"))) {
+            val d = decoyOf(spec)
+            assertEquals(spec, cut, d.cut); assertEquals(spec, name, d.name); assertEquals(spec, "hello", d.method)
+        }
+        for (bad in listOf("Decoy222.cut1.a.example", "Decoy222.strict.cut2.auto.a.example", "Decoy222.cut3.cut1.a.example", "Decoy222.cut4.swap.a.example",
+            "Decoy222.cut4.get.a.example", "Decoy222.cut3.post.auto.a.example", "Decoy222.cut4.embed.a.example", "Decoy222.cut3.hostname.auto.a.example"))
+            assertEquals(bad, "decoy", DialMode.parse(bad)?.bad)
+        // the core that has it, and a version not read or before Decoy222: as it is
+        for (ver in listOf("26.12.25", "26.12.26", "27.1.1", "", "26.12.13")) assertEquals(ver, "Decoy222.cut4.chatgpt.com", DialMode.forVersion("Decoy222.cut4.chatgpt.com", ver))
+        // an older one: the same without the cut, in its own words
+        for (ver in listOf("26.12.20", "v26.12.22", "26.12.24")) {
+            assertEquals(ver, "Decoy222.chatgpt.com", DialMode.forVersion("Decoy222.cut4.chatgpt.com", ver))
+            assertEquals(ver, "Decoy222.strict.transmitfile.hex.17.0x160301000102", DialMode.forVersion("Decoy222.strict.transmitfile.cut3.hex.17.0x160301000102", ver))
+            // without the cut the next word would be read as strict, or as transmitfile: the method and the drop are said
+            assertEquals(ver, "Decoy222.hello.auto.strict.a.example", DialMode.forVersion("Decoy222.cut4.strict.a.example", ver))
+            val tf = decoyOf(DialMode.forVersion("Decoy222.cut3.transmitfile.a.example", ver).substring("Decoy222.".length))
+            assertEquals(ver, "transmitfile.a.example", tf.name); assertFalse(ver, tf.transmitFile)
+        }
+        assertEquals("Decoy222.auto.chatgpt.com", DialMode.forVersion("Decoy222.cut4.chatgpt.com", "26.12.15"))
+        assertEquals("Decoy222.hex.auto.160301000102", DialMode.forVersion("Decoy222.cut3.hex.0x160301000102", "26.12.14"))
+    }
+
     /* ------------------------------ Decoy222 at the connect ------------------------------ */
 
     @Test fun decoy222_onItsOwnTlsHelloOverTcp_runsOnPattn() {
@@ -308,6 +345,10 @@ class DialModeTest {
         // an unread version is the bundled, newest one
         assertEquals("Decoy222.auto.www.example.com", built("Decoy222.auto-ipopt.www.example.com", "", ArrayList()))
         assertEquals("Decoy222.auto.www.example.com", built("Decoy222.www.example.com", "26.12.15", ArrayList()))
+        val cut = ArrayList<String>()
+        assertEquals("Decoy222.auto.www.example.com", built("Decoy222.cut3.auto.www.example.com", "26.12.22", cut))
+        assertTrue(cut.toString(), cut.any { l: String -> l.contains("cut3 is Xray-PattN 26.12.25's and newer") })
+        assertEquals("Decoy222.cut3.auto.www.example.com", built("Decoy222.cut3.auto.www.example.com", "26.12.25", ArrayList()))
         val quiet = ArrayList<String>()
         assertEquals("Decoy222.www.example.com", built("Decoy222.www.example.com", "26.12.20", quiet))
         assertTrue(quiet.toString(), quiet.none { l: String -> l.contains("Decoy222") })
@@ -400,7 +441,9 @@ class DialModeTest {
         assertNull(why("dialMode" to "ttl.10", "tcpFastOpen" to "true"))
         assertEquals("dm.err.alone", why("dialMode" to "$decoy;ttl.1"))
         // either grammar is saved as written
-        for (v in listOf("Decoy222.chatgpt.com", "Decoy222.hostname.auto.www.example.com", "Decoy222.transmitfile.embed.9.www.example.com")) assertNull(v, why("dialMode" to v))
+        for (v in listOf("Decoy222.chatgpt.com", "Decoy222.hostname.auto.www.example.com", "Decoy222.transmitfile.embed.9.www.example.com", "Decoy222.cut3.md5.www.example.com"))
+            assertNull(v, why("dialMode" to v))
+        assertEquals("dm.err.decoy", why("dialMode" to "Decoy222.cut3.swap.www.example.com"))
         assertEquals("dm.err.decoy", why("dialMode" to "Decoy222.embed.md5.www.example.com"))
         // embed: a uTLS hello (REALITY, or a TLS fingerprint that is not Go's own or none), and no TCP finalmask
         val embed = "Decoy222.embed.www.example.com"

@@ -314,7 +314,7 @@ class TunnelSetupTest {
             return (0 until outs.length()).map { i: Int -> outs.getJSONObject(i) }.first { o: JSONObject -> o.optString("tag") == "proxy" }
         }
         // each core in its own form (CoreCompat, with the version of the core that runs it):
-        // the bundled official core (26.11.9) reads the outbound's mux; PattN 26.12.15 only settings.multiplex
+        // an official core of 26.11.9 reads the outbound's mux; PattN 26.12.15 only settings.multiplex
         val versions = mapOf(EngineChoice.XRAY to "Lib v37, Xray-core v26.11.9", EngineChoice.PATTN to "26.12.15")
         for (e in listOf(EngineChoice.XRAY, EngineChoice.PATTN)) {
             val asked = ArrayList<String>()
