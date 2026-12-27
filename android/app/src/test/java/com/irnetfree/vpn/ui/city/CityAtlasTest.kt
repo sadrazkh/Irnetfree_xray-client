@@ -23,7 +23,7 @@ class CityAtlasTest {
         assertEquals("Munich", CityAtlas.resolve(" de ", "MÜNCHEN").name)
         assertEquals("New York", CityAtlas.resolve("US", "new york city").name)
         assertEquals("Frankfurt", CityAtlas.resolve("DE", "Frankfurt am Main").name)
-        assertEquals("horizon", CityAtlas.resolve("US", "Paris").motif)
+        assertEquals(CityAtlas.resolve("US", "Dallas").motif, CityAtlas.resolve("US", "Paris", 33.66, -95.56).motif)
     }
 
     @Test fun aSuburbGetsThePictureOfTheCityItIsAtUnderItsOwnName() {
@@ -38,16 +38,33 @@ class CityAtlasTest {
             assertEquals("", near.persian)
         }
         assertEquals("London", CityAtlas.resolve("GB", "London", 53.48, -2.24).name)
-        // a town of its own, another country, and no place given
-        assertEquals("horizon", CityAtlas.resolve("GB", "Nottingham", 52.95, -1.15).motif)
-        assertEquals("horizon", CityAtlas.resolve("DE", "Lörrach", 47.61, 7.66).motif)
-        assertEquals("horizon", CityAtlas.resolve("GB", "Tooting").motif)
-        assertEquals("horizon", CityAtlas.resolve("GB", "Tooting", Double.NaN, 0.0).motif)
-        assertEquals("horizon", CityAtlas.resolve("GB", "", 51.5, -0.12).motif)
-        assertEquals("horizon", CityAtlas.resolve("GB", "unknown", 51.5, -0.12).motif)
         for (city in CityAtlas.entries) {
             assertEquals(city.name, city.motif, CityAtlas.resolve(city.country, "Somewhere", city.lat, city.lon).motif)
         }
+    }
+
+    @Test fun aTownWithNoPictureGetsOneOfItsOwnCountry() {
+        fun same(city: String, given: String, r: City) {
+            val own = CityAtlas.resolve(r.country, city)
+            assertEquals(given, own.motif, r.motif)
+            assertEquals(own.seed, r.seed)
+            assertEquals(given, r.name)
+            assertEquals("", r.persian)
+        }
+        // the nearest one, however far, and not one across the border (Basel is 6 km from Lörrach)
+        same("Seville", "Málaga", CityAtlas.resolve("ES", "Málaga", 36.72, -4.42))
+        same("Valencia", "Zaragoza", CityAtlas.resolve("ES", "Zaragoza", 41.65, -0.89))
+        same("Birmingham", "Nottingham", CityAtlas.resolve("GB", "Nottingham", 52.95, -1.15))
+        same("Karlsruhe", "Lörrach", CityAtlas.resolve("DE", "Lörrach", 47.61, 7.66))
+        same("Moscow", "Vladivostok", CityAtlas.resolve("RU", "Vladivostok", 43.12, 131.89))
+        // a town with no usable place, and an answer with no town: the country's first city
+        same("Madrid", "Málaga", CityAtlas.resolve("ES", "Málaga"))
+        same("Madrid", "Málaga", CityAtlas.resolve("ES", "Málaga", Double.NaN, 0.0))
+        same("New York", "", CityAtlas.resolve("US", "", 37.75, -97.82))
+        same("New York", "", CityAtlas.resolve("US", "unknown", 37.75, -97.82))
+        // a country with no city here, and no country
+        assertEquals("horizon", CityAtlas.resolve("EG", "Cairo", 30.04, 31.24).motif)
+        assertEquals("horizon", CityAtlas.resolve("", "Málaga", 36.72, -4.42).motif)
     }
 
     @Test fun aPartOfACityOrItsAuthorityIsThatCity() {
@@ -55,17 +72,17 @@ class CityAtlasTest {
             assertEquals(name, "London", CityAtlas.resolve("GB", name).name)
         }
         assertEquals("Manchester", CityAtlas.resolve("GB", "Greater Manchester").name)
-        assertEquals("horizon", CityAtlas.resolve("CA", "City of London").motif)
+        assertEquals("City of London", CityAtlas.resolve("CA", "City of London").name)
         assertEquals("Hong Kong", CityAtlas.resolve("HK", "Central").name)
         assertEquals("City of", CityAtlas.resolve("GB", "City of").name)
     }
 
     @Test fun unknownNamesStayStableAndMalformedValuesAreBounded() {
-        val one = CityAtlas.resolve("NL","Delft")
+        val one = CityAtlas.resolve("EG","Cairo")
         assertEquals("horizon",one.motif)
-        assertEquals(one.seed, CityAtlas.resolve("nl","DELFT").seed)
-        assertNotEquals(one.seed, CityAtlas.resolve("NL","Leiden").seed)
-        assertNotEquals(one.seed, CityAtlas.resolve("ZA","Delft").seed)
+        assertEquals(one.seed, CityAtlas.resolve("eg","CAIRO").seed)
+        assertNotEquals(one.seed, CityAtlas.resolve("EG","Giza").seed)
+        assertNotEquals(one.seed, CityAtlas.resolve("CN","Cairo").seed)
         assertEquals("", CityAtlas.resolve("12","null").country)
         assertEquals("", CityAtlas.resolve("","unknown").name)
         assertEquals("Amsterdam",CityAtlas.resolve("nl","Am\u0000ster\ndam").name)
@@ -74,7 +91,7 @@ class CityAtlasTest {
 
     @Test fun allScenesHaveValidGeometryAndProduceUniqueOutput() {
         val samples = CityAtlas.entries + listOf(CityAtlas.resolve("",""),
-            CityAtlas.resolve("NL","Delft"),CityAtlas.resolve("NL","Leiden"))
+            CityAtlas.resolve("EG","Cairo"),CityAtlas.resolve("EG","Giza"))
         val seen = mutableSetOf<List<Byte>>()
         for (city in samples) for (night in listOf(false,true)) {
             val digest = MessageDigest.getInstance("SHA-256")

@@ -241,9 +241,6 @@ ES|Seville|سویا|garden warm giralda:164:129 arena:276:75|37.39,-5.98|Sevilla
     // An IP database may name the authority, not the city: "City of London", "Greater Manchester".
     private val authority = Regex("^(?:the\\s+)?(?:city\\s+of|greater|central|inner)\\s+(?=\\S)", RegexOption.IGNORE_CASE)
 
-    /** A borough or a suburb this near a city gets its picture, whatever name the IP database gives it. */
-    private const val NEAR_KM = 30.0
-
     private fun km(lat: Double, lon: Double, city: City): Double {
         val a = sin(Math.toRadians(city.lat - lat) / 2)
         val b = sin(Math.toRadians(city.lon - lon) / 2)
@@ -253,19 +250,23 @@ ES|Seville|سویا|garden warm giralda:164:129 arena:276:75|37.39,-5.98|Sevilla
 
     /**
      * The picture for a checked address: the city by name, else the nearest city of the same
-     * country within [NEAR_KM] of where the service places it — under the name the service gave —
-     * else the general horizon.
+     * country to where the service places it, else (no town, or no place, in the answer) the
+     * country's first city in the list — each under the name the service gave. The general
+     * horizon is for a country with no city here.
      */
     fun resolve(country: String, raw: String, lat: Double? = null, lon: Double? = null): City {
         val cc = country.trim().uppercase(Locale.ROOT).takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } }.orEmpty()
         val name = raw.take(96).filter { Character.getType(it) != Character.FORMAT.toInt() && !it.isISOControl() }.trim()
         val normalized = key(name).takeUnless { it in listOf("null", "unknown", "undefined", "na") }.orEmpty()
         (byKey["$cc/$normalized"] ?: byKey["$cc/" + key(name.replace(authority, ""))])?.let { return it }
-        if (normalized.isNotEmpty() && lat != null && lon != null) {
-            val near = entries.filter { it.country == cc }.minByOrNull { km(lat, lon, it) }
-            if (near != null && km(lat, lon, near) <= NEAR_KM) return near.copy(name = name, persian = "")
+        val given = if (normalized.isEmpty()) "" else name
+        val own = entries.filter { it.country == cc }
+        if (own.isNotEmpty()) {
+            // With no town in the answer its place is the middle of the country, not where the IP is.
+            val city = if (given.isEmpty() || lat == null || lon == null || !lat.isFinite() || !lon.isFinite()) own.first()
+                else own.minBy { km(lat, lon, it) }
+            return city.copy(name = given, persian = "")
         }
-        return City(cc, if (normalized.isEmpty()) "" else name,
-            "", "horizon", seed(cc, normalized))
+        return City(cc, given, "", "horizon", seed(cc, normalized))
     }
 }

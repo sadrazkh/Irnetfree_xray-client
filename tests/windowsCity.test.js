@@ -49,11 +49,32 @@ test('City: a borough or a suburb gets the picture of the city it is at, under i
     assert.equal(near.fa, '', 'not the other city\'s Persian name');
   }
   assert.equal((await cityArt('GB', 'Tooting', true, 51.43, -0.17)).image, (await cityArt('GB', 'London', true)).image);
-  // the name goes first; a town of its own, another country and a place nobody gave keep the general picture
+  // the name goes first
   assert.equal(resolveCity('GB', 'London', 53.48, -2.24), london);
+});
+
+test('City: a town with no picture gets one of its own country, never a random one', async () => {
+  const same = (args, city) => {
+    const r = resolveCity(...args);
+    assert.deepEqual(r.offsets, resolveCity(args[0], city).offsets, JSON.stringify(args) + ' is ' + city);
+    assert.equal(r.country, args[0]);
+    assert.equal(r.fa, '', 'not the other city\'s Persian name');
+    return r;
+  };
+  // the nearest one, however far, and not one across the border (Basel is 6 km from Lörrach)
+  for (const [cc, name, lat, lon, city] of [
+    ['ES', 'Málaga', 36.72, -4.42, 'Seville'], ['ES', 'Zaragoza', 41.65, -0.89, 'Valencia'], ['ES', 'Las Palmas', 28.12, -15.43, 'Seville'], ['GB', 'Nottingham', 52.95, -1.15, 'Birmingham'],
+    ['DE', 'Lörrach', 47.61, 7.66, 'Karlsruhe'], ['US', 'Paris', 33.66, -95.56, 'Dallas'], ['RU', 'Vladivostok', 43.12, 131.89, 'Moscow'], ['NZ', 'Dunedin', -45.87, 170.5, 'Auckland']
+  ]) assert.equal(same([cc, name, lat, lon], city).name, name);
+  // a town with no usable place, and an answer with no town (its place is the middle of the country): the country's first city
+  for (const args of [['ES', 'Málaga'], ['ES', 'Málaga', null, null], ['ES', 'Málaga', '36.72', '-4.42'], ['ES', 'Málaga', NaN, 0], ['ES', 'Málaga', 0, Infinity]]) assert.equal(same(args, 'Madrid').name, 'Málaga');
+  for (const args of [['US', '', 37.75, -97.82], ['US', 'unknown', 37.75, -97.82], ['US', 'N/A'], ['US', undefined], ['US', null, 37.75, -97.82]]) assert.equal(same(args, 'New York').name, '', 'the text names the country only');
+  assert.equal((await cityArt('ES', 'Málaga', true, 36.72, -4.42)).image, (await cityArt('ES', 'Seville', true)).image);
+  // a country with no city here, and no country: the general picture, the same one every time
   const general = catalog.filter((c) => !c.country).map((c) => String(c.offsets));
-  for (const args of [['GB', 'Nottingham', 52.95, -1.15], ['DE', 'Lörrach', 47.61, 7.66], ['GB', 'Tooting'], ['GB', 'Tooting', null, null], ['GB', 'Tooting', '51.43', '-0.17'], ['GB', 'Tooting', NaN, 0], ['GB', '', 51.5, -0.12], ['GB', 'unknown', 51.5, -0.12], ['', 'Tooting', 51.43, -0.17]]) {
+  for (const args of [['EG', 'Cairo', 30.04, 31.24], ['EG', 'Cairo'], ['EG', ''], ['XX', 'Málaga', 36.72, -4.42], ['', 'Málaga', 36.72, -4.42], [undefined, undefined, 51.5, -0.12]]) {
     assert.ok(general.includes(String(resolveCity(...args).offsets)), JSON.stringify(args));
+    assert.deepEqual(resolveCity(...args), resolveCity(...args));
   }
 });
 
@@ -78,9 +99,13 @@ test('City: the page asks for the picture with the place of the check, and again
   assert.deepEqual(asked, [['GB', 'Tooting', true, 51.43, -0.17]]);
   assert.equal(el('#cityPicture').src, (await cityArt('GB', 'London', true)).image);
   assert.equal(el('#geoText').textContent, 'Tooting · United Kingdom', 'the text says what the service said');
-  await show({ ip: '203.0.113.2', city: 'Tooting', country: 'United Kingdom', countryCode: 'GB' });
+  await show({ ip: '203.0.113.2', city: 'Tooting', country: 'United Kingdom', countryCode: 'GB', lat: 53.48, lon: -2.24 });
   assert.equal(asked.length, 2);
-  assert.notEqual(el('#cityPicture').src, (await cityArt('GB', 'London', true)).image);
+  assert.equal(el('#cityPicture').src, (await cityArt('GB', 'Manchester', true)).image);
+  // the country alone: its first city's picture, and the text names no city
+  await show({ ip: '203.0.113.3', city: '', country: 'Spain', countryCode: 'ES' });
+  assert.equal(el('#cityPicture').src, (await cityArt('ES', 'Madrid', true)).image);
+  assert.equal(el('#geoText').textContent, 'Spain');
 });
 
 test('IP check: every service hands its place on as two numbers, and none when it has none', () => {
@@ -110,7 +135,7 @@ test('City: unknown locations are local, country-qualified and never part of the
   const odd = await cityArt('..', '../<script>bad</script>', true);
   assert.equal(odd.country, '');
   assert.doesNotMatch(Buffer.from(odd.image.split(',')[1], 'base64').toString(), /script/);
-  assert.deepEqual((await cityArt('NL', 'Delft', true)).image, (await cityArt('nl', 'DELFT', true)).image);
+  assert.deepEqual((await cityArt('EG', 'Cairo', true)).image, (await cityArt('eg', 'CAIRO', true)).image);
 });
 
 test('Mini restores the last full window and never drifts on a redundant update', () => {
