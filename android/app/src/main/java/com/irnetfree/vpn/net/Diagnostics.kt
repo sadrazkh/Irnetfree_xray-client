@@ -21,7 +21,8 @@ import java.net.URL
  */
 object Diagnostics {
 
-    data class IpInfo(val ok: Boolean, val ip: String = "", val country: String = "", val countryCode: String = "", val isp: String = "", val error: String = "", val city: String = "")
+    data class IpInfo(val ok: Boolean, val ip: String = "", val country: String = "", val countryCode: String = "", val isp: String = "", val error: String = "", val city: String = "",
+                      val lat: Double? = null, val lon: Double? = null)
 
     /** TCP handshake time to host:port in ms, or -1 on failure. */
     fun tcpPing(host: String, port: Int, timeout: Int = 4000): Long {
@@ -104,6 +105,7 @@ object Diagnostics {
             .filter { !it.isISOControl() && Character.getType(it) != Character.FORMAT.toInt() }
             .trim().takeUnless { it.equals("null", true) }.orEmpty()
         fun field(key: String) = clean(o, key)
+        fun degrees(key: String) = (o.opt(key) as? Number)?.toDouble()?.takeIf { it in -180.0..180.0 }
         if (o.optBoolean("error") || !o.optBoolean("success", true)) return null
         val ip = (o.opt("ip") as? String)?.trim() ?: return null
         if (ip.length !in 2..45 || '/' in ip || !SniffRules.isIpLiteral(ip)) return null
@@ -111,7 +113,7 @@ object Diagnostics {
             .takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } }.orEmpty()
         return IpInfo(true, ip, field(if (fallback) "country_name" else "country"), code,
             if (fallback) field("org") else clean(o.optJSONObject("connection"), "isp"),
-            city = field("city"))
+            city = field("city"), lat = degrees("latitude"), lon = degrees("longitude"))
     }
 
     private fun ipwhois(proxy: Proxy?): IpInfo? = try {

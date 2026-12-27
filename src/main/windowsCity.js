@@ -13,7 +13,21 @@ function key(name) {
 }
 // An IP database may name the authority, not the city: "City of London", "Greater Manchester" (CityAtlas.kt).
 const AUTHORITY = /^(?:the\s+)?(?:city\s+of|greater|central|inner)\s+(?=\S)/i;
-function resolveCity(code, name) {
+/** A borough or a suburb this near a city gets its picture, whatever name the IP database gives it (CityAtlas.kt). */
+const NEAR_KM = 30;
+function km(lat, lon, at) {
+  const rad = Math.PI / 180;
+  const a = Math.sin((at[0] - lat) * rad / 2);
+  const b = Math.sin((at[1] - lon) * rad / 2);
+  const h = a * a + Math.cos(lat * rad) * Math.cos(at[0] * rad) * b * b;
+  return 12742 * Math.asin(Math.sqrt(Math.min(1, h)));
+}
+/**
+ * The picture for a checked address: the city by name, else the nearest city of the
+ * same country within NEAR_KM of where the service places it — under the name the
+ * service gave — else one of the general horizons.
+ */
+function resolveCity(code, name, lat, lon) {
   if (!catalog) {
     const entries = require('../../assets/windows-city.json');
     const index = new Map();
@@ -21,17 +35,25 @@ function resolveCity(code, name) {
       if (!item.country) continue;
       for (const label of [item.name, item.fa, ...item.aliases]) index.set(item.country + '/' + key(label), item);
     }
-    catalog = { index, fallback: entries.filter(x => !x.country) };
+    catalog = { index, cities: entries.filter(x => x.country), fallback: entries.filter(x => !x.country) };
   }
   const cc = typeof code === 'string' && /^[a-z]{2}$/i.test(code) ? code.toUpperCase() : '';
   const clean = typeof name === 'string' ? name.slice(0, 96).replace(/[\p{Cc}\p{Cf}]/gu, '').trim() : '';
   const location = cc + '/' + key(clean);
   const item = catalog.index.get(location) || catalog.index.get(cc + '/' + key(clean.replace(AUTHORITY, '')));
   if (item) return item;
+  const named = /^(null|unknown|undefined|n\/?a)$/i.test(clean) ? '' : clean;
+  if (named && Number.isFinite(lat) && Number.isFinite(lon)) {
+    let near = null, best = NEAR_KM;
+    for (const x of catalog.cities) {
+      const d = x.country === cc ? km(lat, lon, x.at) : Infinity;
+      if (d <= best) { near = x; best = d; }
+    }
+    if (near) return { ...near, name: named, fa: '' };
+  }
   let hash = 0;
   for (const c of location) hash = (hash * 31 + c.codePointAt(0)) >>> 0;
-  return { ...catalog.fallback[hash % catalog.fallback.length], country: cc,
-    name: /^(null|unknown|undefined|n\/?a)$/i.test(clean) ? '' : clean };
+  return { ...catalog.fallback[hash % catalog.fallback.length], country: cc, name: named };
 }
 
 // Only pre-rendered SVGs from the package can reach the image. Never build a
@@ -55,8 +77,8 @@ async function readFrame(offset, end) {
   } finally { await handle.close(); }
   return frame;
 }
-async function cityArt(code, name, night) {
-  const item = resolveCity(code, name);
+async function cityArt(code, name, night, lat, lon) {
+  const item = resolveCity(code, name, lat, lon);
   const i = night ? 1 : 0;
   const frame = await readFrame(item.offsets[i], item.offsets[i + 1]);
   const svg = await unpack(frame, { maxOutputLength: 512 * 1024 });

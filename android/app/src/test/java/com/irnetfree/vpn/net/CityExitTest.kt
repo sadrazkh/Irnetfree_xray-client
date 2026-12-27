@@ -14,6 +14,16 @@ class CityExitTest {
         val second = Diagnostics.parseExit(JSONObject("""{"ip":"2001:db8::1","country_name":"France","country_code":"FR","city":"Paris"}"""), true)!!
         assertEquals("France",second.country)
         assertEquals("Paris",second.city)
+        assertNull(first.lat)
+        // both providers name the place alike; anything but a number on the map is no place
+        for (fallback in listOf(false, true)) {
+            val at = Diagnostics.parseExit(JSONObject("""{"ip":"203.0.113.1","latitude":51.43,"longitude":-0.17}"""), fallback)!!
+            assertEquals(51.43, at.lat!!, 0.0)
+            assertEquals(-0.17, at.lon!!, 0.0)
+            val none = Diagnostics.parseExit(JSONObject("""{"ip":"203.0.113.1","latitude":"51.43","longitude":999}"""), fallback)!!
+            assertNull(none.lat)
+            assertNull(none.lon)
+        }
     }
 
     @Test fun incompleteAndInvalidResponsesCannotSupplyBogusAddresses() {

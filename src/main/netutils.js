@@ -218,21 +218,23 @@ function socks5Connect(proxyHost, proxyPort, destHost, destPort, timeout = 8000)
  * Each maps its JSON shape to our normalized result. We try them in order so a
  * single flaky/rate-limited/blocked endpoint doesn't break the whole IP check.
  */
+/** Where a service places the address, for the home picture (windowsCity.js): two numbers, or nothing. */
+const place = (lat, lon) => (Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : {});
 const IP_SERVICES = [
   {
     host: 'ip-api.com',
-    path: '/json/?fields=status,country,countryCode,city,isp,query',
-    map: (j) => ({ ok: j.status === 'success', ip: j.query, country: j.country, countryCode: j.countryCode, city: j.city, isp: j.isp })
+    path: '/json/?fields=status,country,countryCode,city,lat,lon,isp,query',
+    map: (j) => ({ ok: j.status === 'success', ip: j.query, country: j.country, countryCode: j.countryCode, city: j.city, isp: j.isp, ...place(j.lat, j.lon) })
   },
   {
     host: 'ipwho.is',
-    path: '/?fields=success,ip,country,country_code,city,connection',
-    map: (j) => ({ ok: j.success !== false && !!j.ip, ip: j.ip, country: j.country, countryCode: j.country_code, city: j.city, isp: j.connection && j.connection.isp })
+    path: '/?fields=success,ip,country,country_code,city,latitude,longitude,connection',
+    map: (j) => ({ ok: j.success !== false && !!j.ip, ip: j.ip, country: j.country, countryCode: j.country_code, city: j.city, isp: j.connection && j.connection.isp, ...place(j.latitude, j.longitude) })
   },
   {
     host: 'ipinfo.io',
     path: '/json',
-    map: (j) => ({ ok: !!j.ip, ip: j.ip, country: j.country, countryCode: j.country, city: j.city, isp: j.org })
+    map: (j) => ({ ok: !!j.ip, ip: j.ip, country: j.country, countryCode: j.country, city: j.city, isp: j.org, ...place(...String(j.loc || '').split(',').map(Number)) })
   }
 ];
 
@@ -340,4 +342,4 @@ function pLimit(n) {
   });
 }
 
-module.exports = { tcpPing, httpThroughProxy, uploadThroughProxy, ipInfo, socks5Connect, pLimit };
+module.exports = { tcpPing, httpThroughProxy, uploadThroughProxy, ipInfo, IP_SERVICES, socks5Connect, pLimit };

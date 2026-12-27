@@ -117,7 +117,7 @@ private val skylineClip = androidx.compose.foundation.shape.GenericShape { size,
 internal fun CityHero(exit: Diagnostics.IpInfo?, since: Long, status: String, connected: Boolean,
                       busy: Boolean, empty: Boolean, onPower: () -> Unit, onDetails: () -> Unit) {
     val night = Appearance.dark
-    val city = remember(exit) { CityAtlas.resolve(exit?.countryCode.orEmpty(),exit?.city.orEmpty()) }
+    val city = remember(exit) { CityAtlas.resolve(exit?.countryCode.orEmpty(),exit?.city.orEmpty(),exit?.lat,exit?.lon) }
     val cityName = if (I18n.rtl && city.persian.isNotEmpty()) city.persian else city.name
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("appearance", 0) }

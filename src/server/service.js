@@ -3917,7 +3917,7 @@ function createService(opts = {}) {
       return out;
     },
     'city:art': arg => cityAvailable
-      ? require('../main/windowsCity').cityArt(arg?.code, arg?.name, arg?.night === true) : null,
+      ? require('../main/windowsCity').cityArt(arg?.code, arg?.name, arg?.night === true, arg?.lat, arg?.lon) : null,
     'ip:check': async (viaProxy) => { if (viaProxy) { const s = getSettings(); return ipInfo(s.socksPort); } return ipInfo(null); },
 
     'assets:status': () => assetStatus(),

@@ -26,8 +26,8 @@ function pack(dir) {
   const chunks = [];
   let offset = 0;
   for (let i = 0; i < lines.length + 8; i++) {
-    const [country, name, fa, , ...aliases] = i < lines.length ? lines[i].split('|') : ['', '', ''];
-    const entry = { country, name, fa, aliases, offsets: [offset] };
+    const [country, name, fa, , at, ...aliases] = i < lines.length ? lines[i].split('|') : ['', '', ''];
+    const entry = { country, name, fa, aliases, ...(at && { at: at.split(',').map(Number) }), offsets: [offset] };
     for (const night of [false, true]) {
       const svg = fs.readFileSync(path.join(dir, i + '-' + night + '.svg'), 'utf8')
         .replace(/(\d+\.\d{2})\d+/g, '$1').replace(/ opacity="1"| rx="0"/g, '')
