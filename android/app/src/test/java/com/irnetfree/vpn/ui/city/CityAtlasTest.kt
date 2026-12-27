@@ -26,6 +26,16 @@ class CityAtlasTest {
         assertEquals("horizon", CityAtlas.resolve("US", "Paris").motif)
     }
 
+    @Test fun aPartOfACityOrItsAuthorityIsThatCity() {
+        for (name in listOf("City of London", "the City of London", "CITY OF WESTMINSTER", "Greater London", "Tower Hamlets")) {
+            assertEquals(name, "London", CityAtlas.resolve("GB", name).name)
+        }
+        assertEquals("Manchester", CityAtlas.resolve("GB", "Greater Manchester").name)
+        assertEquals("horizon", CityAtlas.resolve("CA", "City of London").motif)
+        assertEquals("Hong Kong", CityAtlas.resolve("HK", "Central").name)
+        assertEquals("City of", CityAtlas.resolve("GB", "City of").name)
+    }
+
     @Test fun unknownNamesStayStableAndMalformedValuesAreBounded() {
         val one = CityAtlas.resolve("NL","Delft")
         assertEquals("horizon",one.motif)

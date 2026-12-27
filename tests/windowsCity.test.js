@@ -24,6 +24,24 @@ test('City: every Android city and alias has a decodable day and night scene', a
   assert.equal(pictures.size, 400);
 });
 
+test('City: the name an IP database gives for a part of a city, or for its authority, is that city', () => {
+  for (const name of ['City of London', 'the City of London', 'CITY OF WESTMINSTER', 'Greater London', 'Central London', 'Inner London', 'Tower Hamlets', 'Camden Town']) {
+    assert.equal(resolveCity('GB', name).name, 'London', name);
+  }
+  assert.equal(resolveCity('GB', 'Greater Manchester').name, 'Manchester');
+  // the country still decides, an exact name goes first, and a name nobody knows stays as it was given
+  assert.equal(resolveCity('CA', 'City of London').name, 'City of London');
+  assert.equal(resolveCity('HK', 'Central').name, 'Hong Kong');
+  assert.equal(resolveCity('US', 'City of Industry').name, 'City of Industry');
+  assert.equal(resolveCity('GB', 'City of').name, 'City of');
+});
+
+test('City: the desktop knows every city by the names the phone does', () => {
+  const kt = require('node:fs').readFileSync(require('node:path').join(__dirname, '../android/app/src/main/java/com/irnetfree/vpn/ui/city/CityAtlas.kt'), 'utf8');
+  const rows = kt.split('"""')[1].trim().split(/\r?\n/).map((r) => { const [country, name, fa, , ...aliases] = r.split('|'); return { country, name, fa, aliases }; });
+  assert.deepEqual(catalog.filter((c) => c.country).map(({ country, name, fa, aliases }) => ({ country, name, fa, aliases })), rows);
+});
+
 test('City: unknown locations are local, country-qualified and never part of the SVG', async () => {
   assert.notDeepEqual(resolveCity('US', 'Paris').offsets, resolveCity('FR', 'Paris').offsets);
   assert.equal(resolveCity('DE', 'MUNCHEN').name, 'Munich');

@@ -21,7 +21,7 @@ internal object CityAtlas {
     val entries = """
 NL|Amsterdam|آمستردام|canal gables wester:123:137 dam:225:97
 FR|Paris|پاریس|arch gables eiffel:174:142 dome:299:63 dome:265:42
-GB|London|لندن|river old london:105:130 wheel:264:98
+GB|London|لندن|river old london:105:130 wheel:264:98|Westminster|Islington|Camden|Camden Town|Tower Hamlets|Hackney|Southwark|Lambeth|Canary Wharf|Docklands
 TR|Istanbul|استانبول|sea hills sultan:225:134 galata:68:99|İstanbul
 JP|Tokyo|توکیو|rail fuji tokyo:273:137 pagoda:75:96|Tokyo-to
 AE|Dubai|دبی|marina glass burj:204:150 sail:91:98 twist:302:84|Dubayy
@@ -232,11 +232,14 @@ ES|Seville|سویا|garden warm giralda:164:129 arena:276:75|Sevilla
     private fun seed(cc: String, normalized: String): Int =
         16 + (("$cc/$normalized").hashCode() and 0x3fffffff)
 
+    // An IP database may name the authority, not the city: "City of London", "Greater Manchester".
+    private val authority = Regex("^(?:the\\s+)?(?:city\\s+of|greater|central|inner)\\s+(?=\\S)", RegexOption.IGNORE_CASE)
+
     fun resolve(country: String, raw: String): City {
         val cc = country.trim().uppercase(Locale.ROOT).takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } }.orEmpty()
         val name = raw.take(96).filter { Character.getType(it) != Character.FORMAT.toInt() && !it.isISOControl() }.trim()
         val normalized = key(name).takeUnless { it in listOf("null", "unknown", "undefined", "na") }.orEmpty()
-        return byKey["$cc/$normalized"] ?: City(cc, if (normalized.isEmpty()) "" else name,
+        return byKey["$cc/$normalized"] ?: byKey["$cc/" + key(name.replace(authority, ""))] ?: City(cc, if (normalized.isEmpty()) "" else name,
             "", "horizon", seed(cc, normalized))
     }
 }

@@ -912,6 +912,15 @@ function connectGlyph(btn) {
  * so a disconnected app has no timer running at all.
  */
 let uptimeTimer = null;
+/**
+ * The core line under the power button: the version of the core this connection runs on —
+ * beside "core: Xray-PattN" the official core's number was read as PattN's — and with
+ * nothing connected the Xray core's. '' while that core has not said one.
+ */
+function homeCoreText() {
+  const v = state.activeEngine ? (state.coreVersions || {})[state.activeEngine] : state.xrayVersion;
+  return v ? 'core ' + v : '';
+}
 let uptimeFrom = 0;
 /** `from`: when the service says the tunnel came up (a snapshot) — else now. */
 function startUptime(on, from) {
@@ -921,7 +930,7 @@ function startUptime(on, from) {
     if (uptimeTimer) { clearInterval(uptimeTimer); uptimeTimer = null; }
     uptimeFrom = 0;
     if (el) el.textContent = '';
-    if (meta) meta.textContent = state.xrayVersion ? 'core ' + state.xrayVersion : '';
+    if (meta) meta.textContent = homeCoreText();
     return;
   }
   if (uptimeTimer) {                    // already counting this connection
@@ -936,7 +945,8 @@ function startUptime(on, from) {
     const ss = String(s % 60).padStart(2, '0');
     const clock = `${hh}:${mm}:${ss}`;
     if (el) el.textContent = clock;
-    if (meta) meta.textContent = (state.xrayVersion ? 'core ' + state.xrayVersion + '\n' : '') + 'uptime ' + clock;
+    const core = homeCoreText();
+    if (meta) meta.textContent = (core ? core + '\n' : '') + 'uptime ' + clock;
   };
   tick();
   uptimeTimer = setInterval(tick, 1000);

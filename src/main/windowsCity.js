@@ -11,6 +11,8 @@ function key(name) {
   return name.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '')
     .replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/ø/g, 'o').replace(/ł/g, 'l');
 }
+// An IP database may name the authority, not the city: "City of London", "Greater Manchester" (CityAtlas.kt).
+const AUTHORITY = /^(?:the\s+)?(?:city\s+of|greater|central|inner)\s+(?=\S)/i;
 function resolveCity(code, name) {
   if (!catalog) {
     const entries = require('../../assets/windows-city.json');
@@ -24,7 +26,7 @@ function resolveCity(code, name) {
   const cc = typeof code === 'string' && /^[a-z]{2}$/i.test(code) ? code.toUpperCase() : '';
   const clean = typeof name === 'string' ? name.slice(0, 96).replace(/[\p{Cc}\p{Cf}]/gu, '').trim() : '';
   const location = cc + '/' + key(clean);
-  const item = catalog.index.get(location);
+  const item = catalog.index.get(location) || catalog.index.get(cc + '/' + key(clean.replace(AUTHORITY, '')));
   if (item) return item;
   let hash = 0;
   for (const c of location) hash = (hash * 31 + c.codePointAt(0)) >>> 0;

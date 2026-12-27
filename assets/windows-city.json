@@ -25,7 +25,18 @@
     "country": "GB",
     "name": "London",
     "fa": "لندن",
-    "aliases": [],
+    "aliases": [
+      "Westminster",
+      "Islington",
+      "Camden",
+      "Camden Town",
+      "Tower Hamlets",
+      "Hackney",
+      "Southwark",
+      "Lambeth",
+      "Canary Wharf",
+      "Docklands"
+    ],
     "offsets": [
       22909,
       28083,
