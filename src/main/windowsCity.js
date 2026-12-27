@@ -13,8 +13,6 @@ function key(name) {
 }
 // An IP database may name the authority, not the city: "City of London", "Greater Manchester" (CityAtlas.kt).
 const AUTHORITY = /^(?:the\s+)?(?:city\s+of|greater|central|inner)\s+(?=\S)/i;
-/** A borough or a suburb this near a city gets its picture, whatever name the IP database gives it (CityAtlas.kt). */
-const NEAR_KM = 30;
 function km(lat, lon, at) {
   const rad = Math.PI / 180;
   const a = Math.sin((at[0] - lat) * rad / 2);
@@ -24,8 +22,9 @@ function km(lat, lon, at) {
 }
 /**
  * The picture for a checked address: the city by name, else the nearest city of the
- * same country within NEAR_KM of where the service places it — under the name the
- * service gave — else one of the general horizons.
+ * same country to where the service places it, else (no town, or no place, in the
+ * answer) the country's first city in the list — each under the name the service gave.
+ * The general horizons are for a country with no city here. The phone does the same (CityAtlas.kt).
  */
 function resolveCity(code, name, lat, lon) {
   if (!catalog) {
@@ -43,13 +42,12 @@ function resolveCity(code, name, lat, lon) {
   const item = catalog.index.get(location) || catalog.index.get(cc + '/' + key(clean.replace(AUTHORITY, '')));
   if (item) return item;
   const named = /^(null|unknown|undefined|n\/?a)$/i.test(clean) ? '' : clean;
-  if (named && Number.isFinite(lat) && Number.isFinite(lon)) {
-    let near = null, best = NEAR_KM;
-    for (const x of catalog.cities) {
-      const d = x.country === cc ? km(lat, lon, x.at) : Infinity;
-      if (d <= best) { near = x; best = d; }
-    }
-    if (near) return { ...near, name: named, fa: '' };
+  const own = catalog.cities.filter(x => x.country === cc);
+  if (own.length) {
+    // With no town in the answer its place is the middle of the country, not where the IP is.
+    const placed = named && Number.isFinite(lat) && Number.isFinite(lon);
+    const city = placed ? own.reduce((a, b) => (km(lat, lon, b.at) < km(lat, lon, a.at) ? b : a)) : own[0];
+    return { ...city, name: named, fa: '' };
   }
   let hash = 0;
   for (const c of location) hash = (hash * 31 + c.codePointAt(0)) >>> 0;
