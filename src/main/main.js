@@ -3613,9 +3613,9 @@ function registerIpc() {
     return ipInfo(null);
   });
 
-  ipcMain.handle('win:city', (e, code, name, night) => {
+  ipcMain.handle('win:city', (e, code, name, night, lat, lon) => {
     if (!mainWindow || e.sender !== mainWindow.webContents) return null;
-    return require('./windowsCity').cityArt(code, name, night === true);
+    return require('./windowsCity').cityArt(code, name, night === true, lat, lon);
   });
   ipcMain.on('win:mini', (e, enabled) => {
     if (mainWindow && mainWindow.setMini && e.sender === mainWindow.webContents && typeof enabled === 'boolean') {

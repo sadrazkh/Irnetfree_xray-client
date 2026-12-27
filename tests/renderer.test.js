@@ -569,7 +569,7 @@ function snapshotHarness(flavor = 'openwrt') {
     setInterval: () => 1, clearInterval: () => {}, setTimeout: (fn) => { try { fn(); } catch {} return 1; }, clearTimeout: () => {}, Date,
     window: { api: {} }
   });
-  vm.runInContext(['var uptimeTimer = null;', 'var uptimeFrom = 0;', fnSource('startUptime'), fnSource('attemptText'),
+  vm.runInContext(['var uptimeTimer = null;', 'var uptimeFrom = 0;', fnSource('homeCoreText'), fnSource('startUptime'), fnSource('attemptText'),
     fnSource('applyKillSwitchState'), fnSource('applyConnSnapshot'),
     // what a 'connected' status says besides the state (v1.16.3, tests/windowsVisibility.test.js)
     fnSource('connIssuesFrom'), fnSource('noticeText'), fnSource('connectToasts'), fnSource('toastSeries'), fnSource('cancelToastSeries'),
@@ -607,6 +607,24 @@ test('S1: a page loaded while the tunnel is up starts connected, with the uptime
   // a snapshot with nothing in it changes nothing
   h.ctx.applyConnSnapshot(null);
   assert.equal(h.calls.filter((c) => c.startsWith('ui:')).length, 5);
+});
+
+test('Home: the core line is the version of the core this connection runs on, not always the official one\'s', () => {
+  const h = snapshotHarness('desktop');
+  h.ctx.state.coreVersions = { xray: '26.11.9', 'xray-pattn': '26.12.25', 'sing-box': '' };
+  h.ctx.state.xrayVersion = '26.11.9';
+  const line = (engine) => {
+    h.ctx.uptimeTimer = null;
+    h.ctx.applyConnSnapshot({ state: 'connected', serverId: 's1', engine, since: Date.now() });
+    h.ctx.startUptime(false); h.ctx.startUptime(true);
+    return h.el('connMeta').textContent.split('\n')[0];
+  };
+  assert.equal(line('xray-pattn'), 'core 26.12.25');
+  assert.equal(line('xray'), 'core 26.11.9');
+  assert.match(line('sing-box'), /^uptime /, 'a core that has not said its version: no other core\'s number');
+  h.ctx.state.activeEngine = '';
+  h.ctx.startUptime(false);
+  assert.equal(h.el('connMeta').textContent, 'core 26.11.9', 'nothing connected: the Xray core\'s');
 });
 
 test('S4: on the router a reconnecting status shows the attempt, a waiting status the boot retry, and a core stop that is being rebuilt paints nothing', () => {

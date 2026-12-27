@@ -46,6 +46,9 @@ test('Full router exposes City via the web bridge, with a fallback for unknown c
   assert.match(known.image, /^data:image\/svg\+xml;base64,/);
   const other = await s.service.invoke('city:art', { code: 'ES', name: 'A new place' });
   assert.notEqual(other.image, known.image);
+  const suburb = await s.service.invoke('city:art', { code: 'ES', name: 'Badalona', night: true, lat: 41.45, lon: 2.25 });
+  assert.equal(suburb.image, known.image);
+  assert.equal(suburb.name, 'Badalona');
 });
 
 test('S1: after a connect app:init carries conn {state connected, serverId, since}; after a disconnect it says so', async (t) => {

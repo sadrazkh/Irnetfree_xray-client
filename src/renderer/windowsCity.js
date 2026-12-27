@@ -55,7 +55,7 @@ const windowCity = (() => {
   async function paint() {
     const code = info?.countryCode || '';
     const name = info?.city || '';
-    const key = JSON.stringify([code, name, dark()]);
+    const key = JSON.stringify([code, name, dark(), info?.lat, info?.lon]);
     if (key === lastKey) return labels();
     lastKey = key;
     art = null;
@@ -63,7 +63,7 @@ const windowCity = (() => {
     image.hidden = true;
     labels();
     try {
-      const result = await window.api.cityArt(code, name, dark());
+      const result = await window.api.cityArt(code, name, dark(), info?.lat, info?.lon);
       if (lastKey !== key) return;
       if (!result?.image) throw new Error('City unavailable');
       art = result;

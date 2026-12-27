@@ -26,6 +26,40 @@ class CityAtlasTest {
         assertEquals("horizon", CityAtlas.resolve("US", "Paris").motif)
     }
 
+    @Test fun aSuburbGetsThePictureOfTheCityItIsAtUnderItsOwnName() {
+        for ((cc, name, place, city) in listOf(
+            listOf("GB", "Tooting", "51.43,-0.17", "London"), listOf("JP", "Minato", "35.66,139.75", "Tokyo"),
+            listOf("US", "Brooklyn", "40.65,-73.95", "New York"), listOf("AU", "Parramatta", "-33.81,151.00", "Sydney"))) {
+            val (lat, lon) = place.split(',').map { it.toDouble() }
+            val near = CityAtlas.resolve(cc, name, lat, lon)
+            assertEquals(name, CityAtlas.resolve(cc, city).motif, near.motif)
+            assertEquals(CityAtlas.resolve(cc, city).seed, near.seed)
+            assertEquals(name, near.name)
+            assertEquals("", near.persian)
+        }
+        assertEquals("London", CityAtlas.resolve("GB", "London", 53.48, -2.24).name)
+        // a town of its own, another country, and no place given
+        assertEquals("horizon", CityAtlas.resolve("GB", "Nottingham", 52.95, -1.15).motif)
+        assertEquals("horizon", CityAtlas.resolve("DE", "Lörrach", 47.61, 7.66).motif)
+        assertEquals("horizon", CityAtlas.resolve("GB", "Tooting").motif)
+        assertEquals("horizon", CityAtlas.resolve("GB", "Tooting", Double.NaN, 0.0).motif)
+        assertEquals("horizon", CityAtlas.resolve("GB", "", 51.5, -0.12).motif)
+        assertEquals("horizon", CityAtlas.resolve("GB", "unknown", 51.5, -0.12).motif)
+        for (city in CityAtlas.entries) {
+            assertEquals(city.name, city.motif, CityAtlas.resolve(city.country, "Somewhere", city.lat, city.lon).motif)
+        }
+    }
+
+    @Test fun aPartOfACityOrItsAuthorityIsThatCity() {
+        for (name in listOf("City of London", "the City of London", "CITY OF WESTMINSTER", "Greater London", "Tower Hamlets")) {
+            assertEquals(name, "London", CityAtlas.resolve("GB", name).name)
+        }
+        assertEquals("Manchester", CityAtlas.resolve("GB", "Greater Manchester").name)
+        assertEquals("horizon", CityAtlas.resolve("CA", "City of London").motif)
+        assertEquals("Hong Kong", CityAtlas.resolve("HK", "Central").name)
+        assertEquals("City of", CityAtlas.resolve("GB", "City of").name)
+    }
+
     @Test fun unknownNamesStayStableAndMalformedValuesAreBounded() {
         val one = CityAtlas.resolve("NL","Delft")
         assertEquals("horizon",one.motif)
